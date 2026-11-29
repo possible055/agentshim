@@ -23,8 +23,9 @@ use crate::tools::{
 
 use super::{
     response::{
-        blocking_response, cancellation_class, classified_tool_error, diagnostic_tool_error,
-        duration_ms, parse_request, requests_detach, resource_busy_with_message,
+        blocking_response, burst_limit_response, cancellation_class, classified_tool_error,
+        diagnostic_tool_error, duration_ms, parse_request, requests_detach,
+        resource_busy_with_message,
     },
     service::AgentShim,
 };
@@ -368,7 +369,7 @@ impl AgentShim {
         )
     }
 
-    async fn call_bash_status(
+    pub(super) async fn call_bash_status(
         &self,
         arguments: Option<JsonObject>,
         request_cancellation: &CancellationToken,
@@ -431,6 +432,9 @@ impl AgentShim {
             )
             .await;
         let result = match result {
+            Ok(Err(ProcessError::Output(crate::output::OutputError::BurstLimit))) => {
+                return burst_limit_response(output_budget, false);
+            }
             Ok(result) => result,
             Err(agentshim_core::AuxiliaryError::Cancelled) => {
                 return classified_tool_error(

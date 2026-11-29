@@ -3,6 +3,7 @@ use std::{fmt::Write as _, fs::File, io, path::PathBuf, time::Duration};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::output::{CallBudget, OutputError};
 use crate::tools::{
     ToolOutput,
     exec::{
@@ -281,7 +282,7 @@ fn render_log_with_budget(
     }
     let minimal = render(snapshot, 0, direction);
     if !minimal.fits_content_and_call(output_budget, cancellation) {
-        return Err(crate::output::OutputError::RequiredContentTooLarge.into());
+        return Err(status_budget_error(&minimal, output_budget, cancellation).into());
     }
     let mut low = 0_usize;
     let mut high = available.saturating_add(1);
@@ -298,9 +299,24 @@ fn render_log_with_budget(
         }
     }
     if matches!(direction, LogDirection::Forward) && available > 0 && low == 0 {
-        return Err(crate::output::OutputError::RequiredContentTooLarge.into());
+        let first_byte = render(snapshot, 1, direction);
+        return Err(status_budget_error(&first_byte, output_budget, cancellation).into());
     }
     Ok(render(snapshot, low, direction))
+}
+
+fn status_budget_error(
+    output: &ToolOutput,
+    budget: &dyn CallBudget,
+    cancellation: &CancellationToken,
+) -> OutputError {
+    if cancellation.is_cancelled() {
+        OutputError::Cancelled
+    } else if output.fits_content_budget(budget) {
+        OutputError::BurstLimit
+    } else {
+        OutputError::RequiredContentTooLarge
+    }
 }
 
 pub fn render_termination_with_budget(

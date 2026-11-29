@@ -66,7 +66,7 @@ pub(super) fn finalize_tool_response(
     }
 }
 
-fn burst_limit_response(
+pub(super) fn burst_limit_response(
     budget: &CallOutputBudget,
     completed_side_effect: bool,
 ) -> CallToolResponse {

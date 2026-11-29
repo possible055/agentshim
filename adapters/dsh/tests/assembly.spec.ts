@@ -452,6 +452,37 @@ describe('preset-scoped catalog (web surface topology)', () => {
       .toBe('inherited:str_replace_editor')
   })
 
+  it('replaces visible PTC bindings when the selected root only exposes run_code', async () => {
+    const root = await makeRoot()
+    await writeFile(join(root, 'notes.txt'), 'PTC binding fixture\n')
+    const ctx = await mountComposition(root)
+    const { agent } = await mintPresetAgent(ctx, 'ptc-root', root, ['read', 'grep', 'write'])
+    const agentContext = agent.ctx
+    const tools = agentContext.tools
+    tools.restrict({ deny: ['grep'] })
+    const programEntry = inheritedTool('run_code')
+    const ptcTools = {
+      get: (name: string) => name === 'run_code' ? programEntry : undefined,
+      registered: tools.get.bind(tools),
+      restrict: tools.restrict.bind(tools),
+      register: tools.register.bind(tools),
+      setRoot: vi.fn(),
+    }
+    Object.assign(agent, { ctx: new Proxy(agentContext, {
+      get(target, key, receiver) {
+        return key === 'tools' ? ptcTools : Reflect.get(target, key, receiver)
+      },
+    }) })
+    try {
+      ctx.emit('agent/created', { agent, source: 'startup' })
+    } finally {
+      Object.assign(agent, { ctx: agentContext })
+    }
+
+    expect(visibleNames(ctx, agent)).toEqual(['read', 'run_program', 'write'])
+    expect(await runTool(ctx, agent, 'read', { path: 'notes.txt' })).toContain('PTC binding fixture')
+  })
+
   it('shadows prompt sections the preset registered in the standing scope', async () => {
     const root = await makeRoot()
     const ctx = await mountComposition(root)

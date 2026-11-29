@@ -274,6 +274,62 @@ fn exhausted_burst_returns_only_a_bounded_control_response() {
     assert_eq!(details["details"]["reason"], "burst_limit");
 }
 
+#[tokio::test]
+async fn bash_status_returns_a_retryable_error_when_its_burst_is_exhausted() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let server = configured_server(
+        fixture.path(),
+        crate::ClientProfile::Codex,
+        std::time::Duration::from_secs(600),
+        MODEL_BYTE_LIMIT,
+    );
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let start_arguments = json!({ "command": "true", "detach": true, "log_path": "job.log" });
+    let started = server
+        .call_bash_for_test(
+            start_arguments.as_object().cloned(),
+            &cancellation,
+            ToolAdmission::Detached(server.detached.admit().expect("detached admission")),
+            &default_output_budget(),
+        )
+        .await;
+    let job_id = response_text(&started)
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("job_id="))
+        .expect("detached job ID");
+
+    let gate = crate::output::BurstOutputGate::new(2_048);
+    let token_gate = crate::output::OutputTokenGate::load_shared().expect("token gate");
+    let spent = crate::output::CallOutputBudget::new(
+        MODEL_BYTE_LIMIT,
+        token_gate.clone(),
+        gate.begin_call(),
+    );
+    spent.finish(spent.ceiling(), false);
+    let budget =
+        crate::output::CallOutputBudget::new(MODEL_BYTE_LIMIT, token_gate, gate.begin_call());
+    assert_eq!(budget.ceiling(), 0);
+
+    let status_arguments = json!({ "job_id": job_id, "tail_bytes": 0 });
+    let response = server
+        .call_bash_status(
+            status_arguments.as_object().cloned(),
+            &cancellation,
+            &budget,
+        )
+        .await;
+    server.shutdown_processes().await;
+    let error = error_details(response);
+    assert_eq!(error["code"], "output_budget");
+    assert_eq!(error["retryable"], true);
+    assert_eq!(error["details"]["reason"], "burst_limit");
+    assert!(
+        error["details"]["retry_after_ms"]
+            .as_u64()
+            .is_some_and(|delay| delay > 0)
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_instances_keep_timeout_catalog_dispatch_and_output_limits_isolated() {
     let fixture = tempfile::tempdir().expect("fixture");

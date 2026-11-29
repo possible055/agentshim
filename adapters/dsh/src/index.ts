@@ -83,7 +83,16 @@ function installAgentTools(
 
   function install(agent: Agent): void {
     if (installed.has(agent)) return
-    const present = RESTRICT_CANDIDATES.filter(name => agent.ctx.tools.get(name, agent) !== undefined)
+    const tools = agent.ctx.tools as Context['tools'] & {
+      readonly setRoot?: unknown
+      readonly registered?: (name: string, scope: Agent) => ToolDefinition | undefined
+    }
+    const usesPtcRoot = typeof tools.setRoot === 'function' && tools.get('run_code', agent) !== undefined
+    const lookupTool = usesPtcRoot ? tools.registered : tools.get
+    if (typeof lookupTool !== 'function') {
+      throw new Error('dsh-agentshim: DSH PTC tool registration lookup is unavailable')
+    }
+    const present = RESTRICT_CANDIDATES.filter(name => lookupTool.call(tools, name, agent) !== undefined)
     const replacements = replacementNames(present)
     if (replacements.length === 0 && !present.includes('pwsh') && !present.includes('bash_status')) {
       ctx.logger.info(

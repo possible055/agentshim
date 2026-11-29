@@ -1,5 +1,6 @@
 use super::support::*;
 use super::*;
+use agentshim_core::tools::bash::detached::TERMINAL_RETENTION;
 
 #[test]
 #[ignore = "manual resource soak; run with --ignored --nocapture"]
@@ -159,16 +160,20 @@ fn detached_job_status_retention_and_termination_soak() {
         .map_or(200, |value| {
             value.parse::<usize>().expect("positive iteration count")
         });
-    assert!(iterations >= 64, "soak must cross terminal retention twice");
+    assert!(
+        iterations >= 2 * TERMINAL_RETENTION,
+        "soak must cross terminal retention twice"
+    );
     fs::create_dir_all(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-soak"))
         .expect("soak log directory");
     let mut session = Session::start_bash_soak();
     session.discover();
+    let idle = platform::sample(session.pid()).expect("idle resource sample");
 
     let mut active = Vec::new();
     for index in 0..16 {
         let response = session
-            .call_tool(
+            .call_tool_with_burst_backoff(
                 "bash",
                 json!({
                     "command": "sleep 300",
@@ -180,7 +185,7 @@ fn detached_job_status_retention_and_termination_soak() {
         active.push(job_id(&response));
     }
     let full = session
-        .call_tool(
+        .call_tool_with_burst_backoff(
             "bash",
             json!({
                 "command": "true",
@@ -190,10 +195,12 @@ fn detached_job_status_retention_and_termination_soak() {
         )
         .expect_err("seventeenth active job must be rejected");
     assert_eq!(full.code, "resource_busy");
-    let saturated = platform::sample(session.pid()).expect("saturated resource sample");
     for job_id in active {
         let response = session
-            .call_tool("bash", json!({ "action": "terminate", "job_id": job_id }))
+            .call_tool_with_burst_backoff(
+                "bash",
+                json!({ "action": "terminate", "job_id": job_id }),
+            )
             .expect("terminate at detached capacity");
         assert!(response_text(&response).contains("State: terminated"));
     }
@@ -234,7 +241,7 @@ fn detached_job_status_retention_and_termination_soak() {
             "printf 'completed\\n'"
         };
         let response = session
-            .call_tool(
+            .call_tool_with_burst_backoff(
                 "bash",
                 json!({
                     "command": command,
@@ -244,21 +251,25 @@ fn detached_job_status_retention_and_termination_soak() {
             )
             .expect("start churn job");
         let id = job_id(&response);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        poll_until_within(Duration::from_secs(10), "the churn job to complete", || {
             let status = session
-                .call_tool("bash_status", json!({ "job_id": id, "tail_bytes": 16384 }))
+                .call_tool_with_burst_backoff(
+                    "bash_status",
+                    json!({ "job_id": id, "tail_bytes": 16384 }),
+                )
                 .expect("status churn job");
-            if response_text(&status).contains("State: completed") {
-                break;
-            }
-            assert!(Instant::now() < deadline, "churn job did not complete");
-            thread::sleep(Duration::from_millis(10));
-        }
+            response_text(&status)
+                .contains("State: completed")
+                .then_some(())
+        });
         for _ in 0..4 {
-            session
-                .call_tool("bash_status", json!({ "job_id": id, "tail_bytes": 0 }))
+            let status = session
+                .call_tool_with_burst_backoff(
+                    "bash_status",
+                    json!({ "job_id": id, "tail_bytes": 0 }),
+                )
                 .expect("repeated terminal status");
+            assert!(response_text(&status).contains("State: completed"));
         }
         ids.push_back(id);
         samples.push(
@@ -268,17 +279,20 @@ fn detached_job_status_retention_and_termination_soak() {
         );
     }
 
-    let oldest = ids.front().expect("oldest id");
+    let first_retained = ids.len() - TERMINAL_RETENTION;
     let expired = session
-        .call_tool("bash_status", json!({ "job_id": oldest, "tail_bytes": 0 }))
-        .expect_err("oldest terminal record must be evicted");
+        .call_tool_with_burst_backoff(
+            "bash_status",
+            json!({ "job_id": ids[first_retained - 1], "tail_bytes": 0 }),
+        )
+        .expect_err("the record just outside terminal retention must be evicted");
     assert_eq!(expired.code, "validation");
     session
-        .call_tool(
+        .call_tool_with_burst_backoff(
             "bash_status",
-            json!({ "job_id": ids.back().expect("latest id"), "tail_bytes": 0 }),
+            json!({ "job_id": ids[first_retained], "tail_bytes": 0 }),
         )
-        .expect("latest terminal record retained");
+        .expect("oldest record within terminal retention");
 
     let measured = &samples[samples.len() / 4..];
     let resource_growth = sustained_tail_growth(measured, |sample| sample.resource_count);
@@ -293,11 +307,12 @@ fn detached_job_status_retention_and_termination_soak() {
         "handle/fd count grew throughout the soak tail"
     );
     assert!(!thread_growth, "thread count grew throughout the soak tail");
+    let final_resource_limit = idle.resources.resource_count
+        + u64::try_from(TERMINAL_RETENTION).expect("terminal retention fits in u64")
+        + 8;
     assert!(
-        final_sample.resources.resource_count
-            <= saturated.resources.resource_count.saturating_add(8),
-        "terminal retention kept active OS handles: saturated={}, final={}",
-        saturated.resources.resource_count,
+        final_sample.resources.resource_count <= final_resource_limit,
+        "OS resources exceed the idle baseline plus terminal log readers: limit={final_resource_limit}, final={}",
         final_sample.resources.resource_count
     );
     let exit = session.close();

@@ -10,6 +10,7 @@ const CORDIS_VERSIONS = new Map([
   ['0.2.2-alpha.3', ['4.0.6-alpha.2', '1.0.11-alpha.2', '1.0.7-alpha.2', '1.0.6-alpha.2']],
   ['0.2.2-rc.1', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
   ['0.2.2-rc.5', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
+  ['0.2.3-alpha.3', ['4.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2']],
 ])
 const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-agent',
@@ -44,6 +45,7 @@ const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-user-approval',
   '@deepseek-ai/dsh-util-crypto',
   '@deepseek-ai/dsh-util-values',
+  '@deepseek-ai/dsh-working-directory',
 ]
 
 const adapterRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -113,10 +115,16 @@ function publishedVersions(packageName) {
   return new Set(Array.isArray(parsed) ? parsed : [parsed])
 }
 
+function nativeRegistryPackage(version) {
+  return version === '0.2.3-alpha.3'
+    ? '@deepseek-ai/dsh-tool-registry-native'
+    : '@deepseek-ai/dsh-tool-executor-native'
+}
+
 function familyPackages(version) {
   return [
     ...DSH_FAMILY_PACKAGES,
-    '@deepseek-ai/dsh-tool-executor-native',
+    nativeRegistryPackage(version),
     ...(version === '0.2.2-alpha.2' ? [] : ['@deepseek-ai/dsh-fs-patch']),
   ]
 }
@@ -178,6 +186,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as agentshim from 'dsh-agentshim'
@@ -202,6 +211,7 @@ await noPromptPlugin.dispose()
 
 console.log('packed smoke: validating tool replacements and native execution')
 const ctx = new Context()
+await ctx.plugin(SessionProjections)
 await ctx.plugin(SystemPrompt, {})
 const systemPrompt = ctx.get('systemPrompt')
 assert(systemPrompt !== undefined)
@@ -211,7 +221,7 @@ assert.equal(typeof systemPrompt.getSectionOrder('TOOL_READ'), 'number')
 assert.equal(systemPrompt.getSectionOrder('TOOL_BASH'), 1000)
 assert.equal(systemPrompt.getSectionOrder('TOOL_READ'), 1100)
 await ctx.plugin(ToolRuntime)
-await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+await ctx.plugin(await import(${JSON.stringify(nativeRegistryPackage(version))}))
 await ctx.plugin(LocalFileSystem, { cwd: root })
 
 const inherited = {

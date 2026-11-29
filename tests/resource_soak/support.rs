@@ -51,6 +51,39 @@ impl Session {
         }
     }
 
+    pub(super) fn call_tool_with_burst_backoff(
+        &mut self,
+        name: &'static str,
+        arguments: Value,
+    ) -> Result<Value, ToolCallFailure> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut retry_at = Instant::now();
+        agentshim_test_support::poll::poll_until(
+            deadline,
+            "the tool output budget to reset",
+            || {
+                if Instant::now() < retry_at {
+                    return None;
+                }
+                let result = self.call_tool(name, arguments.clone());
+                if let Err(error) = &result
+                    && error.code == "output_budget"
+                    && error.details["reason"] == "burst_limit"
+                    && error.response["result"]["structuredContent"]["error"]["retryable"] == true
+                    && let Some(delay_ms) = error.details["retry_after_ms"].as_u64()
+                    && delay_ms > 0
+                    && let Some(next_attempt) =
+                        Instant::now().checked_add(Duration::from_millis(delay_ms))
+                    && next_attempt < deadline
+                {
+                    retry_at = next_attempt;
+                    return None;
+                }
+                Some(result)
+            },
+        )
+    }
+
     pub(super) fn send_tool(&mut self, name: &str, arguments: Value) -> u64 {
         let mut params = Map::new();
         params.insert("name".to_owned(), json!(name));

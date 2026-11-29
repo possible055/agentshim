@@ -123,8 +123,7 @@ impl ToolOutput {
         self.encoded_len() <= budget.page_bytes()
     }
 
-    #[cfg(test)]
-    pub fn fits_content_budget(&self, budget: &dyn crate::output::CallBudget) -> bool {
+    pub(crate) fn fits_content_budget(&self, budget: &dyn crate::output::CallBudget) -> bool {
         self.encoded_len()
             <= crate::output::OutputLimits::for_content_within(&self.text, budget.page_bytes())
                 .bytes
@@ -164,10 +163,7 @@ impl ToolOutput {
         budget: &dyn crate::output::CallBudget,
         cancellation: &tokio_util::sync::CancellationToken,
     ) -> bool {
-        self.encoded_len()
-            <= crate::output::OutputLimits::for_content_within(&self.text, budget.page_bytes())
-                .bytes
-            && self.fits_call_budget(budget, cancellation)
+        self.fits_content_budget(budget) && self.fits_call_budget(budget, cancellation)
     }
 
     pub fn projected_cost(&self) -> Option<crate::output::ProjectedTokenCost> {
