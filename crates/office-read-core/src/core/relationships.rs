@@ -6,37 +6,29 @@ use super::error::{Error, Result};
 use super::opc::PartName;
 use super::xml;
 
-/// Standard relationship type URIs (Transitional / ECMA-376).
 pub mod rel_types {
-    /// Relationship type for the main office document part.
+
     pub const OFFICE_DOCUMENT: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-    /// Relationship type for `styles.xml`.
+
     pub const STYLES: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-    /// Relationship type for a SpreadsheetML / DrawingML drawing part
-    /// (`xl/drawings/drawingN.xml`). Worksheet-to-drawing rel; the
-    /// drawing itself owns IMAGE rels keyed by `<a:blip r:embed=...>`.
+
     pub const DRAWING: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
-    /// Relationship type for `numbering.xml`.
+
     pub const NUMBERING: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
-    /// Relationship type for notes slide parts.
+
     pub const NOTES_SLIDE: &str =
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
 }
 
-/// Strict (ISO 29500) relationship type prefix.
 const STRICT_REL_PREFIX: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
-/// Transitional relationship type prefix.
+
 const TRANSITIONAL_REL_PREFIX: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 
-/// Normalize a Strict relationship type URI to its Transitional equivalent.
-/// Strict uses `http://purl.oclc.org/ooxml/officeDocument/relationships/...`
-/// Transitional uses `http://schemas.openxmlformats.org/officeDocument/2006/relationships/...`
-/// If it's already Transitional or an unrecognized URI, return as-is.
 fn normalize_rel_type(rel_type: String) -> String {
     if let Some(suffix) = rel_type.strip_prefix(STRICT_REL_PREFIX) {
         format!("{TRANSITIONAL_REL_PREFIX}{suffix}")
@@ -45,29 +37,24 @@ fn normalize_rel_type(rel_type: String) -> String {
     }
 }
 
-/// Indicates whether a relationship target is inside or outside the package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetMode {
-    /// Target is another part within the same OPC package.
     Internal,
-    /// Target is an external resource (e.g., a hyperlink URL).
+
     External,
 }
 
-/// A single relationship entry from a `.rels` file.
 #[derive(Debug, Clone)]
 pub struct Relationship {
-    /// Relationship ID (`rId1`, `rId2`, …).
     pub id: String,
-    /// Relationship type URI.
+
     pub rel_type: String,
-    /// Target path or URL.
+
     pub target: String,
-    /// Whether the target is internal or external.
+
     pub target_mode: TargetMode,
 }
 
-/// Parsed collection of relationships from a `.rels` file.
 #[derive(Debug, Clone)]
 pub struct Relationships {
     rels: Vec<Relationship>,
@@ -76,7 +63,6 @@ pub struct Relationships {
 }
 
 impl Relationships {
-    /// Parse a `.rels` XML file.
     pub fn parse(xml_data: &[u8]) -> Result<Self> {
         let mut reader = xml::make_fast_reader(xml_data);
         let mut rels = Vec::new();
@@ -131,7 +117,6 @@ impl Relationships {
         Self::from_vec(rels)
     }
 
-    /// Create an empty relationships collection.
     pub fn empty() -> Self {
         Self {
             rels: Vec::new(),
@@ -161,22 +146,16 @@ impl Relationships {
         })
     }
 
-    /// Look up a relationship by its ID.
     pub fn get_by_id(&self, id: &str) -> Option<&Relationship> {
         self.by_id.get(id).map(|&i| &self.rels[i])
     }
 
-    /// Return the first relationship with the given type URI.
     pub fn first_by_type(&self, rel_type: &str) -> Option<&Relationship> {
         self.by_type
             .get(rel_type)
             .and_then(|indices| indices.first().map(|&i| &self.rels[i]))
     }
 
-    /// Resolve an internal relationship target relative to a source part name.
-    ///
-    /// For package-level relationships (source is root), pass a source of `PartName::new("/").ok()`
-    /// or use `resolve_target_from_root`.
     pub fn resolve_target(&self, id: &str, source: &PartName) -> Result<PartName> {
         let rel = self
             .get_by_id(id)

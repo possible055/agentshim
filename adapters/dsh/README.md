@@ -5,8 +5,8 @@
 ## Requirements
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- DSH `0.2.x` stable releases and the explicitly supported prereleases in [package.json](./package.json). Development and CI use the DSH and Cordis versions pinned in `devDependencies`. DSH `0.1.x` is unsupported; unlisted prereleases require validation before inclusion.
-- DSH `0.2.2` prereleases require Node.js 24.9 or newer; older Node.js versions in the adapter range require a compatible DSH release. Custom DSH `0.2.2` compositions must mount an official native or PTC tool executor; standard profiles already provide one.
+- Stable DSH releases from `0.2.2` through the end of the `0.2` series, plus the prereleases listed in [package.json](./package.json).
+- Development and CI use DSH `0.2.2-rc.5` with Node.js `26.13.0`. For that DSH release, the shared Node.js range is `^24.22.1 || >=26.12.1`. Standard `web` and `headless` profiles include the tool executors. Custom compositions must mount an official native or PTC tool executor.
 - A local filesystem provider for the configured root.
 - One supported platform: Windows x64 MSVC, macOS ARM64, Linux x64 glibc, or Linux ARM64 glibc.
 - Background Bash requires `ctx.jobs` and a job controller.
@@ -62,6 +62,8 @@ Home-prefix `path` inputs to `read`, `grep`, and `glob` follow the installed DSH
 DSH `working_directory` changes apply to subsequent calls, not already running jobs. Prior per-directory engines stay alive until agent disposal so their jobs and artifacts remain available. Sandbox permissions remain anchored to the original project by DSH policy; changing cwd does not widen them.
 
 Every process call is prepared before DSH sandbox policy wraps the exact argv. `read-only` and `workspace-write` calls use `ctx.sandbox.confine()`; approved `danger-full-access` calls remain one-shot. Confinement failure never retries unconfined.
+
+On Windows, DSH reports partial process confinement. In `workspace-write`, the Windows process backend permits writes in the workspace and private temporary directory. Additional writable roots apply only to DSH filesystem tools such as `write` and `edit`. If Git Bash fails to start inside the DSH sandbox, set `env.AGENTSHIM_BASH` to the absolute path of `busybox64u.exe`.
 
 `run_in_background: true` registers a DSH-owned job. Its public `timeoutMs` is measured from successful spawn; omitted values use `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` (1800 seconds by default, range 600–14400), and explicit values may only shorten it. Expiry becomes a native `timed_out` outcome and a failed DSH job detail. `bash_status` preserves the DSH snapshot and, after native settlement, exposes exit code, failure, artifacts, `limitExceeded`, official sandbox attribution, and denial/runner-failure flags. Use `job_output`, `job_list`, and `job_kill` for the standard DSH job lifecycle. Plugin unload and owner disposal race through the same first-wins tree owner and wait for process trees, pipes, capture publication, and native threads to settle.
 

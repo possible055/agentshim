@@ -6,19 +6,14 @@ use super::error::Result;
 use super::opc::PartName;
 use super::xml;
 
-/// Content types table parsed from `[Content_Types].xml`.
-///
-/// Maps parts to MIME content types via default (by extension) and override (by part name) entries.
 #[derive(Debug, Clone)]
 pub struct ContentTypes {
-    /// Extension -> content type (both lowercased).
     defaults: HashMap<String, String>,
-    /// Part name -> content type.
+
     overrides: HashMap<PartName, String>,
 }
 
 impl ContentTypes {
-    /// Parse `[Content_Types].xml` from raw XML bytes.
     pub fn parse(xml_data: &[u8]) -> Result<Self> {
         let mut reader = xml::make_fast_reader(xml_data);
         let mut defaults = HashMap::new();
@@ -82,14 +77,10 @@ impl ContentTypes {
         })
     }
 
-    /// Resolve the content type for a part name.
-    /// Checks overrides first, then defaults by file extension.
     pub fn resolve(&self, part_name: &PartName) -> Option<&str> {
-        // Override takes precedence (case-insensitive via PartName's Eq)
         if let Some(ct) = self.overrides.get(part_name) {
             return Some(ct.as_str());
         }
-        // Fall back to default by extension
         if let Some(ext) = part_name.extension()
             && let Some(ct) = self.defaults.get(&ext.to_ascii_lowercase())
         {
@@ -98,7 +89,6 @@ impl ContentTypes {
         None
     }
 
-    /// Return the override content-type map keyed by part name.
     pub fn overrides(&self) -> &HashMap<PartName, String> {
         &self.overrides
     }

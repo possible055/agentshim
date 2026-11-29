@@ -2,20 +2,16 @@ use super::*;
 
 #[test]
 fn test_tighten_list_items_collapses_blank_lines_between_markers() {
-    // Loose list (blank lines between items) → tight list. CommonMark §5.3.
     let loose = "- a\n\n- b\n\n- c\n\nNext paragraph.";
     let tight = tighten_list_items(loose);
     assert_eq!(tight, "- a\n- b\n- c\n\nNext paragraph.");
 
-    // Ordered list likewise.
     let loose_ol = "1. one\n\n2. two\n\nDone.";
     assert_eq!(tighten_list_items(loose_ol), "1. one\n2. two\n\nDone.");
 
-    // Blank line separating a list from following prose is preserved.
     let mixed = "- only item\n\nA paragraph after the list.";
     assert_eq!(tighten_list_items(mixed), mixed);
 
-    // Non-list content is untouched.
     let prose = "# Title\n\nPara one.\n\nPara two.";
     assert_eq!(tighten_list_items(prose), prose);
 }
@@ -42,14 +38,12 @@ fn test_is_md_list_item_line() {
 
 #[test]
 fn test_bare_ordinal_suffix_is_not_a_heading() {
-    // A stranded superscript ordinal must never be promoted to a heading.
     for ord in ["st", "nd", "rd", "th", "ST", "Th", " th "] {
         assert!(
             !MarkdownOutputConverter::is_valid_heading_text(ord),
             "{ord:?} must not be a valid heading"
         );
     }
-    // Real (word-leading) headings stay valid.
     assert!(MarkdownOutputConverter::is_valid_heading_text(
         "Spring Equinox Gathering"
     ));
@@ -58,12 +52,6 @@ fn test_bare_ordinal_suffix_is_not_a_heading() {
     ));
 }
 
-/// D1 RED — when the structure tree carries an explicit heading role
-/// for a span (Word/Acrobat style: H1 → Span → MCR resolved by D8b),
-/// the markdown converter must emit `# title` regardless of font-size
-/// heuristics. Without this, every tagged Word document loses its
-/// heading hierarchy because body and heading text are often the
-/// same point size.
 #[test]
 fn test_struct_role_heading_emits_markdown_heading() {
     let converter = MarkdownOutputConverter::new();
@@ -80,9 +68,6 @@ fn test_struct_role_heading_emits_markdown_heading() {
     assert!(result.contains("Body paragraph one."));
 }
 
-/// D1 RED — heading role precedence: even on the same font size as
-/// body, Heading(2) must produce `## ...`. Mirrors the `nougat_011`
-/// failure pattern where per-section headers are body-sized.
 #[test]
 fn test_struct_role_h2_overrides_font_size_heuristic() {
     let converter = MarkdownOutputConverter::new();
@@ -97,11 +82,8 @@ fn test_struct_role_h2_overrides_font_size_heuristic() {
     );
 }
 
-/// D3 unit — `is_ordered_list_marker` recognises common forms and
-/// rejects look-alikes that are NOT lists (figure captions, years).
 #[test]
 fn test_is_ordered_list_marker_recognition() {
-    // Recognised forms.
     assert_eq!(
         MarkdownOutputConverter::is_ordered_list_marker("1. Foo"),
         Some(1)
@@ -122,17 +104,11 @@ fn test_is_ordered_list_marker_recognition() {
         MarkdownOutputConverter::is_ordered_list_marker("iv. Foo"),
         Some(1)
     );
-    // Conservative rejections so figure captions and years are not promoted.
     assert!(MarkdownOutputConverter::is_ordered_list_marker("1.1 Foo").is_none());
     assert!(MarkdownOutputConverter::is_ordered_list_marker("1986 was").is_none());
     assert!(MarkdownOutputConverter::is_ordered_list_marker("Item one").is_none());
 }
 
-/// D3 RED — three numbered items on consecutive lines must each
-/// land on their own markdown line. Reproduces the nougat_037
-/// "1. Treasurer ... 2. Safeguarding ... 3. Volunteering"
-/// collapse pattern (those three were on different baselines but
-/// joined by tight gap).
 #[test]
 fn test_numbered_list_consecutive_lines_separate() {
     let converter = MarkdownOutputConverter::new();
@@ -151,15 +127,10 @@ fn test_numbered_list_consecutive_lines_separate() {
     }
 }
 
-/// D4 RED — when an untagged paragraph is followed by a bullet list
-/// with a small geometric gap, the list must still start on a new
-/// line preceded by a blank line. Reproduces the `Intro sentence.•
-/// First` glue pattern.
 #[test]
 fn test_bullet_after_paragraph_forces_break() {
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
-    // Tight gap: body 12pt, gap 4pt (well below 1.5×).
     let intro = make_span("Intro sentence.", 0.0, 100.0, 12.0, FontWeight::Normal);
     let b1 = make_span("• First item", 0.0, 88.0, 12.0, FontWeight::Normal);
     let b2 = make_span("• Second item", 0.0, 76.0, 12.0, FontWeight::Normal);
@@ -171,9 +142,6 @@ fn test_bullet_after_paragraph_forces_break() {
     );
 }
 
-/// D1 coverage — every heading level H1..H6 from the structure tree
-/// emits the matching markdown prefix. Lock-in for #377 word /
-/// adobe-tagged docs whose body and heading text share a size.
 #[test]
 fn test_struct_role_emits_each_heading_level() {
     let converter = MarkdownOutputConverter::new();
@@ -200,10 +168,6 @@ fn test_struct_role_emits_each_heading_level() {
     }
 }
 
-/// D1 coverage — out-of-range Heading level values are clamped to
-/// the H1..H6 range. Defensive: a malformed structure tree
-/// reporting Heading(0) or Heading(99) should not produce 0 or
-/// 99 `#` characters.
 #[test]
 fn test_struct_role_heading_level_is_clamped() {
     let converter = MarkdownOutputConverter::new();
@@ -212,7 +176,6 @@ fn test_struct_role_heading_level_is_clamped() {
         let mut s = make_span("Edgy", 0.0, 100.0, 12.0, FontWeight::Normal);
         s.struct_role = Some(StructRole::Heading(raw_level));
         let result = converter.convert(&[s], &config).unwrap();
-        // Find the prefix in the first line: count `#`s.
         let first_line = result.lines().next().unwrap_or("");
         let hash_count = first_line.chars().take_while(|c| *c == '#').count();
         assert!(
@@ -225,8 +188,6 @@ fn test_struct_role_heading_level_is_clamped() {
     }
 }
 
-/// A heading must not be glued to the first list item that follows it
-/// (`## Highlights - Revenue…`).
 #[test]
 fn test_heading_not_glued_to_following_list() {
     let converter = MarkdownOutputConverter::new();
@@ -257,10 +218,6 @@ fn test_heading_not_glued_to_following_list() {
     );
 }
 
-/// D1 coverage — every list-role variant (LI / Lbl / LBody) on a
-/// span emits a `- ` bullet prefix. Lock-in against treating the
-/// three roles inconsistently, which was the original
-/// word365_structure regression.
 #[test]
 fn test_struct_role_all_list_variants_emit_bullets() {
     let converter = MarkdownOutputConverter::new();
@@ -282,9 +239,6 @@ fn test_struct_role_all_list_variants_emit_bullets() {
     }
 }
 
-/// D1 coverage — heading immediately followed by a list-item must
-/// transition cleanly: heading flushes, list emits bullet on a
-/// fresh line. Cross-defect interaction guard.
 #[test]
 fn test_heading_then_list_item_transition() {
     let converter = MarkdownOutputConverter::new();
@@ -296,7 +250,6 @@ fn test_heading_then_list_item_transition() {
     let result = converter.convert(&[h, li], &config).unwrap();
     assert!(result.contains("## Section"));
     assert!(result.contains("- First"));
-    // The heading line must not also carry the bullet.
     assert!(
         !result.contains("## - "),
         "heading prefix and bullet must not co-occur, got:\n{}",
@@ -304,12 +257,8 @@ fn test_heading_then_list_item_transition() {
     );
 }
 
-/// D3 coverage — extra whitelist + reject cases for ordered marker
-/// detection. Locks the conservative behaviour that distinguishes
-/// real lists from prose / numbers / captions.
 #[test]
 fn test_is_ordered_list_marker_extras() {
-    // Recognised: trailing space required, both `.` and `)` close.
     assert_eq!(
         MarkdownOutputConverter::is_ordered_list_marker("99. Foo"),
         Some(99)
@@ -318,32 +267,21 @@ fn test_is_ordered_list_marker_extras() {
         MarkdownOutputConverter::is_ordered_list_marker("z) Last"),
         Some(1)
     );
-    // Without the trailing space, not a list marker.
     assert!(MarkdownOutputConverter::is_ordered_list_marker("1.Foo").is_none());
-    // Without a digit/letter prefix, not a list marker.
     assert!(MarkdownOutputConverter::is_ordered_list_marker(". Foo").is_none());
     assert!(MarkdownOutputConverter::is_ordered_list_marker(") Foo").is_none());
-    // Empty / whitespace-only.
     assert!(MarkdownOutputConverter::is_ordered_list_marker("").is_none());
     assert!(MarkdownOutputConverter::is_ordered_list_marker("   ").is_none());
-    // Looks like a list but is currency / unit / decimal.
     assert!(MarkdownOutputConverter::is_ordered_list_marker("$1. Total").is_none());
     assert!(MarkdownOutputConverter::is_ordered_list_marker("3.14 pi").is_none());
-    // Long numeric (>3 digits) is not a marker (years, IDs).
     assert!(MarkdownOutputConverter::is_ordered_list_marker("2024. Year").is_none());
 }
 
-/// D2 RED — bold text only slightly larger than body must still be
-/// detected as a heading. Many tagged-but-untyped corporate docs
-/// (amt_handbook_sample, manuals) use bold + 1.05–1.1× body for
-/// section headings without /H tags. Previous threshold was bold +
-/// 1.10×.
 #[test]
 fn test_bold_slight_size_bump_is_heading() {
     let converter = MarkdownOutputConverter::new();
     let mut config = TextPipelineConfig::default();
     config.output.detect_headings = true;
-    // Body at 11pt, "section header" bold at 11.55pt (1.05× body).
     let body_a = make_span("First body sentence.", 0.0, 100.0, 11.0, FontWeight::Normal);
     let body_b = make_span("Second body sentence.", 0.0, 88.0, 11.0, FontWeight::Normal);
     let head = make_span("Section Header", 0.0, 76.0, 11.55, FontWeight::Bold);
@@ -358,11 +296,6 @@ fn test_bold_slight_size_bump_is_heading() {
     );
 }
 
-/// Wrapped list-item body that spans multiple visual lines (same
-/// /LI struct elem, same block_id, same struct_role=ListItemBody)
-/// must NOT emit a fresh `- ` bullet on the second visual line.
-/// The break should fire on a list-item *transition*, not on the
-/// mere presence of a list role.
 #[test]
 fn test_wrapped_list_item_body_does_not_emit_extra_bullet() {
     let converter = MarkdownOutputConverter::new();
@@ -396,10 +329,6 @@ fn test_wrapped_list_item_body_does_not_emit_extra_bullet() {
     );
 }
 
-/// D1 RED — list item body MCRs must emit a bullet on a new line.
-/// Reproduces the word365_structure / nougat_037 pattern where
-/// consecutive items collapse into a single line because the
-/// converter sees them as plain spans.
 #[test]
 fn test_struct_role_list_items_emit_bullets() {
     let converter = MarkdownOutputConverter::new();

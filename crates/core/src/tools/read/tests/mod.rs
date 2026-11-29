@@ -31,8 +31,6 @@ fn request(path: &str) -> ReadRequest {
     }
 }
 
-/// The 16-hex-digit shape a real `source_id` has, for tests that only need a
-/// well-formed token rather than one matching a specific fixture.
 fn sample_cursor(text_offset: Option<usize>) -> String {
     match text_offset {
         Some(offset) => format!("abcdef0123456789.{offset}"),

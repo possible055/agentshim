@@ -17,7 +17,6 @@ pub const DEFAULT_CAPTURE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const CAPTURE_LIMIT_EXCEEDED_CODE: &str = "AGENTSHIM_CAPTURE_LIMIT_EXCEEDED";
 pub const CAPTURE_IO_FAILED_CODE: &str = "AGENTSHIM_CAPTURE_IO_FAILED";
 
-/// One published capture artifact stream.
 #[derive(Clone, Debug)]
 pub(crate) struct ArtifactRecord {
     pub path: PathBuf,
@@ -27,8 +26,6 @@ pub(crate) struct ArtifactRecord {
     pub valid_text: bool,
 }
 
-/// Per-call durable capture: one unguessable session directory, one exclusive
-/// file per stream, aggregate byte ceiling, fsync before publication.
 pub(crate) struct CallCapture {
     directory: PathBuf,
     streams: Vec<(String, Mutex<File>)>,
@@ -88,9 +85,6 @@ impl CallCapture {
         })
     }
 
-    /// Resolve a capture-stream id to its slot index. Unknown ids are rejected
-    /// rather than clamped so output never lands in a neighbouring stream's
-    /// file.
     fn stream_index(&self, stream: usize) -> io::Result<usize> {
         if stream >= self.streams.len() {
             return Err(io::Error::new(
@@ -120,8 +114,6 @@ impl CallCapture {
         }
     }
 
-    /// Flush and fsync every stream, then publish the artifact records. Called
-    /// once the process tree has fully settled.
     pub fn publish(&self, complete: bool) -> io::Result<Vec<ArtifactRecord>> {
         let mut records = Vec::new();
         for (index, entry) in self.streams.iter().enumerate() {
@@ -144,10 +136,6 @@ impl CallCapture {
         Ok(records)
     }
 
-    /// True when the whole capture is valid UTF-8 without NUL bytes. Streams
-    /// the file in bounded chunks so a multi-gigabyte artifact is never held
-    /// in memory; a UTF-8 character split across a chunk boundary is carried
-    /// into the next round.
     fn text_probe(path: &Path, bytes: u64) -> io::Result<bool> {
         const CHUNK: usize = 64 * 1024;
         const CEILING: u64 = u32::MAX as u64;
@@ -182,7 +170,6 @@ impl CallCapture {
         Ok(std::str::from_utf8(&carry).is_ok_and(|text| !text.contains('\0')))
     }
 
-    /// Remove the session directory when nothing about the call needs an artifact.
     pub fn discard(&self) {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
@@ -221,7 +208,6 @@ impl CaptureSink for CallCapture {
     }
 }
 
-/// Decide whether a completed capture needs a durable artifact at all.
 pub(crate) fn should_publish(
     records: &[ArtifactRecord],
     complete: bool,
@@ -286,8 +272,6 @@ mod tests {
         bad.append(0, &[0xFF, 0xFE]).unwrap();
         assert!(!bad.publish(true).unwrap()[0].valid_text);
 
-        // `nul` is a reserved device name on Windows, so the capture id must
-        // avoid it while still exercising an embedded NUL byte.
         let embedded_nul =
             CallCapture::create(&root, "session", "embedded-nul", &["output"], 1 << 20).unwrap();
         embedded_nul.append(0, b"a\0b").unwrap();

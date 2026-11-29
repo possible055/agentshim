@@ -1,7 +1,5 @@
 use super::*;
 
-// ── Number parsing edge cases ───────────────────────────────────
-
 #[test]
 fn test_parse_negative_numbers() {
     let stream = b"-100 -200 Td";
@@ -72,8 +70,6 @@ fn test_parse_zero() {
     }
 }
 
-// ── String parsing edge cases ───────────────────────────────────
-
 #[test]
 fn test_parse_string_with_nested_parens() {
     let stream = b"(Hello (World)) Tj";
@@ -94,7 +90,6 @@ fn test_parse_string_with_escape_sequences() {
     assert_eq!(ops.len(), 1);
     match &ops[0] {
         Operator::Tj { text } => {
-            // The PDF parser should handle escape sequences
             assert!(!text.is_empty());
         }
         _ => panic!("Expected Tj"),
@@ -129,7 +124,6 @@ fn test_parse_hex_string() {
 
 #[test]
 fn test_parse_hex_string_odd_digits() {
-    // Odd number of hex digits: trailing nibble should be padded with 0
     let stream = b"<ABC> Tj";
     let ops = parse_content_stream(stream).unwrap();
     assert_eq!(ops.len(), 1);
@@ -155,8 +149,6 @@ fn test_parse_empty_hex_string() {
         _ => panic!("Expected Tj"),
     }
 }
-
-// ── Graphics state operators ────────────────────────────────────
 
 #[test]
 fn test_parse_line_width() {
@@ -250,8 +242,6 @@ fn test_parse_paint_shading() {
         _ => panic!("Expected PaintShading"),
     }
 }
-
-// ── Color operators ─────────────────────────────────────────────
 
 #[test]
 fn test_parse_gray_color() {

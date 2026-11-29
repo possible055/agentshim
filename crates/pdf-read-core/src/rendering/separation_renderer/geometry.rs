@@ -1,6 +1,5 @@
 use super::*;
 
-/// Stroke a path into the separation pixmap with the given tint value.
 pub(super) fn stroke_separation(
     pixmap: &mut Pixmap,
     path: &tiny_skia::Path,
@@ -36,11 +35,6 @@ pub(super) fn stroke_separation(
     pixmap.stroke_path(path, &paint, &stroke, transform, clip);
 }
 
-/// Apply a pending clip path to the clip stack.
-///
-/// The clip mask is identical across all plates — it depends only on the
-/// path, fill rule, current transform, and pixmap dimensions (which are
-/// shared). So we build it once and store it on the shared clip stack.
 pub(super) fn apply_separation_clip(
     pending: &mut Option<(tiny_skia::Path, FillRule)>,
     clip_stack: &mut Vec<Option<Mask>>,
@@ -50,8 +44,6 @@ pub(super) fn apply_separation_clip(
     gs_stack: &GraphicsStateStack,
 ) {
     if let Some((path, fill_rule)) = pending.take() {
-        // No pixmaps means no plates to clip — bail out early. Width/height
-        // would be zero and Mask::new would refuse them anyway.
         if pixmap_width == 0 || pixmap_height == 0 {
             return;
         }
@@ -77,7 +69,6 @@ pub(super) fn apply_separation_clip(
     }
 }
 
-/// Parse a form XObject matrix from its dictionary.
 pub(super) fn parse_form_matrix(dict: &HashMap<String, Object>) -> Transform {
     if let Some(Object::Array(arr)) = dict.get("Matrix") {
         let get_f32 = |i: usize| -> f32 {
@@ -106,7 +97,6 @@ pub(super) fn parse_form_matrix(dict: &HashMap<String, Object>) -> Transform {
     }
 }
 
-/// Combine two transformations (base + CTM).
 pub(super) fn combine_transforms(base: Transform, ctm: &Matrix) -> Transform {
     base.pre_concat(Transform::from_row(
         ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f,

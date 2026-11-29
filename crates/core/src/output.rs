@@ -9,13 +9,6 @@ pub use skip_notes::{
     GITIGNORE_RETRY_HINT, SkipNotes, SkipReason, UNDECODABLE_RETRY_HINT, search_tail,
 };
 
-/// The continuation vocabulary, named verbatim in the tool descriptions.
-///
-/// A description tells the caller to copy these back from the response, so a renderer
-/// that stops emitting one turns the description into a lie the caller cannot detect.
-/// Both ends read these constants and `tests/contract_snapshots.rs` asserts the
-/// descriptions still contain them, so renaming a field here fails the build until the
-/// description follows.
 pub const PARTIAL_MARKER: &str = "Partial:";
 pub const NEXT_START_LINE_FIELD: &str = "next_start_line";
 pub const NEXT_OFFSET_FIELD: &str = "next_offset";
@@ -29,18 +22,10 @@ pub const MAX_OUTPUT_BYTES: usize = 262_144;
 pub const OUTPUT_BYTES_ENV: &str = "AGENTSHIM_OUTPUT_BYTES";
 const DIAGNOSTIC_TRUNCATION_MARKER: &str = "\n...[diagnostic truncated]";
 
-/// Codex CLI's default `tool_output_token_limit`. Output larger than this is discarded by the
-/// client, so the byte budget is derived from it rather than from a fixed byte count.
 const TARGET_TOKENS: f64 = 10_000.0;
 const ENGLISH_BYTES_PER_TOKEN: f64 = 5.17;
 const CJK_BYTES_PER_TOKEN: f64 = 2.17;
 
-/// Parse the configured output ceiling from a raw environment value.
-///
-/// # Errors
-///
-/// Returns invalid input when the value is not an integer inside the documented
-/// range, so startup fails before any tool call renders output.
 pub fn parse_configured_byte_limit(value: Option<&OsStr>) -> io::Result<usize> {
     value.map_or(Ok(MODEL_BYTE_LIMIT), |value| {
         value
@@ -144,9 +129,6 @@ pub fn tool_error_structure(
     })
 }
 
-/// MCP keeps its historical error classes on `code` for wire compatibility. Known classes map
-/// to stable v1 codes; unmapped classes are returned unchanged so domain-specific diagnostics
-/// remain distinguishable across adapters.
 pub fn canonical_error_code(code: &str) -> &str {
     match code {
         "validation" => "INVALID_ARGS",
@@ -167,9 +149,6 @@ pub struct OutputLimits {
 }
 
 impl OutputLimits {
-    /// Narrow the byte budget for content the downstream client would tokenize densely.
-    /// CJK text costs roughly 2.17 bytes per token against 5.17 for English, so a byte
-    /// budget that is fine for English produces output the client silently truncates.
     #[must_use]
     pub fn for_content_within(text: &str, ceiling: usize) -> Self {
         Self::for_content_parts_within(std::iter::once(text), ceiling)
@@ -204,12 +183,6 @@ pub struct OutputFormatter {
 }
 
 impl OutputFormatter {
-    /// Create a formatter after reserving the header and every required tail line.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OutputError::RequiredContentTooLarge`] when mandatory content alone
-    /// exceeds the hard byte limit.
     pub fn new(
         header: impl Into<String>,
         required_tail: Vec<String>,
@@ -233,11 +206,6 @@ impl OutputFormatter {
         })
     }
 
-    /// Append one model-visible body line when all required content still fits.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OutputError::Cancelled`] when cancellation has been requested.
     pub fn try_push_line(
         &mut self,
         line: impl AsRef<str>,
@@ -260,12 +228,6 @@ impl OutputFormatter {
         Ok(true)
     }
 
-    /// Assemble and independently verify the complete model-visible result.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`OutputError::Cancelled`] on cancellation or
-    /// [`OutputError::InvariantViolation`] if the final output exceeds a hard limit.
     pub fn finish(mut self, cancellation: &CancellationToken) -> Result<String, OutputError> {
         if cancellation.is_cancelled() {
             return Err(OutputError::Cancelled);
@@ -306,22 +268,12 @@ pub fn bounded_diagnostic_within(text: &str, ceiling: usize) -> String {
     if !fits(marker, limits) {
         return String::new();
     }
-    let end = floor_char_boundary(
-        text,
-        text.len().min(limits.bytes.saturating_sub(marker.len())),
-    );
+    let end = text.floor_char_boundary(limits.bytes - marker.len());
     format!("{}{marker}", &text[..end])
 }
 
 fn fits(text: &str, limits: OutputLimits) -> bool {
     text.len() <= limits.bytes
-}
-
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -337,12 +289,9 @@ pub enum ProjectionDecision {
     Cancelled,
 }
 
-/// Optional per-call token projection supplied by a token-gating host.
 pub trait TokenGate: Send + Sync {
-    /// Token allowance for this call.
     fn ceiling(&self) -> usize;
 
-    /// Project the token cost of a tool response against the call allowance.
     fn project_tool_output(
         &self,
         text: &str,
@@ -350,7 +299,6 @@ pub trait TokenGate: Send + Sync {
         cancellation: &CancellationToken,
     ) -> ProjectionDecision;
 
-    /// Project the token cost of a fully assembled error or structured result.
     fn project_result(
         &self,
         text: &str,
@@ -360,24 +308,14 @@ pub trait TokenGate: Send + Sync {
     ) -> ProjectionDecision;
 }
 
-/// Per-call byte budget supplied by the embedding host.
-///
-/// The engine treats the host-provided budget as opaque.
-/// Implementations must be deterministic for the lifetime of one call.
 pub trait CallBudget: Send + Sync {
-    /// Hard byte ceiling for one tool response's model-visible text.
     fn page_bytes(&self) -> usize;
 
-    /// Byte ceiling for the fully encoded tool result as it leaves the host.
     fn wire_bytes(&self) -> usize;
 
-    /// Token projection when this host enforces a token allowance.
     fn token_gate(&self) -> Option<&dyn TokenGate>;
 }
 
-/// Deterministic byte-derived budget for core tests and benches. Projected tokens use
-/// a stable byte upper bound:
-/// one token per JSON-escaped payload byte plus the wrapper and image model costs.
 #[cfg(any(test, feature = "bench-internals"))]
 #[derive(Clone, Copy, Debug)]
 pub struct TestCallBudget {
@@ -411,10 +349,6 @@ impl TestCallBudget {
         let payload = TEXT_BLOCK
             .saturating_add(json_string_content_encoded_len(text))
             .saturating_add(image_count.saturating_mul(IMAGE_BLOCK));
-        // The real gate tokenizes exactly and its density ranges from roughly 1.8
-        // bytes per token (newline-dense text) to 7 (long single-character runs).
-        // Two bytes per token sits inside that band and keeps the burst ceilings the
-        // engine tests exercise on the same side of the boundary as the real gate.
         fixed.saturating_add(payload.div_ceil(2))
     }
 }
@@ -532,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_are_bounded_by_bytes_and_remain_valid_utf8() {
+    fn diagnostics_fit_the_byte_budget_with_the_truncation_marker() {
         for diagnostic in [
             "界".repeat(40_000),
             "abcdefghijklmnopqrstuvwxyz".repeat(10_000),
@@ -543,7 +477,6 @@ mod tests {
             let bounded = bounded_diagnostic_within(&diagnostic, super::MODEL_BYTE_LIMIT);
             assert!(bounded.ends_with(DIAGNOSTIC_TRUNCATION_MARKER));
             assert!(bounded.len() <= super::MODEL_BYTE_LIMIT);
-            assert!(std::str::from_utf8(bounded.as_bytes()).is_ok());
         }
     }
 

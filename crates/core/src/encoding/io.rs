@@ -15,8 +15,6 @@ pub enum TranscodeFailure {
     Binary,
 }
 
-/// Thin `Read` adapter over [`StrictDecoder`]: one strict decode stack, one BOM
-/// table, one NUL binary detection for both the chunked and the streaming paths.
 pub struct StrictTranscodingReader<'a, R> {
     reader: R,
     decoder: StrictDecoder,
@@ -67,9 +65,6 @@ impl<'a, R> StrictTranscodingReader<'a, R> {
     }
 }
 
-/// Mirror the WHATWG decode algorithm's BOM sniffing that `encoding_rs`' BOM-sniffing
-/// `new_decoder` performs: a leading UTF BOM overrides the requested encoding
-/// entirely, and legacy encodings keep their requested decoder.
 fn sniff_bom(requested: &'static Encoding, chunk: &[u8]) -> (&'static Encoding, usize) {
     if chunk.starts_with(&[0xEF, 0xBB, 0xBF]) {
         (UTF_8, 3)
@@ -166,8 +161,6 @@ pub enum SourceEncoding {
 }
 
 impl SourceEncoding {
-    /// The canonical source encoding for an `encoding_rs` encoding, as the
-    /// BOM-aware detection path would classify it.
     #[must_use]
     pub fn for_encoding(encoding: &'static Encoding) -> Self {
         if encoding == UTF_8 {
@@ -235,15 +228,6 @@ pub enum DecodeError {
     Io(#[from] io::Error),
 }
 
-/// Strictly decode one byte stream and deliver bounded UTF-8 chunks to `sink`.
-///
-/// BOM detection takes precedence over `explicit_encoding`; without either, input
-/// must be valid UTF-8. No malformed sequence is replaced.
-///
-/// # Errors
-///
-/// Returns a decode error for I/O, cancellation, malformed input, binary NUL,
-/// unsupported encoding, or decoded output above `max_decoded_bytes`.
 pub fn decode_stream<R, F>(
     mut reader: R,
     explicit_encoding: Option<&str>,
@@ -300,11 +284,6 @@ where
     })
 }
 
-/// Decode a bounded stream into one string.
-///
-/// # Errors
-///
-/// Returns the same errors as [`decode_stream`].
 #[cfg(test)]
 pub fn decode_to_string<R: Read>(
     reader: R,

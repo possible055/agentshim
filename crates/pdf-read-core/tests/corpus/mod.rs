@@ -1,18 +1,11 @@
-//! Version-controlled PDF corpus.
-//!
-//! Every fixture is synthesised in code so the bytes are reviewable in the diff and
-//! reproducible in CI. `local/` and `repos/` are git-ignored and must never back a CI
-//! assertion; this layer is the one that guards hard-limit defaults and negative cases.
-
 use std::io::Write as _;
 
-/// How the cross-reference section and `startxref` pointer are emitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XrefStyle {
     Valid,
-    /// `startxref` points at an offset that holds no cross-reference section.
+
     UnparsableStartxref,
-    /// A syntactically well-formed section that declares zero entries.
+
     EmptyTable,
 }
 
@@ -106,7 +99,6 @@ impl PdfBuilder {
         }
         pdf.extend_from_slice(b" >>\nstartxref\n");
         let pointer = match style {
-            // Far past EOF: the reader finds no `xref` keyword and must fall back.
             XrefStyle::UnparsableStartxref => xref_offset + 4096,
             XrefStyle::Valid | XrefStyle::EmptyTable => xref_offset,
         };
@@ -119,7 +111,6 @@ const HELVETICA: &str =
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
 
 struct PageSpec {
-    /// Pages that show text get `/F1` bound to the shared Helvetica object.
     uses_font: bool,
     content: Vec<u8>,
     media_box: (u32, u32),
@@ -184,8 +175,6 @@ fn text_page_content(lines: &[(&str, u32, u32, u32)]) -> Vec<u8> {
     content
 }
 
-/// Twelve pages of clean authored text. Exercises the default first-batch page cap
-/// (10) and the explicit-range cap (20) from the tool layer.
 pub const BORN_DIGITAL_PAGE_COUNT: usize = 12;
 
 pub fn born_digital_text() -> Vec<u8> {
@@ -206,8 +195,6 @@ pub fn born_digital_text() -> Vec<u8> {
     document(pages, XrefStyle::Valid)
 }
 
-/// A right-aligned multi-column table: the layout and table-detection path most at
-/// risk of ordering or floating-point nondeterminism.
 pub fn table_document() -> Vec<u8> {
     let headers = ["Year", "Revenue", "Cost", "Net Income"];
     let rows = [
@@ -242,8 +229,6 @@ pub fn table_document() -> Vec<u8> {
     )
 }
 
-/// Every glyph is its own positioned show operator, so word clustering degrades and the
-/// text-quality gate sees a fragmented layer.
 pub fn garbled_text_layer() -> Vec<u8> {
     let sample = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod";
     let mut content = b"BT\n/F1 11 Tf\n".to_vec();
@@ -269,8 +254,6 @@ pub fn garbled_text_layer() -> Vec<u8> {
     )
 }
 
-/// A full-page raster with an invisible (`Tr 3`) text layer over it: the OCR sidecar
-/// shape. Text is present but was never meant to be seen.
 pub fn hidden_text_layer() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -309,7 +292,6 @@ pub fn hidden_text_layer() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// One full-page raster and no text at all.
 pub fn full_page_image() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -342,8 +324,6 @@ pub fn full_page_image() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// Interleaves every routing-relevant page shape in one document so partial-success
-/// behaviour has a single fixture to assert against.
 pub const MIXED_TEXT_PAGE: usize = 0;
 pub const MIXED_IMAGE_PAGE: usize = 1;
 pub const MIXED_VECTOR_PAGE: usize = 2;
@@ -413,8 +393,6 @@ pub fn mixed_document() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// Filled and stroked paths only: no text and no image XObject. Must not be reported as
-/// a blank page.
 pub fn vector_graphics() -> Vec<u8> {
     document(
         vec![PageSpec {
@@ -427,7 +405,6 @@ pub fn vector_graphics() -> Vec<u8> {
     )
 }
 
-/// No text, no paint operations, no images.
 pub fn blank_page() -> Vec<u8> {
     document(
         vec![PageSpec {
@@ -439,7 +416,6 @@ pub fn blank_page() -> Vec<u8> {
     )
 }
 
-/// Broken-xref trigger one: `startxref` points past the section, so parsing fails.
 pub fn broken_xref_unparsable() -> Vec<u8> {
     document(
         vec![PageSpec {
@@ -451,7 +427,6 @@ pub fn broken_xref_unparsable() -> Vec<u8> {
     )
 }
 
-/// Broken-xref trigger two: the section parses cleanly but declares zero entries.
 pub fn broken_xref_empty_table() -> Vec<u8> {
     document(
         vec![PageSpec {
@@ -463,8 +438,6 @@ pub fn broken_xref_empty_table() -> Vec<u8> {
     )
 }
 
-/// Real producers Flate nearly every content stream, so the corpus needs one ordinary
-/// compressed document alongside the raw ones.
 pub fn flate_compressed_text() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -502,9 +475,6 @@ fn deflate_bytes(data: &[u8]) -> Vec<u8> {
     encoder.finish().expect("finish deflate fixture")
 }
 
-/// Nominal decompressed size of the Flate negatives. Above both per-stream caps (16 MiB
-/// text, 32 MiB image) and below the 256 MiB no-budget backstop, so one fixture covers
-/// both the refusal under a call budget and the permissive library default.
 pub const FLATE_BOMB_DECODED_BYTES: usize = 48 * 1024 * 1024;
 
 fn deflate_filler(total: usize, byte: u8) -> Vec<u8> {
@@ -519,7 +489,6 @@ fn deflate_filler(total: usize, byte: u8) -> Vec<u8> {
     encoder.finish().expect("finish deflate fixture")
 }
 
-/// A page whose content stream inflates to [`FLATE_BOMB_DECODED_BYTES`].
 pub fn flate_bomb_content_stream() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -538,9 +507,6 @@ pub fn flate_bomb_content_stream() -> Vec<u8> {
         page_tree,
         format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"),
     );
-    // The page advertises a font so the text extractor actually processes the stream. A
-    // resourceless page short-circuits as "cannot contain text", which would make the
-    // fixture prove nothing about the decode path.
     builder.define(
         page,
         format!(
@@ -551,7 +517,6 @@ pub fn flate_bomb_content_stream() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// An image XObject whose Flate stream inflates to [`FLATE_BOMB_DECODED_BYTES`].
 pub fn flate_bomb_image() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -588,8 +553,6 @@ pub fn flate_bomb_image() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// Declared pixel dimensions that would need roughly 30 GB of RGB surface, backed by a
-/// few bytes of sample data.
 pub fn oversized_image_dimensions() -> Vec<u8> {
     let mut builder = PdfBuilder::new();
     let catalog = builder.reserve();
@@ -621,8 +584,6 @@ pub fn oversized_image_dimensions() -> Vec<u8> {
     builder.build(catalog)
 }
 
-/// A page whose MediaBox is large enough that a naive DPI scale would blow the render
-/// surface budget.
 pub fn oversized_media_box() -> Vec<u8> {
     document(
         vec![PageSpec {
@@ -634,17 +595,10 @@ pub fn oversized_media_box() -> Vec<u8> {
     )
 }
 
-/// Text-showing operations on a page dense enough to pass the default span ceiling.
 pub const DENSE_PAGE_FITTING_OPERATIONS: usize = 5_000;
-/// Text-showing operations on a page dense enough to exceed it.
+
 pub const DENSE_PAGE_REFUSED_OPERATIONS: usize = 40_000;
 
-/// One page carrying `operations` positioned text runs on an ordinary grid.
-///
-/// Nothing here is malformed or compressed suspiciously — this is the shape a large
-/// table, a map label layer, or an OCR text layer takes. It is the input class the
-/// per-stream byte ceilings do not describe: every individual allocation is small, and
-/// the page is expensive because there are so many of them.
 fn dense_page_content(operations: usize) -> Vec<u8> {
     let mut content = Vec::new();
     for index in 0..operations {
@@ -670,14 +624,9 @@ pub fn dense_text_page(operations: usize) -> Vec<u8> {
     )
 }
 
-/// Zero-based index of the page that exceeds the span ceiling in [`mixed_density`].
 pub const MIXED_DENSITY_REFUSED_PAGE: usize = 1;
 pub const MIXED_DENSITY_PAGE_COUNT: usize = 3;
 
-/// An ordinary page, then one too dense to deliver, then another ordinary page.
-///
-/// The middle page is the whole point: refusing it must not cost the caller the two
-/// either side of it.
 pub fn mixed_density() -> Vec<u8> {
     document(
         vec![

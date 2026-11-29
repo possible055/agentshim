@@ -1,35 +1,29 @@
-//! Text extraction from PPT binary records.
-
 use super::persist::{self, PersistDirectory};
 use super::records::*;
 use super::{PptError, Result};
 
-/// Guards against pathologically deep (or maliciously crafted) shape nesting.
 const MAX_SHAPE_DEPTH: usize = 64;
 
-/// Text type from TextHeaderAtom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextType {
-    /// Title placeholder text.
     Title,
-    /// Body / content placeholder text.
+
     Body,
-    /// Speaker notes text.
+
     Notes,
-    /// Other or unclassified text.
+
     Other,
-    /// Centered body placeholder.
+
     CenterBody,
-    /// Centered title placeholder.
+
     CenterTitle,
-    /// Half-size body placeholder.
+
     HalfBody,
-    /// Quarter-size body placeholder.
+
     QuarterBody,
 }
 
 impl TextType {
-    /// Convert a `TextHeaderAtom` type integer to a `TextType`.
     pub fn from_u32(val: u32) -> Self {
         match val {
             0 => Self::Title,
@@ -45,40 +39,19 @@ impl TextType {
     }
 }
 
-/// A text run extracted from a slide.
 #[derive(Debug, Clone)]
 pub struct TextRun {
-    /// The role of this text within its slide.
     pub text_type: TextType,
-    /// The decoded text content.
+
     pub text: String,
 }
 
-/// Extract per-slide text from a "PowerPoint Document" stream.
-///
-/// `current_user` is the raw "Current User" stream, if present.
-///
-/// PPT97 files are saved incrementally: a slide's *current* content lives in
-/// a `Slide` container located via the persist object directory, not
-/// necessarily wherever a naive front-to-back scan first stumbles on
-/// slide-shaped data (stale, superseded copies of records are routinely left
-/// behind in the stream by earlier saves). This resolves each slide through
-/// that directory — see the `persist` module — falling back to weaker
-/// heuristics only when a usable directory can't be built at all (e.g. a
-/// minimal hand-built stream that never went through a real save cycle).
 pub fn extract_slides_text(stream: &[u8], current_user: Option<&[u8]>) -> Result<Vec<SlideText>> {
     if let Some(dir) = persist::build(stream, current_user)?
         && let Some(slides) = extract_slides_via_persist(stream, &dir)?
+        && slides.iter().any(|slide| !slide.text_runs.is_empty())
     {
-        // A resolved-but-entirely-textless result is ambiguous: it's the
-        // correct answer for a genuinely text-free deck (image-only
-        // slides), but it's also what a corrupted persist chain that
-        // resolved to the wrong offsets looks like. Fall through to the
-        // weaker heuristics below rather than committing to it — if they
-        // also come up empty, this was the right answer all along.
-        if !slides.is_empty() && slides.iter().any(|s| !s.text_runs.is_empty()) {
-            return attach_persisted_notes(stream, &dir, slides);
-        }
+        return attach_persisted_notes(stream, &dir, slides);
     }
 
     if let Some(slide_list) = find_descendant(stream, RT_SLIDE_LIST_WITH_TEXT, SLWT_SLIDES, 0)? {
@@ -88,8 +61,6 @@ pub fn extract_slides_text(stream: &[u8], current_user: Option<&[u8]>) -> Result
         }
     }
 
-    // Last resort: no resolvable structure at all — dump whatever text atoms
-    // exist anywhere in the stream as a single slide.
     let mut runs = Vec::new();
     extract_shape_text(stream, 0, &[], &mut runs)?;
     if runs.is_empty() {
@@ -192,20 +163,6 @@ fn collect_containers<'a>(
     Ok(())
 }
 
-/// Resolve the current "Slides" list through the persist directory and
-/// extract each slide's shape text from its resolved `Slide` container.
-///
-/// Also collects each slide's own outline-text sequence — the
-/// `TextHeaderAtom`/`TextCharsAtom`/`TextBytesAtom` runs that directly follow
-/// its `SlidePersistAtom` in `SlideListWithTextContainer` — because many
-/// placeholder shapes don't embed their text directly at all: they hold only
-/// an `OutlineTextRefAtom`, an index into that same per-slide sequence
-/// ([MS-PPT] 2.4.15.6). Resolving text purely from the `Slide` container's own
-/// records, without this table, silently drops that text.
-///
-/// Returns `None` if the `DocumentContainer` or its slide list can't be
-/// resolved at all (directory present but unusable); returns `Some(vec![])`
-/// if the slide list resolves but is empty.
 fn extract_slides_via_persist(
     stream: &[u8],
     dir: &PersistDirectory,
@@ -262,9 +219,6 @@ fn extract_text_list_via_persist(
                 current_type = TextType::from_u32(t);
             }
             RT_TEXT_CHARS => {
-                // Positional index into this list is meaningful (it's what
-                // OutlineTextRefAtom references) — an empty run still
-                // occupies a slot and must not be skipped here.
                 push_text_run(&mut outline_texts, current_type, decode_utf16le(rec.data)?)?;
             }
             RT_TEXT_BYTES => {
@@ -287,13 +241,6 @@ fn extract_text_list_via_persist(
     Ok(Some(slides))
 }
 
-/// Resolve one slide's shape text: locate its `Slide` container via the
-/// persist directory and walk its shape tree, resolving any
-/// `OutlineTextRefAtom` references against `outline_texts`.
-///
-/// Every persist-directory-resolved slide is kept regardless of whether text
-/// was found — an image-only slide is still a slide, and the presentation's
-/// true slide count matters for numbering.
 fn resolve_persisted_text(
     stream: &[u8],
     dir: &PersistDirectory,
@@ -310,21 +257,6 @@ fn resolve_persisted_text(
     Ok(SlideText { text_runs })
 }
 
-/// Recursively collect a shape tree's text, in document order, from a bounded
-/// record region (a resolved `Slide`/`Notes`/`MainMaster` container's own
-/// children).
-///
-/// Text comes from two places: `TextHeaderAtom` + `TextCharsAtom`/
-/// `TextBytesAtom` pairs embedded directly in a shape, or an
-/// `OutlineTextRefAtom` resolved against `outline_texts` (see
-/// [`extract_slides_via_persist`]) for shapes that store their text there
-/// instead. Pass `&[]` when no outline-text table applies (e.g. the
-/// no-persist-directory fallback).
-///
-/// Bounded per [`RecordIter`]'s container semantics: a corrupted/oversized
-/// length on one shape can, at worst, truncate the remaining shapes within
-/// that *same* container — it can never affect anything outside the region
-/// this function was called with.
 fn extract_shape_text(
     data: &[u8],
     depth: usize,
@@ -378,13 +310,6 @@ fn extract_shape_text(
     Ok(())
 }
 
-/// Fallback used only when the persist directory can't be resolved at all:
-/// derive slide boundaries from a `SlideListWithText`'s own inline text cache
-/// — a `SlidePersistAtom` followed directly by `TextHeaderAtom` +
-/// `TextCharsAtom`/`TextBytesAtom` pairs ([MS-PPT] 2.4.14.3). The resolved
-/// `Slide` container (primary path above) additionally resolves
-/// `OutlineTextRefAtom` indirection against this same sequence; this fallback
-/// is only reached when persist resolution isn't available at all.
 fn extract_slides_from_slide_list_cache(slide_list: &[u8]) -> Result<Vec<SlideText>> {
     let mut slides: Vec<SlideText> = Vec::new();
     let mut current: Option<SlideText> = None;
@@ -439,7 +364,6 @@ fn extract_slides_from_slide_list_cache(slide_list: &[u8]) -> Result<Vec<SlideTe
     Ok(slides)
 }
 
-/// Bounded children of the container at `offset`, if it is one of type `rec_type`.
 fn bounded_container_children(
     stream: &[u8],
     offset: usize,
@@ -465,8 +389,6 @@ fn bounded_container_children(
     Ok(Some(children))
 }
 
-/// Single-level search for a direct child record matching `rec_type` and
-/// `instance`, returning its bounded children.
 fn find_child(data: &[u8], rec_type: u16, instance: u16) -> Result<Option<&[u8]>> {
     for rec in RecordIter::new(data) {
         let rec = rec?;
@@ -477,10 +399,6 @@ fn find_child(data: &[u8], rec_type: u16, instance: u16) -> Result<Option<&[u8]>
     Ok(None)
 }
 
-/// Bounded recursive search for a descendant record matching `rec_type` and
-/// `instance`, returning its bounded children. Only used by the legacy
-/// fallback path, where the structure isn't guaranteed to place the target at
-/// any particular depth.
 fn find_descendant(
     data: &[u8],
     rec_type: u16,
@@ -508,10 +426,8 @@ fn find_descendant(
     Ok(None)
 }
 
-/// Text content of a single slide.
 #[derive(Debug, Clone)]
 pub struct SlideText {
-    /// All text runs belonging to this slide.
     pub text_runs: Vec<TextRun>,
 }
 

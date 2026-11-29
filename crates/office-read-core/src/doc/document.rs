@@ -1,5 +1,3 @@
-//! High-level DOC document API.
-
 use std::io::{Read, Seek};
 
 use crate::cfb::CfbReader;
@@ -8,10 +6,8 @@ use super::error::{DocError, Result};
 use super::fib::Fib;
 use super::piece_table::{extract_text, parse_clx, sanitize_text};
 
-/// A parsed legacy Word document.
 #[derive(Debug)]
 pub struct DocDocument {
-    /// The raw extracted text (after sanitization).
     text: String,
 }
 
@@ -37,7 +33,6 @@ impl DocDocument {
         })
     }
 
-    /// Open a DOC file from a reader.
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let mut cfb = CfbReader::new(reader)?;
 
@@ -52,7 +47,6 @@ impl DocDocument {
 
         let fib = Fib::parse(&word_doc)?;
 
-        // Open the appropriate table stream; try preferred first, then fallback.
         let (preferred, alternate) = if fib.use_table1 {
             ("1Table", "0Table")
         } else {
@@ -73,7 +67,6 @@ impl DocDocument {
             });
         }
 
-        // Extract CLX from the table stream.
         let clx_start = fib.clx_offset as usize;
         let clx_end = clx_start
             .checked_add(fib.clx_size as usize)
@@ -88,7 +81,6 @@ impl DocDocument {
         let clx_data = &table_stream[clx_start..clx_end];
         let pieces = parse_clx(clx_data)?;
 
-        // Extract main document text only (not footnotes, headers, etc.).
         let raw_text = extract_text(&word_doc, &pieces, fib.text_len)?;
         let text = sanitize_text(&raw_text);
         crate::budget::charge_model_text("office_doc_text_bytes", text.len())
@@ -98,7 +90,6 @@ impl DocDocument {
         Ok(Self { text })
     }
 
-    /// Convert to markdown (basic: paragraphs separated by blank lines).
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut result = String::new();

@@ -3,37 +3,6 @@ use super::preflight::*;
 use super::*;
 
 impl PdfDocument {
-    /// Enumerate images on a page without decompressing any stream (Phase 1).
-    ///
-    /// Walks the page content stream once and reads image metadata (dimensions,
-    /// colour space, filter chain, compressed size) directly from each Image
-    /// XObject dictionary. No pixel data is decoded. Returns a handle per image
-    /// in content-stream paint order.
-    ///
-    /// Call [`crate::PdfImageHandle::decode`] on individual handles to materialise only
-    /// the images you need, or [`crate::PdfImageHandle::raw_compressed_bytes`] to forward
-    /// compressed data (e.g. JPEG bytes) without recompression.
-    ///
-    /// Form XObjects (subtype `/Form`) are recursed into, matching the behaviour
-    /// of [`PdfDocument::extract_images`]. Cycle detection (depth limit 100) and
-    /// the document's Form stream cache are used. Images inside nested or shared
-    /// Forms receive the correct final CTM-composed `bbox` / `rotation_degrees`.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # use pdf_oxide::PdfDocument;
-    /// # let bytes = std::fs::read("page.pdf").unwrap();
-    /// let doc = PdfDocument::from_bytes(bytes).unwrap();
-    ///
-    /// // Decode only images larger than a thumbnail threshold
-    /// let images: Vec<_> = doc.page_image_handles(0)?
-    ///     .into_iter()
-    ///     .filter(|h| h.width >= 200 && h.height >= 200)
-    ///     .map(|h| h.decode())
-    ///     .collect::<Result<_, _>>()?;
-    /// # Ok::<(), pdf_oxide::error::Error>(())
-    /// ```
     pub fn page_image_handles(
         &self,
         page_index: usize,
@@ -68,10 +37,8 @@ impl PdfDocument {
             Err(_) => return Ok(Vec::new()),
         };
 
-        // Resource-name colour-space map for this page scope (§8.6.6 / §8.9.7).
         let cs_map = self.build_color_space_map(resources.as_ref());
 
-        // Pre-resolve the XObject dictionary once
         let xobject_dict = if let Some(ref res) = resources {
             if let Some(res_dict) = res.as_dict() {
                 if let Some(xobj_entry) = res_dict.get("XObject") {
@@ -151,12 +118,6 @@ impl PdfDocument {
         Ok(handles)
     }
 
-    /// Collect zero or more image handles for a `Do` operator.
-    ///
-    /// If the target is an Image XObject, returns a vec containing one handle
-    /// (paint_order is advanced). If it is a Form XObject, recurses and returns
-    /// all image handles found inside (including nested Forms), with correct
-    /// paint_order and CTM composition for every handle.
     pub(super) fn collect_handles_from_do<'s>(
         &'s self,
         name: &str,
@@ -228,19 +189,6 @@ impl PdfDocument {
         }
     }
 
-    /// Recursively collect image handles from a Form XObject.
-    ///
-    /// This is the handles-side equivalent of `extract_images_from_form_xobject`.
-    /// It uses the same cycle detection (ObjectRef stack + depth 100), the same
-    /// Form Resources fallback rules, the same Form /Matrix handling, and reuses
-    /// the document's xobject_stream_cache (50 MiB bound) for decompressed Form
-    /// content.
-    ///
-    /// Unlike the materialised path, we do not cache "raw" handles — we compose
-    /// the full CTM (`parent_ctm * form_matrix`) at entry and let every inner
-    /// handle (and nested Form) naturally receive the final geometry. This is
-    /// simpler for the two-phase API and produces correct `bbox`/`rotation_degrees`
-    /// / `ctm` fields on the returned handles.
     pub(super) fn collect_image_handles_from_form_xobject<'s>(
         &'s self,
         xobject_ref: crate::object::ObjectRef,
@@ -254,7 +202,6 @@ impl PdfDocument {
         use crate::content::Operator;
         use crate::extractors::images::image_handle_from_inline;
 
-        // Cycle detection — identical policy to the materialised extraction path.
         if xobject_stack.contains(&xobject_ref) || xobject_stack.len() >= 100 {
             return Ok(Vec::new());
         }
@@ -269,7 +216,6 @@ impl PdfDocument {
             }
         };
 
-        // Form's own Resources (fallback to the parent's resources if absent).
         let form_resources = if let Some(form_res) = xobj_dict.get("Resources") {
             if let Some(ref_obj) = form_res.as_reference() {
                 self.load_object(ref_obj)?
@@ -280,7 +226,6 @@ impl PdfDocument {
             parent_resources.clone()
         };
 
-        // Pre-resolve the XObject dictionary for *this* Form's Resources.
         let form_xobject_dict = if let Some(res_dict) = form_resources.as_dict() {
             if let Some(xobj_entry) = res_dict.get("XObject") {
                 let resolved = if let Some(ref_obj) = xobj_entry.as_reference() {
@@ -296,7 +241,6 @@ impl PdfDocument {
             None
         };
 
-        // Form's own transformation matrix (default identity).
         let form_matrix = if let Some(matrix_obj) = xobj_dict.get("Matrix") {
             self.parse_matrix_from_object(matrix_obj)
                 .unwrap_or_else(crate::content::Matrix::identity)
@@ -304,7 +248,6 @@ impl PdfDocument {
             crate::content::Matrix::identity()
         };
 
-        // Decode the Form stream (respecting the 50 MiB document-level cache).
         let cached_stream = self
             .xobject_stream_cache
             .lock_or_recover()
@@ -326,7 +269,6 @@ impl PdfDocument {
             }
         };
 
-        // Parse with the fast images-only parser (same as the materialised path).
         let operators = match parse_content_stream_images_only(&stream_data) {
             Ok(ops) => ops,
             Err(_) => {
@@ -335,11 +277,6 @@ impl PdfDocument {
             }
         };
 
-        // Critical CTM composition:
-        // Start the form's internal graphics state with `parent_ctm * form_matrix`.
-        // Every image (and nested Form) discovered inside will then have its
-        // handle's bbox/rotation/ctm computed with the *final* transform that
-        // will be active when the image is painted on the page.
         let start_ctm = parent_ctm.multiply(&form_matrix);
         let mut ctm_stack = vec![start_ctm];
         let mut handles = Vec::new();
@@ -409,12 +346,6 @@ impl PdfDocument {
         Ok(handles)
     }
 
-    /// Extract images with pre-decompression filtering.
-    ///
-    /// Applies dimension and pixel-count checks using XObject dictionary metadata
-    /// BEFORE expensive stream decompression. This avoids decompressing oversized
-    /// images (e.g., 36MP presentation slides) or tiny glyph fragments that will
-    /// be discarded downstream.
     pub(super) fn extract_images_filtered(
         &self,
         page_index: usize,
@@ -423,17 +354,14 @@ impl PdfDocument {
         use crate::content::parse_content_stream_images_only;
         use crate::content::Operator;
 
-        // Get page object and resources
         let page = self.get_page(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
         })?;
 
-        // Get content stream
         let content_data = self.get_page_content_data(page_index)?;
 
-        // Resolve resources
         let resources = match page_dict.get("Resources") {
             Some(res) => {
                 if let Some(ref_obj) = res.as_reference() {
@@ -445,23 +373,17 @@ impl PdfDocument {
             None => None,
         };
 
-        // Parse content stream with image-only fast path (skips BT/ET text blocks)
         let operators = match parse_content_stream_images_only(&content_data) {
             Ok(ops) => ops,
             Err(_) => {
-                // If content stream parsing fails, return empty
                 return Ok(Vec::new());
             }
         };
 
         let mut images = Vec::new();
         let mut ctm_stack = vec![crate::content::Matrix::identity()];
-        // Shared cycle detection stack for Form XObject recursion.
-        // This must persist across all Do operator calls to detect circular references
-        // (e.g., Form X0 references X1 which references X0).
         let mut xobject_stack = Vec::new();
 
-        // Pre-resolve XObject dictionary once (avoids re-resolving per Do operator)
         let xobject_dict = if let Some(ref res) = resources {
             if let Some(res_dict) = res.as_dict() {
                 if let Some(xobj_entry) = res_dict.get("XObject") {
@@ -481,10 +403,8 @@ impl PdfDocument {
             None
         };
 
-        // Parse content stream operators to extract images from Do operators
         for op in operators {
             match op {
-                // Graphics state operators
                 Operator::SaveState => {
                     if let Some(current_ctm) = ctm_stack.last() {
                         ctm_stack.push(*current_ctm);
@@ -498,12 +418,10 @@ impl PdfDocument {
                 Operator::Cm { a, b, c, d, e, f } => {
                     if let Some(current_ctm) = ctm_stack.last_mut() {
                         let matrix = crate::content::Matrix { a, b, c, d, e, f };
-                        // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM
                         *current_ctm = matrix.multiply(current_ctm);
                     }
                 }
 
-                // XObject reference operator - Extract images referenced via Do
                 Operator::Do { name } => {
                     if let Some(ref xobj_dict) = xobject_dict {
                         let current_ctm = ctm_stack
@@ -523,7 +441,6 @@ impl PdfDocument {
                     }
                 }
 
-                // Inline image operator
                 Operator::InlineImage { dict, data } => {
                     let current_ctm = ctm_stack
                         .last()
@@ -534,17 +451,13 @@ impl PdfDocument {
                     }
                 }
 
-                _ => {} // Ignore other operators
+                _ => {}
             }
         }
 
         Ok(images)
     }
 
-    /// Extract images referenced by a Do operator in the content stream.
-    ///
-    /// Accepts a pre-resolved XObject dictionary to avoid redundant lookups
-    /// when called repeatedly (e.g., 194 Do operators on a single page).
     pub(super) fn extract_images_from_xobject_do(
         &self,
         name: &str,
@@ -558,13 +471,11 @@ impl PdfDocument {
 
         let mut images = Vec::new();
 
-        // Get the specific XObject by name
         let xobject_ref_obj = match xobject_dict.get(name) {
             Some(obj) => obj,
-            None => return Ok(images), // Named XObject not found
+            None => return Ok(images),
         };
 
-        // Load XObject (can be indirect reference or direct object)
         let xobject_ref_opt = xobject_ref_obj.as_reference();
         let xobject = if let Some(ref_obj) = xobject_ref_opt {
             self.load_object(ref_obj)?
@@ -576,7 +487,6 @@ impl PdfDocument {
             reason: "XObject is not a dictionary".to_string(),
         })?;
 
-        // Check Subtype
         let subtype = xobject_dict
             .get("Subtype")
             .and_then(|s| s.as_name())
@@ -584,9 +494,6 @@ impl PdfDocument {
 
         match subtype {
             "Image" => {
-                // Pre-decompression filtering using dictionary metadata.
-                // These checks use Width/Height/ColorSpace from the XObject dictionary
-                // which are available WITHOUT decompressing the image stream data.
                 let w = xobject_dict
                     .get("Width")
                     .and_then(|o| o.as_integer())
@@ -601,7 +508,6 @@ impl PdfDocument {
                 if (w as u64) * (h as u64) > filter.max_pixels {
                     return Ok(images);
                 }
-                // Skip small Indexed colorspace images (Type3 font glyph fragments)
                 if filter.skip_indexed_small > 0
                     && (w < filter.skip_indexed_small || h < filter.skip_indexed_small)
                 {
@@ -619,7 +525,6 @@ impl PdfDocument {
                     }
                 }
 
-                // Only clone+modify when ColorSpace needs resolving from indirect ref
                 let needs_cs_resolve = matches!(
                     &xobject,
                     Object::Stream { dict, .. } if matches!(dict.get("ColorSpace"), Some(Object::Reference(_)))
@@ -646,19 +551,16 @@ impl PdfDocument {
                     &xobject
                 };
 
-                // Extract as Image XObject
                 if let Ok(mut image) = extract_image_from_xobject(
                     Some(self),
                     xobject_for_extract,
                     xobject_ref_opt,
                     None,
                 ) {
-                    // In PDF, images are mapped from unit square (0,0 to 1,1) to the CTM.
                     let unit_rect = crate::geometry::Rect::new(0.0, 0.0, 1.0, 1.0);
                     let bbox = self.transform_bbox_with_ctm(&unit_rect, ctm);
                     image.set_bbox(bbox);
 
-                    // Capture transformation matrix and rotation (v0.3.14)
                     image.set_matrix([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f]);
                     image.set_rotation_degrees(Self::matrix_to_rotation(ctm));
 
@@ -666,8 +568,6 @@ impl PdfDocument {
                 }
             }
             "Form" => {
-                // Recursively extract from Form XObject
-                // Only process if we have a valid reference and parent resources
                 if let (Some(ref_obj), Some(parent_res)) = (xobject_ref_opt, resources) {
                     if let Ok(mut form_images) = self.extract_images_from_form_xobject(
                         ref_obj,
@@ -681,7 +581,7 @@ impl PdfDocument {
                     }
                 }
             }
-            _ => {} // Skip other types (PS, etc.)
+            _ => {}
         }
 
         Ok(images)

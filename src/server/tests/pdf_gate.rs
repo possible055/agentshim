@@ -51,9 +51,6 @@ fn occupied_pdf_gate_rejects_pdf_without_blocking_text_reads() {
     );
 }
 
-// The second attempt after `file_changed` must not have to re-take the gate. With a
-// single slot, re-taking inside the same call would time out and surface as
-// `resource_busy`, turning one retryable condition into an unrelated one.
 #[test]
 fn a_file_changed_retry_holds_the_pdf_gate_instead_of_re_taking_it() {
     let _serialised = crate::tools::read::global_read_state_guard();
@@ -83,8 +80,6 @@ fn a_file_changed_retry_holds_the_pdf_gate_instead_of_re_taking_it() {
     assert_eq!(server.tool_engine.available_pdf_slots_for_test(), 1);
 }
 
-// The ceiling returns control to the client without preempting the dedicated PDF
-// worker. That worker must retain its permits until it actually stops.
 #[test]
 fn a_mode_runtime_ceiling_reports_resource_timeout_and_retains_permits_until_completion() {
     let _serialised = crate::tools::read::global_read_state_guard();

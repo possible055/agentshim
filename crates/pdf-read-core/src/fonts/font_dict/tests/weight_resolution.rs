@@ -1,16 +1,14 @@
 use super::*;
 
-/// Integration Test 1: ForceBold flag detection (PDF Spec Table 123, bit 19)
 #[test]
 fn test_get_font_weight_force_bold_flag() {
-    // Test ForceBold flag set (bit 19 = 0x80000 = 524288)
     let font_with_force_bold = FontInfo {
         base_font: "Helvetica".to_string(),
         subtype: "Type1".to_string(),
         encoding: Encoding::Standard("WinAnsiEncoding".to_string()),
         to_unicode: None,
-        font_weight: None,    // No explicit weight
-        flags: Some(0x80000), // ForceBold flag set
+        font_weight: None,
+        flags: Some(0x80000),
         stem_v: None,
         ascent: 0.95,
         descent: -0.35,
@@ -49,14 +47,13 @@ fn test_get_font_weight_force_bold_flag() {
     assert_eq!(font_with_force_bold.get_font_weight(), FontWeight::Bold);
     assert!(font_with_force_bold.is_bold());
 
-    // Test without ForceBold flag
     let font_without_force_bold = FontInfo {
         base_font: "Helvetica".to_string(),
         subtype: "Type1".to_string(),
         encoding: Encoding::Standard("WinAnsiEncoding".to_string()),
         to_unicode: None,
         font_weight: None,
-        flags: Some(0x40000), // Different flag, NOT ForceBold
+        flags: Some(0x40000),
         stem_v: None,
         ascent: 0.95,
         descent: -0.35,
@@ -99,10 +96,8 @@ fn test_get_font_weight_force_bold_flag() {
     assert!(!font_without_force_bold.is_bold());
 }
 
-/// Integration Test 2: StemV analysis for weight inference
 #[test]
 fn test_get_font_weight_stem_v_analysis() {
-    // Test StemV > 110 → Bold
     let font_heavy_stem = FontInfo {
         base_font: "UnknownFont".to_string(),
         subtype: "Type1".to_string(),
@@ -110,7 +105,7 @@ fn test_get_font_weight_stem_v_analysis() {
         to_unicode: None,
         font_weight: None,
         flags: None,
-        stem_v: Some(120.0), // Heavy stem
+        stem_v: Some(120.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,
@@ -148,7 +143,6 @@ fn test_get_font_weight_stem_v_analysis() {
     assert_eq!(font_heavy_stem.get_font_weight(), FontWeight::Bold);
     assert!(font_heavy_stem.is_bold());
 
-    // Test StemV 80-110 → Medium
     let font_medium_stem = FontInfo {
         base_font: "UnknownFont".to_string(),
         subtype: "Type1".to_string(),
@@ -156,7 +150,7 @@ fn test_get_font_weight_stem_v_analysis() {
         to_unicode: None,
         font_weight: None,
         flags: None,
-        stem_v: Some(95.0), // Medium stem
+        stem_v: Some(95.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,
@@ -194,7 +188,6 @@ fn test_get_font_weight_stem_v_analysis() {
     assert_eq!(font_medium_stem.get_font_weight(), FontWeight::Medium);
     assert!(!font_medium_stem.is_bold());
 
-    // Test StemV < 80 → Normal
     let font_light_stem = FontInfo {
         base_font: "UnknownFont".to_string(),
         subtype: "Type1".to_string(),
@@ -202,7 +195,7 @@ fn test_get_font_weight_stem_v_analysis() {
         to_unicode: None,
         font_weight: None,
         flags: None,
-        stem_v: Some(70.0), // Light stem
+        stem_v: Some(70.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,
@@ -241,18 +234,16 @@ fn test_get_font_weight_stem_v_analysis() {
     assert!(!font_light_stem.is_bold());
 }
 
-/// Integration Test 3: Priority cascade (FontWeight > ForceBold > Name > StemV)
 #[test]
 fn test_get_font_weight_priority_cascade() {
-    // Priority 1: Explicit FontWeight field overrides everything
     let font_explicit = FontInfo {
-        base_font: "Helvetica-Bold".to_string(), // Name says Bold
+        base_font: "Helvetica-Bold".to_string(),
         subtype: "Type1".to_string(),
         encoding: Encoding::Standard("WinAnsiEncoding".to_string()),
         to_unicode: None,
-        font_weight: Some(300), // But explicit weight is Light
-        flags: Some(0x80000),   // ForceBold flag set
-        stem_v: Some(120.0),    // Heavy stem
+        font_weight: Some(300),
+        flags: Some(0x80000),
+        stem_v: Some(120.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,
@@ -290,15 +281,14 @@ fn test_get_font_weight_priority_cascade() {
     assert_eq!(font_explicit.get_font_weight(), FontWeight::Light);
     assert!(!font_explicit.is_bold());
 
-    // Priority 2: ForceBold overrides name and StemV
     let font_force_bold = FontInfo {
-        base_font: "Helvetica".to_string(), // Name says Normal
+        base_font: "Helvetica".to_string(),
         subtype: "Type1".to_string(),
         encoding: Encoding::Standard("WinAnsiEncoding".to_string()),
         to_unicode: None,
-        font_weight: None,    // No explicit weight
-        flags: Some(0x80000), // ForceBold flag set
-        stem_v: Some(70.0),   // Light stem
+        font_weight: None,
+        flags: Some(0x80000),
+        stem_v: Some(70.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,
@@ -336,7 +326,6 @@ fn test_get_font_weight_priority_cascade() {
     assert_eq!(font_force_bold.get_font_weight(), FontWeight::Bold);
     assert!(font_force_bold.is_bold());
 
-    // Priority 3: Name heuristics override StemV
     let font_name = FontInfo {
         base_font: "Helvetica-Bold".to_string(),
         subtype: "Type1".to_string(),
@@ -344,7 +333,7 @@ fn test_get_font_weight_priority_cascade() {
         to_unicode: None,
         font_weight: None,
         flags: None,
-        stem_v: Some(70.0), // Light stem, but name says Bold
+        stem_v: Some(70.0),
         ascent: 0.95,
         descent: -0.35,
         embedded_font_data: None,

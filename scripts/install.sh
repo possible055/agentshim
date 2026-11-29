@@ -5,8 +5,7 @@ version=""
 release_directory=""
 install_directory="${XDG_DATA_HOME:-$HOME/.local/share}/agentshim/bin"
 
-# Injected by the release workflow from the release tag; empty in source.
-default_version="" # @agentshim:default-version
+default_version=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in

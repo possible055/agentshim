@@ -28,9 +28,6 @@ _GLOB_PATH_KEYS = ("path", "directory")
 _GLOB_LIMIT_KEYS = ("limit", "head_limit", "max_results")
 _BASH_TIMEOUT_KEYS = ("timeout_ms", "timeout")
 
-# Punctuation metacharacters across Rust regex and JavaScript RegExp; escaping
-# any of them is valid in both, which lets a literal workload be expressed to
-# regex-only targets without changing what is searched.
 _REGEX_LITERAL_METACHARS = frozenset(r"\.+*?()|[]{}^$#&-~")
 
 
@@ -346,9 +343,6 @@ class McpStdioAdapter(TargetAdapter):
             if self.tools.grep_fixed:
                 args[self.tools.grep_fixed] = True
             else:
-                # Regex-only target: an unknown parameter would be silently
-                # ignored, so the same literal workload is sent as an escaped
-                # regex instead.
                 args[self.tools.grep_pattern] = escape_regex_literal(pattern)
         return self.require_client().call_tool(self.tools.grep_tool, args, timeout_s=timeout_s)
 

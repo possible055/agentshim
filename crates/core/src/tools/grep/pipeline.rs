@@ -98,11 +98,6 @@ struct PipelineContext {
     memory: GrepMemoryPolicy,
 }
 
-/// Search candidates as they are discovered and stop the traversal when the page is full.
-///
-/// # Errors
-///
-/// Returns validation, traversal, resource, cancellation, I/O, or output errors.
 #[allow(
     clippy::too_many_arguments,
     reason = "the pipeline keeps traversal, search, and resource controls explicit"

@@ -44,7 +44,7 @@ function platform(name, os, cpu, libc) {
     version,
     agentshimNativeApi: nativeApi,
     main: 'agentshim_napi.node',
-    files: ['agentshim_napi.node', 'LICENSE'],
+    files: ['agentshim_napi.node', 'LICENSE', 'THIRD-PARTY-NOTICES'],
     os,
     cpu,
     ...(libc === undefined ? {} : { libc }),
@@ -119,6 +119,7 @@ try {
     await mkdir(stage)
     await copyFile(join(adapterRoot, 'npm', platform, 'package.json'), join(stage, 'package.json'))
     await copyFile(join(repositoryRoot, 'LICENSE'), join(stage, 'LICENSE'))
+    await copyFile(join(repositoryRoot, 'THIRD-PARTY-NOTICES'), join(stage, 'THIRD-PARTY-NOTICES'))
     await writeFile(join(stage, 'agentshim_napi.node'), 'release verifier fixture')
     run('pnpm', ['pack', '--pack-destination', dist], stage)
     await recordPackage({

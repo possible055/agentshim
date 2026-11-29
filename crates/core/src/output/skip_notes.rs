@@ -1,19 +1,8 @@
-//! Shared skip notes for grep, glob, and traversal.
-//!
-//! Body lines are selected first. Remaining budget then samples
-//! `path — reason` rows. The terminal line always reports the true total.
-
 const MAX_SAMPLED_SKIP_ENTRIES: usize = 32;
 
-/// Emitted when a search returns nothing and gitignore filtering was in force. The
-/// filtered paths are dropped inside the walker and never reach this crate, so the
-/// caller cannot be told which ones were lost — only that the flag is worth retrying.
 pub const GITIGNORE_RETRY_HINT: &str =
     "Retry with include_ignored=true if the path you expect is gitignored.";
 
-/// Emitted when a search skipped files whose encoding could not be determined. Without
-/// this the caller sees only that the files were skipped, with no way to know that naming
-/// their encoding would let the search reach them.
 pub const UNDECODABLE_RETRY_HINT: &str =
     "Retry with fallback_encoding set to their WHATWG label to search the undecodable files.";
 
@@ -83,8 +72,7 @@ impl SkipEntry {
 pub struct SkipNotes {
     entries: Vec<SkipEntry>,
     total: usize,
-    /// Tracked separately from `entries` because sampling stops at 32: an undecodable file
-    /// beyond that cut would otherwise lose the one hint that makes it reachable.
+
     undecodable: bool,
 }
 

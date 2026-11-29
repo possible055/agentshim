@@ -32,14 +32,11 @@ pub struct BashArgs {
 
 #[napi(object)]
 pub struct PreparedProcess {
-    /// Opaque single-use handle for the matching `spawn_prepared` call.
     pub handle: String,
-    /// Final executable and argv, the exact recipe a sandbox must wrap.
+
     pub argv: Vec<String>,
 }
 
-/// Prepared foreground launches awaiting a sandbox decision. Each handle is
-/// single-use: spawning or dropping the engine consumes it.
 pub(crate) struct PreparedHandles {
     run_program:
         std::sync::Mutex<std::collections::HashMap<String, agentshim_core::PreparedRunProgram>>,
@@ -317,20 +314,17 @@ pub(crate) fn process_outcome_result(
 pub struct ProcessOutcome {
     pub text: String,
     pub child_nonzero: bool,
-    /// Core exit label ("0", "42", "signal 9"); absent when the process never
-    /// settled (launch failure, timeout).
+
     pub exit_code: Option<String>,
     pub stdout: ProcessStreamOutcome,
     pub stderr: ProcessStreamOutcome,
     pub artifacts: Vec<ArtifactInfo>,
-    /// Whether the bounded native capture stopped the process before all output
-    /// could be retained.
+
     pub limit_exceeded: bool,
-    /// Whether process-tree cleanup could not prove that the launch was quiescent.
+
     pub outcome_uncertain: bool,
     pub failure: Option<NativeFailure>,
-    /// Sandbox classification of this spawn against the passed attribution;
-    /// both stay false when no attribution was supplied.
+
     pub denied: bool,
     pub runner_failed: bool,
 }
@@ -362,9 +356,6 @@ pub(crate) fn register_artifacts(state: &EngineState, records: &[ArtifactRecord]
     }
 }
 
-/// Bounded stream preview of a completed core process output, read through the
-/// core typed process facts so classification sees the same inputs the
-/// renderer produced.
 fn stream_fact(
     facts: Option<&agentshim_core::tools::ProcessStreamFacts<'_>>,
     stream: &str,
@@ -750,8 +741,6 @@ impl EngineState {
             Err(failure) => return NativeResult::failure(failure),
         };
         let state = Arc::clone(self);
-        // The handle is consumed before spawning: a lost or double spawn can never
-        // produce two process trees from one approval decision.
         let prepared = {
             let run_program = state.take_run_program(&handle);
             match run_program {

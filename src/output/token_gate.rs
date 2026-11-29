@@ -17,9 +17,6 @@ pub(crate) const TOOL_CONTENT_TOKEN_LIMIT: usize =
     MODEL_OUTPUT_TOKEN_LIMIT - CLIENT_WRAPPER_TOKEN_RESERVE;
 const COUNTER_WORKERS: usize = 2;
 const POOL_CANCELLATION_POLL: Duration = Duration::from_millis(5);
-// The shared gate contains only the immutable tokenizer prototype and its reusable
-// counters. Timeout, byte limit, read scope, client profile, and catalog state stay
-// on each AgentShim instance.
 static SHARED_GATE: OnceLock<Arc<OutputTokenGate>> = OnceLock::new();
 static SHARED_GATE_INIT: Mutex<()> = Mutex::new(());
 
@@ -460,8 +457,6 @@ mod tests {
     fn client_json_wrapper_crosses_the_exact_content_boundary() {
         let gate = OutputTokenGate::load().expect("embedded ranks");
         let cancellation = CancellationToken::new();
-        // One projected text block counted against the content limit pins the
-        // wrapper-reserve boundary the retired evaluate_tool_text API tested.
         let fits = projected_text_payload(&" x".repeat(TOOL_CONTENT_TOKEN_LIMIT - 10));
         assert_eq!(
             gate.project_payload(&fits, 0, TOOL_CONTENT_TOKEN_LIMIT, &cancellation),

@@ -22,8 +22,6 @@ fn open(bytes: &[u8]) -> PdfReadDocument {
     try_open(bytes).expect("open corpus fixture")
 }
 
-/// Opening parses the cross-reference table, so the budget has to be installed around
-/// `from_file` as well — reconstruction happens there, not on the first page read.
 fn read_under(limits: PdfResourceLimits, bytes: &[u8]) -> Result<(), PdfReadError> {
     let _scope = enter_budget(limits, None);
     let document = try_open(bytes)?;
@@ -40,8 +38,6 @@ fn read_all_pages(document: &PdfReadDocument) -> Result<(), PdfReadError> {
     Ok(())
 }
 
-/// The former 64 MiB object cache default was the entire text-mode reservation, so the
-/// cache alone could consume the budget the whole call has to fit inside.
 #[test]
 fn the_object_cache_default_fits_inside_the_call_budget() {
     let limits = ParserLimits::default();
@@ -52,8 +48,6 @@ fn the_object_cache_default_fits_inside_the_call_budget() {
     assert_eq!(limits.object_cache_bytes, 16 * 1024 * 1024);
 }
 
-/// Both Flate negatives inflate about a thousandfold. Under a call budget they must be
-/// refused before the allocation, naming the budget that refused them.
 #[test]
 fn flate_bombs_are_refused_by_the_per_stream_ceiling() {
     let error = read_under(
@@ -81,8 +75,6 @@ fn flate_bombs_are_refused_by_the_per_stream_ceiling() {
     );
 }
 
-/// Image mode allows a larger single stream than text mode; the same fixture must be
-/// judged against whichever budget is installed.
 #[test]
 fn the_installed_mode_decides_the_stream_ceiling() {
     let bytes = corpus::flate_bomb_content_stream();
@@ -107,8 +99,6 @@ fn the_installed_mode_decides_the_stream_ceiling() {
     assert!(image_limit.limit_bytes > text_limit.limit_bytes);
 }
 
-/// The environment override was a switch for turning the resource contract off from
-/// outside the process. Setting it must change nothing.
 #[test]
 fn the_decompression_environment_override_has_no_effect() {
     let executable = std::env::current_exe().expect("resource limit test executable");
@@ -146,8 +136,6 @@ fn the_decompression_environment_override_child_fixture() {
     );
 }
 
-/// Both xref damage triggers reach reconstruction, which used to read the whole file
-/// into a second buffer. They must still recover with only a windowed scan available.
 #[test]
 fn xref_reconstruction_recovers_within_a_bounded_buffer() {
     for (name, bytes) in [
@@ -164,8 +152,6 @@ fn xref_reconstruction_recovers_within_a_bounded_buffer() {
     }
 }
 
-/// A budget whose rebuild buffer cannot hold one scan window refuses reconstruction
-/// instead of silently falling back to reading the file whole.
 #[test]
 fn a_rebuild_buffer_below_one_window_refuses_reconstruction() {
     let cramped = PdfResourceLimits {
@@ -178,8 +164,6 @@ fn a_rebuild_buffer_below_one_window_refuses_reconstruction() {
     assert_eq!(error.limit().expect("details").resource, "pdf_xref_rebuild");
 }
 
-/// Ordinary corpus documents must stay well inside the reservation, or the limit would
-/// be rejecting valid input rather than abuse.
 #[test]
 fn representative_corpus_stays_inside_the_text_reservation() {
     for (name, bytes) in [
@@ -219,8 +203,6 @@ fn rendering_stays_inside_the_image_reservation() {
     }
 }
 
-/// A surface budget below what the page needs must refuse before the pixels are
-/// allocated, not after.
 #[test]
 fn an_oversized_surface_is_refused_before_allocation() {
     let cramped = PdfResourceLimits {
@@ -240,10 +222,6 @@ fn an_oversized_surface_is_refused_before_allocation() {
     );
 }
 
-/// Every path that scans the file for object headers is reachable from ordinary damaged
-/// input, and each one used to buffer the whole document. A rebuild budget smaller than
-/// the file proves they now read in windows: if any of them still buffered whole, the
-/// budget check at window setup could not have let it through.
 #[test]
 fn recovery_scans_never_buffer_the_whole_source() {
     let bulky = {
@@ -290,8 +268,6 @@ fn recovery_scans_never_buffer_the_whole_source() {
     assert!(markdown.contains("Recovered from a large file"));
 }
 
-/// Declared geometry is attacker-controlled and sizes buffers, so it must be refused
-/// before anything is allocated from it — not after a 30 GB request fails.
 #[test]
 fn malicious_image_dimensions_never_reach_an_allocation() {
     let ((), metrics) = agentshim_pdf_read::measure(|| {
@@ -310,8 +286,6 @@ fn malicious_image_dimensions_never_reach_an_allocation() {
     assert!(metrics.render_pixels <= 625 * 625);
 }
 
-/// The pixel and edge ceilings are separate: an extreme aspect ratio can stay under the
-/// pixel cap while still overflowing a row-stride computation.
 #[test]
 fn image_pixel_and_edge_ceilings_are_both_enforced() {
     use agentshim_pdf_read::{MAX_IMAGE_EDGE_PIXELS, MAX_IMAGE_PIXELS};
@@ -320,7 +294,6 @@ fn image_pixel_and_edge_ceilings_are_both_enforced() {
     assert!(u64::from(MAX_IMAGE_EDGE_PIXELS + 1) < MAX_IMAGE_PIXELS);
 }
 
-/// Cancellation must stop work at a checkpoint rather than run to completion.
 #[test]
 fn cancellation_stops_work_at_a_checkpoint() {
     let document = open(&corpus::born_digital_text());
@@ -337,8 +310,6 @@ fn cancellation_stops_work_at_a_checkpoint() {
     assert_eq!(error.kind(), PdfReadErrorKind::Cancelled);
 }
 
-/// Leaving a scope must restore the previous one, or one call's ceiling would leak into
-/// whatever runs next on the same thread.
 #[test]
 fn budget_scopes_do_not_leak_between_calls() {
     let bytes = corpus::flate_bomb_content_stream();
@@ -347,7 +318,6 @@ fn budget_scopes_do_not_leak_between_calls() {
     read_all_pages(&document).expect("no budget installed means no call ceiling");
 }
 
-/// The input class the byte ceilings do not describe.
 #[test]
 fn a_dense_page_is_refused_by_the_page_budget_not_by_a_byte_ceiling() {
     let limits = PdfResourceLimits::text();
@@ -374,8 +344,6 @@ fn a_dense_page_is_refused_by_the_page_budget_not_by_a_byte_ceiling() {
     );
 }
 
-/// A page just inside the ceiling still reads, so the bound is a ceiling rather than a
-/// ban on dense pages.
 #[test]
 fn a_page_inside_the_span_ceiling_still_reads() {
     let limits = PdfResourceLimits::text();
@@ -387,8 +355,6 @@ fn a_page_inside_the_span_ceiling_still_reads() {
     .expect("a page inside the ceiling must still be delivered");
 }
 
-/// The sub-limits deliberately over-subscribe the call, so the total has to be checked
-/// rather than inferred from them.
 #[test]
 fn the_call_total_is_enforced_and_not_merely_declared() {
     let text = PdfResourceLimits::text();
@@ -417,8 +383,6 @@ fn the_call_total_is_enforced_and_not_merely_declared() {
     );
 }
 
-/// Every ceiling moves with the reservation, so a configured budget configures the
-/// enforcement rather than only the bookkeeping.
 #[test]
 fn the_ceilings_are_derived_from_the_reservation() {
     let small = PdfResourceLimits::text_within(32 * 1024 * 1024);
@@ -435,9 +399,6 @@ fn the_ceilings_are_derived_from_the_reservation() {
     assert_eq!(large.call_total_bytes, 128 * 1024 * 1024);
 }
 
-/// Text mode must not be able to allocate a render surface at all, and image mode must
-/// not be able to hold page Markdown: a zero here means "this mode produces none", and
-/// treating it as "unbounded" is how a budget silently stops applying.
 #[test]
 fn a_zero_sub_limit_refuses_rather_than_permits() {
     let text = PdfResourceLimits::text();
@@ -450,8 +411,6 @@ fn a_zero_sub_limit_refuses_rather_than_permits() {
     assert_eq!(error.kind(), PdfReadErrorKind::ResourceLimit);
 }
 
-/// Cancellation has to be noticed inside the content-stream loop, not only between
-/// pages: a single dense page was previously uninterruptible for its whole duration.
 #[test]
 fn cancellation_stops_inside_a_single_page() {
     let cancelled = Arc::new(AtomicBool::new(false));

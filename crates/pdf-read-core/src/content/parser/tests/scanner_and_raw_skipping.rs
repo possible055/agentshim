@@ -1,7 +1,5 @@
 use super::*;
 
-// ── scan_graphics_region tests ──────────────────────────────────
-
 #[test]
 fn test_scan_graphics_region_finds_bt() {
     let data = b"100 200 m 300 400 l BT";
@@ -28,7 +26,6 @@ fn test_scan_graphics_region_end_of_data() {
 
 #[test]
 fn test_scan_graphics_region_skips_path_ops() {
-    // A stream with only skippable path operators followed by BT
     let data = b"100 200 m 300 400 l h f BT";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
@@ -37,7 +34,6 @@ fn test_scan_graphics_region_skips_path_ops() {
 
 #[test]
 fn test_scan_graphics_region_unmatched_q() {
-    // Q without matching q should yield SimpleOp
     let data = b"Q";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
@@ -52,7 +48,6 @@ fn test_scan_graphics_region_unmatched_q() {
 
 #[test]
 fn test_scan_graphics_region_deferred_q_with_trigger() {
-    // q followed by Do should yield DeferredThenText
     let data = b"q 1 0 0 1 0 0 cm /Im1 Do";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
@@ -61,7 +56,6 @@ fn test_scan_graphics_region_deferred_q_with_trigger() {
 
 #[test]
 fn test_scan_graphics_region_cm_with_inline_floats() {
-    // cm outside q context should try inline parse
     let data = b"1 0 0 1 72 700 cm";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
@@ -105,8 +99,6 @@ fn test_scan_graphics_region_skips_strings() {
     let data = b"(some string) BT";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
-    // After skipping the string, should eventually find BT
-    // (or NeedFullParse since string is an operand to an unknown op)
     assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
 }
 
@@ -144,14 +136,11 @@ fn test_scan_graphics_region_skips_names() {
 
 #[test]
 fn test_scan_graphics_region_keyword_operands() {
-    // "true", "false", "null" should be treated as operands, not operators
     let data = b"true false null BT";
     let mut errors = 0usize;
     let result = scan_graphics_region(data, &mut errors);
     assert!(matches!(result, ScanResult::FoundBT { .. }));
 }
-
-// ── Raw skip functions tests ────────────────────────────────────
 
 #[test]
 fn test_skip_literal_string_raw_basic() {
@@ -278,8 +267,6 @@ fn test_skip_dict_raw_unterminated() {
     let result = skip_dict_raw(data, 0);
     assert!(result.is_none());
 }
-
-// ── is_skippable_graphics_op_bytes tests ────────────────────────
 
 #[test]
 fn test_is_skippable_path_construction() {

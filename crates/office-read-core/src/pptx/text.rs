@@ -4,7 +4,6 @@ use super::shape::{
 };
 
 impl PptxDocument {
-    /// Convert the entire presentation to markdown.
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut parts = Vec::new();
@@ -16,12 +15,10 @@ impl PptxDocument {
         parts.join("\n\n")
     }
 
-    /// Convert a single slide to markdown by index.
     pub fn slide_to_markdown(&self, index: usize) -> Option<String> {
         let slide = self.slides.get(index)?;
         let mut result = String::new();
 
-        // Slide heading: use title placeholder text or "Slide N"
         let title = find_title_text(&slide.shapes);
         if let Some(ref title) = title {
             result.push_str(&format!("## {title}\n\n"));
@@ -57,15 +54,10 @@ impl PptxDocument {
             result.push('\n');
         }
 
-        // Trim trailing whitespace
         let trimmed = result.trim_end().to_string();
         Some(trimmed)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Spatial sorting
-// ---------------------------------------------------------------------------
 
 fn spatial_cmp(a: &Option<ShapePosition>, b: &Option<ShapePosition>) -> std::cmp::Ordering {
     match (a, b) {
@@ -75,10 +67,6 @@ fn spatial_cmp(a: &Option<ShapePosition>, b: &Option<ShapePosition>) -> std::cmp
         (None, None) => std::cmp::Ordering::Equal,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Plain text collection
-// ---------------------------------------------------------------------------
 
 fn plain_text_from_body(body: &TextBody) -> String {
     let mut parts = Vec::new();
@@ -96,15 +84,10 @@ fn plain_text_from_body(body: &TextBody) -> String {
     parts.join("\n")
 }
 
-// ---------------------------------------------------------------------------
-// Markdown collection
-// ---------------------------------------------------------------------------
-
 fn collect_markdown_entries(shapes: &[Shape], entries: &mut Vec<(Option<ShapePosition>, String)>) {
     for shape in shapes {
         match shape {
             Shape::Auto(auto) => {
-                // Skip title placeholder — already used as heading
                 if auto
                     .placeholder
                     .as_ref()
@@ -166,7 +149,6 @@ fn markdown_paragraph(para: &super::shape::TextParagraph) -> String {
             }
         }
     }
-    // Add bullet indent for outline levels > 0
     if para.level > 0 {
         let indent = "  ".repeat(para.level as usize);
         format!("{indent}- {text}")
@@ -182,7 +164,6 @@ fn markdown_run(run: &super::shape::TextRun) -> String {
 
     let mut text = run.text.clone();
 
-    // Apply inline formatting
     if run.strikethrough {
         text = format!("~~{text}~~");
     }
@@ -194,7 +175,6 @@ fn markdown_run(run: &super::shape::TextRun) -> String {
         text = format!("*{text}*");
     }
 
-    // Apply hyperlink
     if let Some(ref link) = run.hyperlink {
         match &link.target {
             HyperlinkTarget::External(url) => {
@@ -226,10 +206,7 @@ fn markdown_table(table: &Table) -> String {
             let text = cell
                 .text_body
                 .as_ref()
-                .map(|tb| {
-                    // Flatten paragraphs for table cells — replace newlines with spaces
-                    plain_text_from_body(tb).replace('\n', " ")
-                })
+                .map(|tb| plain_text_from_body(tb).replace('\n', " "))
                 .unwrap_or_default();
             cells.push(text);
         }
@@ -245,7 +222,6 @@ fn markdown_table(table: &Table) -> String {
 
     let mut result = String::new();
 
-    // Header row
     if let Some(header) = md_rows.first() {
         result.push('|');
         for (i, cell) in header.iter().enumerate() {
@@ -254,13 +230,11 @@ fn markdown_table(table: &Table) -> String {
                 break;
             }
         }
-        // Pad if fewer cells than col_count
         for _ in header.len()..col_count {
             result.push_str("  |");
         }
         result.push('\n');
 
-        // Separator
         result.push('|');
         for _ in 0..col_count {
             result.push_str(" --- |");
@@ -268,7 +242,6 @@ fn markdown_table(table: &Table) -> String {
         result.push('\n');
     }
 
-    // Data rows
     for row in md_rows.iter().skip(1) {
         result.push('|');
         for (i, cell) in row.iter().enumerate() {
@@ -283,17 +256,12 @@ fn markdown_table(table: &Table) -> String {
         result.push('\n');
     }
 
-    // Remove trailing newline
     if result.ends_with('\n') {
         result.pop();
     }
 
     result
 }
-
-// ---------------------------------------------------------------------------
-// Title extraction
-// ---------------------------------------------------------------------------
 
 fn is_title_placeholder(ph_type: Option<&str>) -> bool {
     matches!(ph_type, Some("title" | "ctrTitle"))

@@ -84,7 +84,6 @@ struct Candidate {
     right: usize,
 }
 
-/// Count-only worker with independent bounded caches and retained scratch.
 pub struct O200kCounter {
     model: Arc<Model>,
     limits: CounterLimits,

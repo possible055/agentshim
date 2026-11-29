@@ -122,12 +122,6 @@ pub(super) fn parse_command(
     }
 }
 
-/// Reports every per-tool reservation plus the pool they share.
-///
-/// The PDF reservations are also the ceilings the parser is held to, so the derived
-/// per-page span limits are reported beside them: they are the number that decides
-/// whether an unusually dense page is delivered or reported as unavailable, and it is
-/// not recoverable from the byte figures without knowing the derivation.
 fn print_memory_limits(limits: RuntimeLimits) {
     println!("grep memory bytes: {}", limits.grep_memory_bytes);
     println!("glob memory bytes: {}", limits.glob_memory_bytes);
@@ -195,8 +189,6 @@ pub(super) async fn run(config: RuntimeLimits, command: CliCommand) -> Result<()
             };
             tracing::info!(target: "agentshim", event = "server_start", phase = "lifecycle", read_scope = %read_scope, client_profile = %service.client_profile(), tool_output_tokens = service.tool_output_token_limit(), burst_tokens = service.burst_token_limit(), idle_timeout_secs = service.runtime_limits().idle_timeout.map(|timeout| timeout.as_secs()));
             let shutdown_token = service.shutdown_token();
-            // Seed before transport polling starts so an instance whose client never
-            // sends its first frame is still reclaimed after the configured timeout.
             let last_activity = Arc::new(AtomicU64::new(unix_epoch_millis()));
             let (transport, transport_failure) = monitored_stdio_transport(
                 reader,
@@ -204,9 +196,6 @@ pub(super) async fn run(config: RuntimeLimits, command: CliCommand) -> Result<()
                 shutdown_token.clone(),
                 Arc::clone(&last_activity),
             );
-            // Process shutdown begins the moment the global token fires — EOF, transport
-            // failure, or explicit stop — and runs in parallel with the protocol drain,
-            // instead of waiting for the service to finish first.
             let shutdown_watcher = {
                 let shutdown_service = service.clone();
                 let watcher_token = shutdown_token.clone();
@@ -293,9 +282,6 @@ fn spawn_idle_watchdog(
                     }
                     continue;
                 }
-                // Re-read after the quiescence probe so a message that raced the
-                // deadline gets its stay of execution. A frame landing between this
-                // load and cancellation is the unavoidable idle-timeout boundary race.
                 if last != last_activity.load(Ordering::Acquire) {
                     continue;
                 }

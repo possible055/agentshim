@@ -45,9 +45,6 @@ fn pdf_auto_detection_requires_the_header_at_byte_zero() {
     ));
 }
 
-/// `pdf_mode` must stay `Option` with no serde default. A defaulted `auto` would make
-/// `has_pdf_parameters()` true for every request, routing plain text through the PDF
-/// reader and charging it PDF memory instead of the 256 KiB text budget.
 #[test]
 fn an_absent_pdf_mode_keeps_text_reads_on_the_text_budget() {
     let parsed: ReadRequest =
@@ -102,7 +99,6 @@ fn page_selectors_reject_zero_reversed_and_malformed_ranges() {
     assert!(text.contains("PDF: pages=2/3"));
 }
 
-/// Image and text modes take different charges at prepare time, before PDF work starts.
 #[test]
 fn prepare_charges_image_and_text_modes_differently() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -122,11 +118,6 @@ fn prepare_charges_image_and_text_modes_differently() {
     assert_ne!(text.runtime_limit(), image.runtime_limit());
 }
 
-/// One page too dense to deliver must cost the caller that page and nothing else.
-///
-/// This is why the page ceiling is a page-scoped refusal rather than a call-scoped
-/// one. Treating it as fatal — which is right for a call budget that is genuinely
-/// spent — would throw away every page the caller could still read.
 #[test]
 fn a_page_past_the_span_ceiling_does_not_cost_the_pages_around_it() {
     let ceiling = agentshim_pdf_read::PdfResourceLimits::text().page_spans;

@@ -1,9 +1,5 @@
 use super::*;
 
-/// Resize an RGBA (straight-alpha) byte buffer using SIMD-accelerated bilinear filtering.
-///
-/// Returns `None` on failure (zero dimensions, SIMD dispatch error) so callers
-/// can fall back to tiny_skia's own resampling path.
 pub(super) fn resize_rgba(
     src: &[u8],
     src_w: u32,
@@ -15,7 +11,6 @@ pub(super) fn resize_rgba(
     use fast_image_resize::pixels::PixelType;
     use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 
-    // from_slice_u8 needs a mutable slice; copy into a local buffer.
     let mut buf = src.to_vec();
     let src_img = Image::from_slice_u8(src_w, src_h, &mut buf, PixelType::U8x4).ok()?;
     let mut dst_img = Image::new(dst_w, dst_h, PixelType::U8x4);
@@ -29,16 +24,10 @@ pub(super) fn resize_rgba(
     Some(dst_img.into_vec())
 }
 
-/// Encode a tiny_skia `Pixmap` to PNG.
-///
-/// Uses fdeflate (ultra-fast) compression via the `image` crate instead of
-/// tiny_skia's built-in `encode_png`, which defaults to flate2 level 6 and is
-/// 3–5× slower on typical page images.
 pub(super) fn encode_png(pixmap: &Pixmap) -> Result<Vec<u8>> {
     let w = pixmap.width();
     let h = pixmap.height();
 
-    // Demultiply: tiny_skia stores premultiplied RGBA; PNG expects straight alpha.
     let src = pixmap.data();
     let mut data = src.to_vec();
     for chunk in data.chunks_exact_mut(4) {
@@ -60,16 +49,12 @@ pub(super) fn encode_png(pixmap: &Pixmap) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-/// Combine two transformations.
 pub(super) fn combine_transforms(base: Transform, ctm: &Matrix) -> Transform {
     base.pre_concat(Transform::from_row(
         ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f,
     ))
 }
 
-/// Parse a Type 3 font's `/FontMatrix` into a glyph-space → text-space
-/// transform. Defaults to the Type 1 matrix `[0.001 0 0 0.001 0 0]` when the
-/// entry is missing or malformed (ISO 32000-1 §9.6.5).
 pub(super) fn type3_font_matrix(font_dict: &HashMap<String, Object>) -> Transform {
     if let Some(arr) = font_dict.get("FontMatrix").and_then(|o| o.as_array()) {
         if arr.len() == 6 {
@@ -91,9 +76,6 @@ pub(super) fn type3_font_matrix(font_dict: &HashMap<String, Object>) -> Transfor
     Transform::from_row(0.001, 0.0, 0.0, 0.001, 0.0, 0.0)
 }
 
-/// Decode a `/CharProcs` glyph stream. Resolves an indirect reference (with
-/// encryption support) or decodes a direct stream. Returns `None` for a
-/// non-stream object or on decode failure, so the caller skips the glyph.
 pub(super) fn decode_type3_charproc(doc: &PdfDocument, obj: &Object) -> Option<Vec<u8>> {
     if let Some(obj_ref) = obj.as_reference() {
         let resolved = doc.load_object(obj_ref).ok()?;
@@ -108,20 +90,6 @@ pub(super) fn decode_type3_charproc(doc: &PdfDocument, obj: &Object) -> Option<V
     None
 }
 
-/// Inclusive tile-index range `[lo, hi]` (along one axis) whose cells
-/// intersect the device interval `[region_lo, region_hi]`.
-///
-/// Tile `i` occupies device coordinates `[cell_min + i·step,
-/// cell_min + i·step + cell_extent]`. Solving for the indices whose cell
-/// interval overlaps the region gives the two bounds; `step` may be
-/// negative (a flipped pattern matrix), so the candidates are ordered by
-/// `min`/`max` rather than assuming a sign. The range is deliberately
-/// over-inclusive by up to one tile on each side (the per-tile clip mask
-/// discards any cell that falls entirely outside the fill path), which
-/// keeps the arithmetic branch-free.
-///
-/// `step` must be non-zero — callers guard `|step| >= 0.5` device px
-/// before calling — so this never divides by zero.
 pub(super) fn axis_tile_range(
     region_lo: f32,
     region_hi: f32,
@@ -133,45 +101,18 @@ pub(super) fn axis_tile_range(
     let b = (region_hi - cell_min) / step;
     let lo = a.min(b).floor();
     let hi = a.max(b).ceil();
-    // Clamp to i32 so an absurd (but guard-passing) region cannot overflow;
-    // the caller additionally caps the total tile count.
     (
         lo.max(i32::MIN as f32) as i32,
         hi.min(i32::MAX as f32) as i32,
     )
 }
 
-/// Build the image-space → user-space transform for a PDF image blit.
-///
-/// Per ISO 32000-1 §8.9.5, PDF images live in a unit square in the user
-/// coordinate system; image rows are top-to-bottom (opposite of PDF's
-/// bottom-to-top y axis). The pre-translate-by-1-in-y + pre-scale-by
-/// `1/src_w, -1/src_h` flips the rows AND normalises the source-pixel
-/// extent to the unit square, so the caller's `parent` CTM places the
-/// image where the PDF demands.
-///
-/// Shared by `render_image` and `render_image_mask`.
 pub(super) fn image_unit_square_transform(parent: Transform, src_w: u32, src_h: u32) -> Transform {
     parent
         .pre_translate(0.0, 1.0)
         .pre_scale(1.0 / src_w as f32, -1.0 / src_h as f32)
 }
 
-/// Build the `PixmapPaint` used to blit an already-flipped image into
-/// the page pixmap.
-///
-/// `image_transform` must already be the output of
-/// [`image_unit_square_transform`] (or the SIMD fast path's
-/// translate-only equivalent); the helper reads its scale to pick
-/// Bicubic when the blit is an upscale or 1:1 and Bilinear when it is a
-/// downscale — the same heuristic both `render_image` and
-/// `render_image_mask` used independently before this consolidation.
-/// `opacity` is the source's alpha (the std-image path passes
-/// `gs.fill_alpha`; the ImageMask path bakes alpha into the stencil
-/// pixels and passes `1.0`). `blend_mode_pdf` is the PDF blend-mode
-/// name from `gs.blend_mode`.
-///
-/// Shared by `render_image` and `render_image_mask`.
 pub(super) fn pixmap_paint_for_image_blit(
     image_transform: Transform,
     opacity: f32,
@@ -189,26 +130,10 @@ pub(super) fn pixmap_paint_for_image_blit(
     paint
 }
 
-/// Convert DeviceCMYK (0.0-1.0) to DeviceRGB (0.0-1.0) using the PROCESS-INK
-/// conversion (`crate::color::cmyk_to_rgb`, tetralinear over the 16 measured ink
-/// corners), NOT the naive additive-clamp `R = 1 - min(1, C+K)`. This unifies
-/// the renderer's DeviceCMYK display with the text/extraction and image paths so
-/// the same CMYK value resolves to the same RGB everywhere (100% K is `#231F20`,
-/// 100% cyan `#00ADEF`). The RGB->CMYK sidecar inverse is
-/// `crate::color::rgb_to_cmyk`, which keeps the overprint round-trip consistent
-/// within the process gamut. A real ICC/OutputIntent CMM still takes precedence
-/// when a profile is available.
 pub(super) fn cmyk_to_rgb(c: f32, m: f32, y: f32, k: f32) -> (f32, f32, f32) {
     crate::color::cmyk_to_rgb(c, m, y, k)
 }
 
-/// Parse a colour-key `/Mask` array (ISO 32000-1 §8.9.6.4) into per-component
-/// `(min, max)` sample ranges. The array is `[min1 max1 min2 max2 ...]` with one
-/// pair per colour component, in the image's pre-Decode component space.
-///
-/// Returns `None` for any malformed array — wrong length for `ncomp`, a
-/// non-integer entry, a negative bound, or `min > max` — so the caller can fall
-/// back to no masking rather than guess.
 pub(super) fn parse_color_key_mask(arr: &[Object], ncomp: usize) -> Option<Vec<(u32, u32)>> {
     if ncomp == 0 || arr.len() != ncomp * 2 {
         return None;
@@ -225,10 +150,6 @@ pub(super) fn parse_color_key_mask(arr: &[Object], ncomp: usize) -> Option<Vec<(
     Some(ranges)
 }
 
-/// Returns `true` when a pixel's raw component samples all fall within their
-/// corresponding colour-key `(min, max)` ranges, meaning the pixel must be made
-/// fully transparent (ISO 32000-1 §8.9.6.4). Returns `false` on any length
-/// mismatch so a bad range set never masks.
 pub(super) fn color_key_pixel_masked(components: &[u8], ranges: &[(u32, u32)]) -> bool {
     if components.is_empty() || components.len() != ranges.len() {
         return false;
@@ -239,16 +160,6 @@ pub(super) fn color_key_pixel_masked(components: &[u8], ranges: &[(u32, u32)]) -
         .all(|(&c, &(lo, hi))| (c as u32) >= lo && (c as u32) <= hi)
 }
 
-/// Apply a colour-key `/Mask` to an already-decoded RGBA image by zeroing the
-/// alpha of every source pixel whose raw component samples all fall within the
-/// mask ranges.
-///
-/// Colour-key masking is defined against the raw pre-Decode samples. Those are
-/// only recoverable from an 8-bit `ImageData::Raw` buffer whose per-pixel byte
-/// count matches `ranges.len()`. For anything else (JPEG, non-8-bit depths, or a
-/// palette-expanded Indexed image whose original indices are lost) the ranges
-/// cannot be mapped onto the decoded pixels, so masking is skipped rather than
-/// applied incorrectly.
 pub(super) fn apply_color_key_mask(
     image: &crate::extractors::images::PdfImage,
     ranges: &[(u32, u32)],

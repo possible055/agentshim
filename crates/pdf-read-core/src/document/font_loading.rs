@@ -3,7 +3,6 @@ use super::preflight::*;
 use super::*;
 
 impl PdfDocument {
-    /// Load fonts from a Resources dictionary into the extractor.
     pub(crate) fn load_fonts(
         &self,
         resources: &Object,
@@ -11,7 +10,6 @@ impl PdfDocument {
     ) -> Result<()> {
         use crate::fonts::FontInfo;
 
-        // Resources can be a reference or a dictionary
         let resources_obj = if let Some(res_ref) = resources.as_reference() {
             self.load_object(res_ref)?
         } else {
@@ -29,9 +27,7 @@ impl PdfDocument {
             }
         };
 
-        // Get Font dictionary if present
         if let Some(font_obj) = resources_dict.get("Font") {
-            // Font can be a reference or direct dictionary - need to dereference
             let font_dict_ref = font_obj.as_reference();
             let font_dict_obj = if let Some(font_ref) = font_dict_ref {
                 self.load_object(font_ref)?
@@ -39,8 +35,6 @@ impl PdfDocument {
                 font_obj.clone()
             };
 
-            // Layer 2: Check font set cache for the /Font dictionary.
-            // Pages sharing the same /Font dict skip the entire per-font loop.
             if let Some(font_dict_ref) = font_dict_ref {
                 let cached_set_opt = self
                     .font_set_cache
@@ -57,11 +51,6 @@ impl PdfDocument {
             }
 
             if let Some(font_dict) = font_dict_obj.as_dict() {
-                // Compute font fingerprint from (name → ObjectRef) pairs.
-                // Hash the MAPPING between font names and their object refs,
-                // not just the sets separately. This prevents false cache hits
-                // when two font dicts have the same set of refs and names but
-                // different name-to-ref assignments.
                 let fingerprint = {
                     use std::hash::{Hash, Hasher};
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -93,12 +82,6 @@ impl PdfDocument {
                     return Ok(());
                 }
 
-                // Layer 4: Name-based font set cache with spot-check verification.
-                // Pages in the same document often use the same font names mapped to
-                // different ObjectRefs but identical base fonts (e.g., 764 pages each
-                // creating T1_0→Helvetica, T1_1→Times-Roman with unique object numbers).
-                // Cache the resolved font set by sorted font names, then on subsequent
-                // pages verify ONE font via load+hash to confirm the mapping is the same.
                 let name_hash = {
                     use std::hash::{Hash, Hasher};
                     let mut font_names: Vec<&str> = font_dict.keys().map(|k| k.as_str()).collect();
@@ -113,21 +96,10 @@ impl PdfDocument {
                     .lock_or_recover()
                     .get(&name_hash)
                     .cloned();
-                // Sort font entries by name for deterministic processing order.
-                // HashMap iteration order is randomized per-process, which causes
-                // non-deterministic text extraction when font CMap sharing depends
-                // on the order fonts are loaded.
                 let mut sorted_font_entries: Vec<(&String, &Object)> = font_dict.iter().collect();
                 sorted_font_entries.sort_by_key(|(name, _)| name.as_str());
 
                 if let Some((cached_set, check_hash)) = cached_name_set {
-                    // Verify the cached font set by computing a combined identity hash
-                    // over ALL reference fonts in the current Resources dict (sorted by
-                    // name). This prevents false cache hits when pages reuse the same
-                    // font key names but embed different per-page subsets — a single-font
-                    // spot-check is insufficient because it only guards one entry
-                    // lets differing sibling fonts (F2, F3 …) slip through unchecked.
-                    // Fixes the regression described in issue #408.
                     let current_combined = {
                         use std::hash::{Hash, Hasher};
                         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -148,13 +120,8 @@ impl PdfDocument {
                         extractor.share_truetype_cmaps();
                         return Ok(());
                     }
-                    // Hash mismatch: fonts differ — fall through to full load.
                 }
 
-                // Snapshot names already in the extractor before this load_fonts call.
-                // Layer 4 must store only the delta so that a cache hit never injects
-                // parent-page fonts into a different page's extractor context, which
-                // would overwrite correctly-loaded fonts with wrong versions.
                 let extractor_names_before: std::collections::HashSet<String> = extractor
                     .get_font_set()
                     .into_iter()
@@ -164,7 +131,6 @@ impl PdfDocument {
                 let mut all_from_cache = true;
 
                 for (name, font_obj) in &sorted_font_entries {
-                    // If font is a reference, check per-font cache first
                     if let Some(font_ref) = font_obj.as_reference() {
                         let cached_font_opt =
                             self.font_cache.lock_or_recover().get(&font_ref).cloned();
@@ -175,24 +141,10 @@ impl PdfDocument {
                         all_from_cache = false;
                         let font = self.load_object(font_ref)?;
 
-                        // Compute identity hash. For Type0 fonts this also
-                        // resolves the descendant CIDFont and folds its
-                        // /DW, /DW2, /W, /W2 into the key — otherwise two
-                        // Type0 fonts whose top-level dicts have identical
-                        // inline shape but whose CIDFonts ship different
-                        // horizontal or vertical metrics would collide on
-                        // the Layer 5/6 caches.
                         let id_hash = self.font_identity_hash_with_descendants(&font);
 
-                        // Type 3 fonts and subset fonts must not cross
-                        // PdfDocument boundaries via the global cache — their
-                        // glyph procs / glyph-subset + ToUnicode mappings are
-                        // document-specific. The per-document Layer 4/5 caches
-                        // below stay safe to use.
                         let is_document_local = Self::font_is_document_local(&font);
 
-                        // Layer 5: Per-font identity cache — skip from_dict when a
-                        // structurally identical font was already parsed elsewhere.
                         let cached_identity_opt = self
                             .font_identity_cache
                             .lock_or_recover()
@@ -206,9 +158,6 @@ impl PdfDocument {
                             continue;
                         }
 
-                        // Layer 6: Global cross-document font cache — reuse fonts
-                        // parsed by previous PdfDocument instances in this process.
-                        // Skipped entirely for document-local fonts (#597).
                         if !is_document_local {
                             if let Some(cached) =
                                 crate::fonts::global_cache::global_font_cache_get(id_hash)
@@ -227,9 +176,6 @@ impl PdfDocument {
                         match FontInfo::from_dict(&font, self) {
                             Ok(font_info) => {
                                 let arc = Arc::new(font_info);
-                                // Populate the document-level caches always; the
-                                // global cross-document cache only for fonts that
-                                // are safe to share across documents (#597).
                                 if !is_document_local {
                                     crate::fonts::global_cache::global_font_cache_insert(
                                         id_hash,
@@ -254,7 +200,6 @@ impl PdfDocument {
                             }
                         }
                     } else {
-                        // Direct font object — parse without caching (no stable key)
                         all_from_cache = false;
                         let font = *font_obj;
                         match FontInfo::from_dict(font, self) {
@@ -273,15 +218,8 @@ impl PdfDocument {
                     }
                 }
 
-                // Always re-share TrueType CMaps after loading fonts. Cached fonts
-                // may lack donated CMaps because Arc::make_mut creates a per-extractor
-                // clone that is not written back to per-font cache. A donor font added
-                // in a later load_fonts call (e.g. an XObject font donating to a
-                // page-level font already in the extractor) requires sharing to run
-                // again even when all fonts came from cache.
                 extractor.share_truetype_cmaps();
 
-                // Cache font set by both ObjectRef and fingerprint
                 let font_set = extractor.get_font_set();
                 if let Some(fdr) = font_dict_ref {
                     self.font_set_cache
@@ -292,13 +230,6 @@ impl PdfDocument {
                     .lock_or_recover()
                     .insert(fingerprint, font_set.clone());
 
-                // Cache by font names for Layer 4. Store only the delta — fonts
-                // added by THIS load_fonts call — so that a cache hit never pollutes
-                // a different page's extractor with stale parent-page fonts.
-                // The combined identity hash covers ALL reference fonts (sorted by
-                // name), so a hit requires every font in the Resources dict to match,
-                // not just one. This prevents false positives when pages reuse the
-                // same font key names with different per-page subsets.
                 if !all_from_cache {
                     let combined_check_hash = {
                         use std::hash::{Hash, Hasher};

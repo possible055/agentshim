@@ -2,18 +2,15 @@ use super::*;
 
 #[test]
 fn test_space_threshold_default() {
-    // Test that default configuration uses -120.0 threshold
     let config = TextExtractionConfig::new();
     assert_eq!(config.space_insertion_threshold, -120.0);
 
-    // Test that default extractor has default config
     let extractor = TextExtractor::new();
     assert_eq!(extractor.config.space_insertion_threshold, -120.0);
 }
 
 #[test]
 fn test_space_threshold_custom() {
-    // Test custom threshold configuration
     let config = TextExtractionConfig::with_space_threshold(-80.0);
     assert_eq!(config.space_insertion_threshold, -80.0);
 
@@ -23,7 +20,6 @@ fn test_space_threshold_custom() {
 
 #[test]
 fn test_space_threshold_disabled() {
-    // Test that threshold can be disabled with NEG_INFINITY
     let config = TextExtractionConfig::with_space_threshold(f32::NEG_INFINITY);
     assert_eq!(config.space_insertion_threshold, f32::NEG_INFINITY);
 
@@ -36,7 +32,6 @@ fn test_space_threshold_disabled() {
 
 #[test]
 fn test_adaptive_enabled_by_default() {
-    // Test that adaptive threshold is enabled by default
     let config = SpanMergingConfig::default();
     assert!(
         config.use_adaptive_threshold,
@@ -46,7 +41,6 @@ fn test_adaptive_enabled_by_default() {
 
 #[test]
 fn test_legacy_mode_disables_adaptive() {
-    // Test that legacy() constructor provides backward-compatible behavior
     let legacy = SpanMergingConfig::legacy();
     assert!(
         !legacy.use_adaptive_threshold,
@@ -57,7 +51,6 @@ fn test_legacy_mode_disables_adaptive() {
 
 #[test]
 fn test_adaptive_constructor_enables_adaptive() {
-    // Test that adaptive() constructor enables adaptive threshold
     let adaptive = SpanMergingConfig::adaptive();
     assert!(
         adaptive.use_adaptive_threshold,
@@ -68,10 +61,6 @@ fn test_adaptive_constructor_enables_adaptive() {
         "Adaptive constructor should set adaptive_config"
     );
 }
-
-// ============================================================================
-// Artifact Type Parsing Tests (PDF Spec Section 14.8.2.2)
-// ============================================================================
 
 #[test]
 fn test_parse_artifact_type_pagination_header() {
@@ -132,7 +121,6 @@ fn test_parse_artifact_type_background() {
 
 #[test]
 fn test_parse_artifact_type_subtype_only() {
-    // Some PDFs use /Subtype without /Type
     let mut props = HashMap::new();
     props.insert("Subtype".to_string(), Object::Name("Header".to_string()));
 
@@ -150,23 +138,13 @@ fn test_parse_artifact_type_empty() {
     assert_eq!(result, None);
 }
 
-// ============================================================================
-// ActualText Verification Tests (PDF Spec Section 14.9.4)
-// ============================================================================
-//
-// ActualText provides replacement text for content that cannot be accurately
-// represented by the content stream (ligatures, decorated glyphs, formulas).
-// Per ISO 32000-1:2008 Section 14.9.4, ActualText takes precedence over
-// character extraction.
-
 #[test]
 fn test_marked_content_context_with_actual_text() {
-    // Verify MarkedContentContext correctly stores ActualText
     let ctx = MarkedContentContext {
         artifact_type: None,
         tag: "Span".to_string(),
         is_artifact: false,
-        actual_text: Some("fi".to_string()), // Ligature expansion
+        actual_text: Some("fi".to_string()),
         expansion: None,
         is_excluded_layer: false,
         is_placed_pdf: false,
@@ -180,7 +158,6 @@ fn test_marked_content_context_with_actual_text() {
 
 #[test]
 fn test_marked_content_context_with_expansion() {
-    // Verify MarkedContentContext correctly stores /E expansion
     let ctx = MarkedContentContext {
         artifact_type: None,
         tag: "Span".to_string(),
@@ -198,7 +175,6 @@ fn test_marked_content_context_with_expansion() {
 
 #[test]
 fn test_marked_content_context_artifact_with_actual_text() {
-    // Verify artifacts can have ActualText (though typically they don't)
     let ctx = MarkedContentContext {
         tag: "Artifact".to_string(),
         is_artifact: true,
@@ -217,10 +193,8 @@ fn test_marked_content_context_artifact_with_actual_text() {
 
 #[test]
 fn test_get_current_actual_text_finds_first() {
-    // Verify get_current_actual_text returns first ActualText in stack
     let mut extractor = TextExtractor::new();
 
-    // Push contexts with ActualText
     extractor.marked_content_stack.push(MarkedContentContext {
         artifact_type: None,
         tag: "Span".to_string(),
@@ -245,17 +219,14 @@ fn test_get_current_actual_text_finds_first() {
         own_mcid: None,
     });
 
-    // Should return innermost (most recent) ActualText
     let result = extractor.get_current_actual_text();
     assert_eq!(result, Some("inner text".to_string()));
 }
 
 #[test]
 fn test_get_current_actual_text_skips_none() {
-    // Verify get_current_actual_text skips contexts without ActualText
     let mut extractor = TextExtractor::new();
 
-    // Push context with ActualText
     extractor.marked_content_stack.push(MarkedContentContext {
         artifact_type: None,
         tag: "Span".to_string(),
@@ -268,7 +239,6 @@ fn test_get_current_actual_text_skips_none() {
         own_mcid: None,
     });
 
-    // Push context without ActualText
     extractor.marked_content_stack.push(MarkedContentContext {
         artifact_type: None,
         tag: "Span".to_string(),
@@ -281,14 +251,12 @@ fn test_get_current_actual_text_skips_none() {
         own_mcid: None,
     });
 
-    // Should find the ActualText from outer context
     let result = extractor.get_current_actual_text();
     assert_eq!(result, Some("replacement text".to_string()));
 }
 
 #[test]
 fn test_get_current_actual_text_returns_none_when_empty() {
-    // Verify get_current_actual_text returns None when no ActualText
     let extractor = TextExtractor::new();
 
     let result = extractor.get_current_actual_text();

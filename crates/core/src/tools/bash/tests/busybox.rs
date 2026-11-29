@@ -1,7 +1,3 @@
-//! Busybox backend integration tests. They need a busybox binary behind
-//! `AGENTSHIM_TEST_BUSYBOX` (a busybox-w32 build on Windows; a Linux busybox also
-//! exercises the dispatcher path) and are skipped when the variable is unset.
-
 use std::{path::PathBuf, time::Instant};
 
 use super::detached::{detach_request, response_job_id};
@@ -97,7 +93,6 @@ fn a_bash_named_busybox_copy_probes_as_ash() {
         .join(if cfg!(windows) { "bash.exe" } else { "bash" });
     std::fs::copy(&busybox, &shim).expect("shim copy");
 
-    // A build without the `bash` applet alias cannot take this shape; skip it.
     let Ok(runtime) = busybox_locator(&shim)
         .resolve(&CancellationToken::new())
         .inspect_err(|error| eprintln!("bash applet probe failed, skipping: {error:?}"))

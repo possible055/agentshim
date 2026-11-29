@@ -9,14 +9,12 @@ use crate::output::SkipReason;
 use super::{FileSearchContext, PlanSink, SearchError, SearchPlan};
 use crate::tools::grep::profile::GrepStage;
 
-/// How one candidate's bytes must be treated before the matcher sees them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SourceHandling {
-    /// Bytes are searched as they are, through the existing fast paths.
     Native,
-    /// Bytes are legacy-encoded text and must be decoded before searching.
+
     Transcode(&'static str),
-    /// Nothing can read this file as text.
+
     Skip(SkipReason),
 }
 
@@ -24,11 +22,6 @@ use crate::tools::grep::request::{GrepMemoryPolicy, GrepSourcePolicy};
 
 const ENCODING_SNIFF_BYTES: usize = 8 * 1024;
 
-/// Decide how one candidate's bytes must be treated before the matcher sees them.
-///
-/// A prefix that is already valid UTF-8 — which includes every pure-ASCII file — returns
-/// `Native` and reaches the unchanged search paths below, so a UTF-8 tree pays only for
-/// this one bounded read.
 pub(super) fn classify_source(
     file: &mut File,
     plan: SearchPlan,
@@ -55,9 +48,6 @@ pub(super) fn classify_source(
     if file.seek(SeekFrom::Start(0)).is_err() {
         return Err(SearchError::Io);
     }
-    // UTF-16 is transcoded by the searcher's own BOM sniffing, and anything else carrying
-    // NUL is binary. Both must keep reaching the existing paths so they are still reported
-    // as binary rather than as an encoding problem.
     if prefix.starts_with(&[0xFF, 0xFE]) || prefix.starts_with(&[0xFE, 0xFF]) {
         return Ok(SourceHandling::Native);
     }
@@ -98,10 +88,6 @@ pub(super) fn classify_source(
     )
 }
 
-/// Search a legacy-encoded candidate by decoding it to UTF-8 first.
-///
-/// Line structure survives decoding, so sink line numbers still address the source file.
-/// Validation and search use fixed buffers and never retain the decoded whole file.
 pub(super) fn search_transcoded(
     file: File,
     label: &'static str,

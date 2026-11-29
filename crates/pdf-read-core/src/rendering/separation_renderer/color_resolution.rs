@@ -1,17 +1,11 @@
 use super::*;
 
-/// Resolve a colour-space name to a known classification.
-///
-/// Handles ISO 32000-1 §8.6.5.6: when the named space is one of the
-/// Device families and the resource dictionary defines a corresponding
-/// `Default*` entry, the Default mapping is consulted instead.
 pub(super) fn resolve_color_space(
     space_name: &str,
     color_spaces: &HashMap<String, Object>,
     resources: &Object,
     doc: &PdfDocument,
 ) -> ResolvedSpace {
-    // Direct Device* names — try DefaultCMYK / DefaultRGB / DefaultGray remap first.
     let default_key = match space_name {
         "DeviceCMYK" | "CMYK" => Some("DefaultCMYK"),
         "DeviceRGB" | "RGB" => Some("DefaultRGB"),
@@ -20,7 +14,6 @@ pub(super) fn resolve_color_space(
     };
     if let Some(key) = default_key {
         if let Some(default) = color_spaces.get(key) {
-            // Walk into the default array as a fresh classification.
             return classify_resolved(default, color_spaces, resources, doc);
         }
         return match key {
@@ -37,17 +30,12 @@ pub(super) fn resolve_color_space(
     }
 }
 
-/// Classify a colour-space object (either an array or a name) into a
-/// [`ResolvedSpace`]. Used both as the entry point from a resource-dict
-/// lookup and recursively when an array starts with a name that is
-/// itself a device alias.
 pub(super) fn classify_resolved(
     cs_obj: &Object,
     color_spaces: &HashMap<String, Object>,
     resources: &Object,
     doc: &PdfDocument,
 ) -> ResolvedSpace {
-    // Plain name (e.g. /DeviceCMYK as the array's tail target).
     if let Some(name) = cs_obj.as_name() {
         return match name {
             "DeviceCMYK" | "CMYK" => ResolvedSpace::Cmyk,
@@ -69,31 +57,15 @@ pub(super) fn classify_resolved(
         "DeviceCMYK" | "CMYK" => ResolvedSpace::Cmyk,
         "DeviceRGB" | "RGB" => ResolvedSpace::Rgb,
         "DeviceGray" | "G" => ResolvedSpace::Gray,
-        "Pattern" => {
-            // ISO 32000-1 §8.7.3.1: Pattern colour space's optional
-            // index-1 element is the underlying colour space
-            // (uncoloured Tiling carries the underlying space's
-            // tints). For separation-ink scanning, recurse so a
-            // Pattern[/Separation /Foo] marks /Foo as referenced.
-            // Brings this into parity with the sidecar extractor's
-            // Pattern arm.
-            //
-            // Real-world PDFs commonly share a Pattern's underlying
-            // colour space via an indirect reference
-            // (`/Pattern [<obj> <gen> R]`). Dereference before
-            // recursing so the indirect form classifies identically
-            // to an inline-array underlying. The sidecar's analogous
-            // arm performs the same deref via its `deref` closure.
-            match arr.get(1) {
-                Some(underlying) => {
-                    let resolved = doc
-                        .resolve_object(underlying)
-                        .unwrap_or_else(|_| underlying.clone());
-                    classify_resolved(&resolved, color_spaces, resources, doc)
-                }
-                None => ResolvedSpace::Unknown,
+        "Pattern" => match arr.get(1) {
+            Some(underlying) => {
+                let resolved = doc
+                    .resolve_object(underlying)
+                    .unwrap_or_else(|_| underlying.clone());
+                classify_resolved(&resolved, color_spaces, resources, doc)
             }
-        }
+            None => ResolvedSpace::Unknown,
+        },
         "Separation" => {
             let ink = arr
                 .get(1)
@@ -114,10 +86,6 @@ pub(super) fn classify_resolved(
             }
         }
         "ICCBased" => {
-            // ICCBased: read /N from the stream dict to pick the component-count
-            // interpretation. Unknown / unreachable / unsupported N → Unknown,
-            // since fabricating CMYK plate values from an N=2 or N=5 profile
-            // would silently corrupt output. tint_for_ink skips Unknown spaces.
             if let Some(stream_obj) = arr.get(1) {
                 if let Ok(resolved) = doc.resolve_object(stream_obj) {
                     if let Object::Stream { ref dict, .. } = resolved {
@@ -138,7 +106,6 @@ pub(super) fn classify_resolved(
     }
 }
 
-/// Load color space definitions from page resources.
 pub(super) fn load_color_spaces(
     doc: &PdfDocument,
     resources: &Object,
@@ -159,10 +126,6 @@ pub(super) fn load_color_spaces(
     Ok(color_spaces)
 }
 
-/// Load font resources for the page. Failures are swallowed (text using
-/// unloadable fonts is dropped); this matches the page renderer's
-/// best-effort behaviour and keeps separation rendering robust on PDFs
-/// with corrupt or missing fonts.
 pub(super) fn load_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<String, Arc<FontInfo>> {
     let mut fonts = HashMap::new();
     if let Object::Dictionary(res_dict) = resources {
@@ -181,32 +144,6 @@ pub(super) fn load_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<Strin
     fonts
 }
 
-/// Decide how the current paint operation contributes to `target_ink`,
-/// honoring ISO 32000-1 §11.7.4 (Overprint Control).
-///
-/// The decision tree:
-///
-/// ```text
-/// For each plate P, source colour space S with component vector c[]:
-///
-///   if S = Separation(/All):                              Paint(c[0])
-///   if S = Separation(/None) or empty components:         Skip
-///   if S = Separation(name) and name == P:                Paint(c[0])
-///   if S = Separation(name) and name != P:
-///         overprint? Skip : Paint(0.0)                    // §11.7.4 default knockout
-///
-///   if S = DeviceN(names) and P in names:                 Paint(c[index_of_P])
-///   if S = DeviceN(names) and P not in names:
-///         overprint? Skip : Paint(0.0)
-///
-///   if S = DeviceCMYK / IccCmyk:
-///         if P in {C, M, Y, K}:
-///             overprint && opm == 1 && tint == 0.0 ? Skip : Paint(tint)
-///         else:                                            // spot plate
-///             overprint? Skip : Paint(0.0)                 // §11.7.4 default knockout
-///
-///   if S = RGB/Gray/IccRgb/IccGray:                       Skip
-/// ```
 pub(super) fn tint_for_ink(
     fill: bool,
     gs: &GraphicsState,
@@ -232,14 +169,8 @@ pub(super) fn tint_for_ink(
     } else {
         gs.stroke_overprint
     };
-    // §11.7.4.3: OPM applies only when the source is DeviceCMYK (or implicit
-    // conversion thereto). The match arms below check this where relevant.
     let opm = gs.overprint_mode;
 
-    // Default action when the source colour space doesn't name the
-    // target plate: under OP=true, leave it alone; under OP=false (the
-    // spec default), erase it to 0.0 ("areas of unspecified colorants
-    // are erased" — §11.7.4).
     let other_plate_action = if overprint {
         PaintAction::Skip
     } else {
@@ -266,13 +197,8 @@ pub(super) fn tint_for_ink(
                 "Magenta" => m,
                 "Yellow" => y,
                 "Black" => k,
-                // Spot plate — not in DeviceCMYK's colorant set.
                 _ => return other_plate_action,
             };
-            // §11.7.4 OPM=1 nonzero overprint: zero source components on
-            // DeviceCMYK are treated as "not specified" — leave the
-            // matching plate untouched. OPM=0 (default) paints zero,
-            // which erases (knocks out) the plate.
             if overprint && opm == 1 && tint == 0.0 {
                 PaintAction::Skip
             } else {
@@ -282,14 +208,8 @@ pub(super) fn tint_for_ink(
         ResolvedSpace::Rgb
         | ResolvedSpace::Gray
         | ResolvedSpace::IccRgb
-        | ResolvedSpace::IccGray => {
-            // §11.7.4: overprint is a separation-space concept. RGB / Gray
-            // sources do not route to ink plates at all. Converting them
-            // would require a tint transform and is intentionally not done.
-            PaintAction::Skip
-        }
+        | ResolvedSpace::IccGray => PaintAction::Skip,
         ResolvedSpace::Separation(ink) => {
-            // §8.6.6.4: /All paints to every plate; /None paints nothing.
             if components.is_empty() || ink == "None" {
                 return PaintAction::Skip;
             }
@@ -317,14 +237,6 @@ pub(super) fn tint_for_ink(
     }
 }
 
-/// Build a [`LogicalColor`] for the per-plate path from the current
-/// graphics-state colour space and component values. Mirrors the
-/// resolution the composite-side `build_logical_color` does, but
-/// keyed on the separation walker's `gs.fill_color_space` /
-/// `gs.stroke_color_space` strings and the parallel
-/// `SeparationColorState` components vectors.
-///
-/// Returns `None` when the colour space can't be resolved or is empty.
 pub(super) fn logical_color_for_side<'a>(
     fill: bool,
     gs: &'a GraphicsState,
@@ -347,9 +259,6 @@ pub(super) fn logical_color_for_side<'a>(
         gs.stroke_color_cmyk
     };
 
-    // Device-family aliases: emit the operator-side LogicalColor::Device
-    // so the resolver passes straight through to the right channel
-    // decomposition.
     match space_name.as_str() {
         "DeviceCMYK" | "CMYK" => {
             let (c, m, y, k) = cmyk_state.or_else(|| {
@@ -380,7 +289,6 @@ pub(super) fn logical_color_for_side<'a>(
         _ => {}
     }
 
-    // Spaced: needs a borrow into the page-resource colour-space map.
     let space = color_spaces.get(space_name)?;
     let comps: SmallVec<[f32; 8]> = components.iter().copied().collect();
     Some(LogicalColor::Spaced {

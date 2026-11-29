@@ -1,7 +1,5 @@
 use super::*;
 
-// ── Tests for prescan_text_regions (P1 memchr optimization) ──────
-
 #[test]
 fn test_prescan_single_bt_et() {
     let stream = b"BT /F1 12 Tf (Hello) Tj ET";
@@ -75,22 +73,13 @@ fn test_prescan_merges_overlapping_regions() {
     }
 }
 
-// ══════════════════════════════════════════════════════════════════
-// Additional coverage tests
-// ══════════════════════════════════════════════════════════════════
-
-// ── Inline image parsing ────────────────────────────────────────
-
 #[test]
 fn test_parse_inline_image_basic() {
-    // BI /W 4 /H 4 /BPC 8 /CS /DeviceGray ID <4 bytes data> EI
     let stream = b"BI /W 4 /H 4 /BPC 8 /CS /DeviceGray ID ABCD EI";
     let ops = parse_content_stream(stream).unwrap();
-    // The parser should produce at least one InlineImage
     assert!(ops
         .iter()
         .any(|op| matches!(op, Operator::InlineImage { .. })));
-    // Check that the inline image dict contains expected keys
     for op in &ops {
         if let Operator::InlineImage { dict, data } = op {
             assert_eq!(dict.get("W").and_then(|o| o.as_integer()), Some(4));
@@ -103,7 +92,6 @@ fn test_parse_inline_image_basic() {
 
 #[test]
 fn test_parse_inline_image_empty_data() {
-    // Inline image with minimal data
     let stream = b"BI /W 1 /H 1 ID X EI";
     let ops = parse_content_stream(stream).unwrap();
     assert!(ops
@@ -113,7 +101,6 @@ fn test_parse_inline_image_empty_data() {
 
 #[test]
 fn test_parse_inline_image_in_stream_context() {
-    // Inline image surrounded by other operators
     let stream = b"q 1 0 0 1 0 0 cm BI /W 2 /H 2 ID AB EI Q";
     let ops = parse_content_stream(stream).unwrap();
     assert!(ops.len() >= 3);
@@ -127,7 +114,6 @@ fn test_parse_inline_image_in_stream_context() {
 
 #[test]
 fn test_parse_inline_image_null_before_ei() {
-    // PDF spec Table 1 lists NULL (0x00) as whitespace.
     let mut stream = b"q BI /W 2 /H 2 ID AB".to_vec();
     stream.extend_from_slice(b"\x00EI Q BT (Hi) Tj ET");
     let ops = parse_content_stream(&stream).unwrap();
@@ -135,6 +121,5 @@ fn test_parse_inline_image_null_before_ei() {
         .iter()
         .any(|op| matches!(op, Operator::InlineImage { .. })));
     assert!(ops.iter().any(|op| matches!(op, Operator::RestoreState)));
-    // Text after the inline image must still be extracted
     assert!(ops.iter().any(|op| matches!(op, Operator::Tj { .. })));
 }

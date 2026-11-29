@@ -1,41 +1,21 @@
-//! # office_oxide::xlsx
-//!
-//! High-performance Excel spreadsheet (.xlsx) processing.
-//!
-//! Read, convert, and extract content from XLSX files
-//! (Office Open XML SpreadsheetML, ISO 29500 / ECMA-376).
-//!
-//! # Quick Start
-//!
-//! ```rust,ignore
-//! use office_oxide::xlsx::XlsxDocument;
-//!
-//! let doc = XlsxDocument::open("data.xlsx").unwrap();
-//! println!("{}", doc.plain_text());
-//! println!("{}", doc.to_csv());
-//! println!("{}", doc.to_markdown());
-//! ```
-
-/// Cell value types and cell reference types.
 pub mod cell;
-/// Date/time serial number conversion for XLSX dates.
+
 pub mod date;
-/// In-place editing of existing XLSX files.
-/// XLSX-specific error type.
+
 pub mod error;
-/// Number format rendering: apply Excel format strings to numeric values.
+
 pub mod numfmt;
-/// Shared string table (SST) parsing and lookup.
+
 pub mod shared_strings;
-/// Spreadsheet styles: number formats, fonts, fills, borders, cell formats.
+
 pub mod styles;
-/// Text extraction and markdown/CSV rendering for XLSX.
+
 pub mod text;
-/// Workbook-level metadata and sheet list.
+
 pub mod workbook;
-/// Worksheet parsing: cells, dimensions, hyperlinks.
+
 pub mod worksheet;
-/// XLSX creation (write) API.
+
 pub use error::{Result, XlsxError};
 pub use shared_strings::SharedStringTable;
 pub use styles::StyleSheet;
@@ -51,33 +31,25 @@ use crate::core::opc;
 use crate::core::opc::PartName;
 use crate::core::relationships::{Relationships, TargetMode, rel_types};
 
-/// A parsed XLSX document.
 #[derive(Debug, Clone)]
 pub struct XlsxDocument {
-    /// Workbook-level metadata (name, sheets list, date system).
     pub workbook: WorkbookInfo,
-    /// Parsed worksheets in sheet-order.
+
     pub worksheets: Vec<Worksheet>,
-    /// Shared string table.
+
     pub shared_strings: SharedStringTable,
-    /// Stylesheet used for number and date display.
+
     pub styles: Option<StyleSheet>,
-    /// Text content extracted from `xl/charts/chart*.xml` parts. Each entry
-    /// is the flattened text (titles, axis labels, series names, category
-    /// labels, values) of one chart in document order. We don't render
-    /// charts as graphics but keeping their text content lets it appear in
-    /// extracted text and downstream conversions.
+
     pub chart_text: Vec<String>,
 }
 
 impl XlsxDocument {
-    /// Open an XLSX document from any `Read + Seek` source.
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let archive = ZipArchive::new(reader).map_err(crate::core::Error::from)?;
         Self::from_zip(archive)
     }
 
-    /// Read a ZIP entry by name with UTF-8 transcoding for XML parts.
     fn read_xml_entry<R: Read + Seek>(
         archive: &mut ZipArchive<R>,
         name: &str,
@@ -105,8 +77,6 @@ impl XlsxDocument {
         }
     }
 
-    /// Fast path: open ZIP directly and read XLSX parts by known paths,
-    /// bypassing OPC content-types and package-level relationships.
     fn from_zip<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<Self> {
         crate::budget::check_zip_entries(archive.len()).map_err(crate::map_office_error_to_core)?;
         debug!(
@@ -114,31 +84,26 @@ impl XlsxDocument {
             archive.len()
         );
 
-        // Read workbook relationships to resolve sheet targets
         let wb_rels =
             match Self::read_optional_xml_entry(&mut archive, "xl/_rels/workbook.xml.rels")? {
                 Some(data) => Relationships::parse(&data)?,
                 None => Relationships::empty(),
             };
 
-        // Parse shared strings (must be first — cells reference by index)
         let shared_strings =
             match Self::read_optional_xml_entry(&mut archive, "xl/sharedStrings.xml")? {
                 Some(data) => SharedStringTable::parse(&data)?,
                 None => SharedStringTable::empty(),
             };
 
-        // Parse styles eagerly — needed for date detection in format_cell_value().
         let styles = match Self::read_optional_xml_entry(&mut archive, "xl/styles.xml")? {
             Some(data) => Some(StyleSheet::parse(&data)?),
             None => None,
         };
 
-        // Parse workbook
         let wb_data = Self::read_xml_entry(&mut archive, "xl/workbook.xml")?;
         let workbook = WorkbookInfo::parse(&wb_data)?;
 
-        // Phase 1: gather raw data sequentially (requires &mut archive)
         struct SheetBundle {
             name: String,
             data: Vec<u8>,
@@ -164,18 +129,12 @@ impl XlsxDocument {
             let sheet_path = sheet_part.as_str().trim_start_matches('/').to_string();
             let ws_data = Self::read_xml_entry(&mut archive, &sheet_path)?;
 
-            // Read worksheet relationships (for hyperlinks)
             let rels_path = sheet_rels_path(&sheet_path);
             let ws_rels = match Self::read_optional_xml_entry(&mut archive, &rels_path)? {
                 Some(data) => Relationships::parse(&data)?,
                 None => Relationships::empty(),
             };
 
-            // Resolve the worksheet's DRAWING rel up-front (Phase 1
-            // has access to &mut archive). Each entry decodes
-            // `<xdr:pic>` and `<xdr:sp>` anchors and the underlying
-            // media bytes so Phase 2's parallel parser doesn't need
-            // the archive.
             let (picture_alt_text, text_shapes) =
                 read_drawing_metadata_for_sheet(&mut archive, &sheet_path, &ws_rels)?;
 
@@ -188,7 +147,6 @@ impl XlsxDocument {
             });
         }
 
-        // Phase 2: parse worksheets (parallel when feature enabled)
         let worksheets = bundles
             .into_iter()
             .map(|bundle| {
@@ -225,11 +183,6 @@ impl XlsxDocument {
             }
         }
 
-        // Scan for chart XML parts (xl/charts/chart*.xml) and extract their
-        // visible text — title, axis titles, series names, category labels,
-        // cached values. We don't render charts as graphics but their words
-        // belong in any text-based downstream conversion (markdown, search
-        // indexes, accessibility readers, our PDF text fallback).
         let mut chart_text: Vec<String> = Vec::new();
         let mut chart_names = Vec::new();
         for index in 0..archive.len() {
@@ -267,48 +220,17 @@ impl XlsxDocument {
     }
 }
 
-/// Extract structured content from a chart XML stream (DrawingML chart
-/// format) into a flat textual representation.
-///
-/// Walks the chart's title (`<c:title>`), axis titles (`<c:catAx>` /
-/// `<c:valAx>` / `<c:title>`), and each series (`<c:ser>`). For every
-/// series we capture the name (`<c:tx>`), category labels (`<c:cat>`),
-/// and cached numeric values (`<c:val>`). The output groups them into
-/// readable lines that include the **structure** of the chart — series
-/// names paired with their values per category — rather than the flat
-/// soup of `<a:t>`/`<c:v>` text the previous implementation produced.
-///
-/// Output shape:
-/// ```text
-/// Title: ...
-/// Categories: A, B, C, ...
-/// Series Budget: 1690, 2100, 1570, ...
-/// Series Projected: 1310, 3480, 510, ...
-/// ```
-///
-/// This still travels through `to_markdown` and `convert_xlsx_to_ir` as
-/// plain text (not an actual table), but the structure is now meaningful
-/// for both human readers and downstream NLP / search.
 fn extract_chart_text(xml: &[u8]) -> crate::core::Result<String> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut buf = Vec::new();
 
-    // Tag-context stack — push localname on Start, pop on End.
     let mut stack: Vec<Vec<u8>> = Vec::new();
-    // Most recently seen text inside a `<t>` (rich-text run) — used to
-    // build the chart title and axis-title strings.
     let mut current_title: String = String::new();
     let mut titles: Vec<String> = Vec::new();
-    // The chart-level title is the first `<c:title>` we close that lives
-    // outside any `<c:catAx>` / `<c:valAx>` / `<c:legend>`.
-    // Per-series state.
     let mut series: Vec<ChartSeries> = Vec::new();
     let mut cur_series: Option<ChartSeries> = None;
-    // Current `<c:v>` text being accumulated.
     let mut cur_v: String = String::new();
-    // Categories from the current series (or the first series — they are
-    // typically shared across all series in the chart).
     let mut shared_categories: Vec<String> = Vec::new();
     let mut cur_cat_buf: Vec<String> = Vec::new();
 
@@ -326,10 +248,7 @@ fn extract_chart_text(xml: &[u8]) -> crate::core::Result<String> {
                 let local = e.local_name().as_ref().to_vec();
                 let _ = stack.pop();
                 match local.as_slice() {
-                    b"t" => {
-                        // End of a rich-text run — accumulate into current_title
-                        // if we're inside a chart-level or axis title.
-                    }
+                    b"t" => {}
                     b"title" => {
                         if !current_title.trim().is_empty() {
                             titles.push(current_title.trim().to_string());
@@ -343,8 +262,6 @@ fn extract_chart_text(xml: &[u8]) -> crate::core::Result<String> {
                             continue;
                         }
                         if let Some(s) = cur_series.as_mut() {
-                            // Decide whether this <c:v> is series-name, category,
-                            // or value based on the enclosing scope.
                             let in_tx = stack.iter().any(|t| t.as_slice() == b"tx");
                             let in_cat = stack.iter().any(|t| t.as_slice() == b"cat");
                             let in_val = stack.iter().any(|t| t.as_slice() == b"val");
@@ -359,8 +276,6 @@ fn extract_chart_text(xml: &[u8]) -> crate::core::Result<String> {
                     }
                     b"ser" => {
                         if let Some(mut s) = cur_series.take() {
-                            // Fold the per-series categories into shared_categories
-                            // (first series wins — they are typically identical).
                             if shared_categories.is_empty() && !cur_cat_buf.is_empty() {
                                 shared_categories = std::mem::take(&mut cur_cat_buf);
                             } else {
@@ -399,8 +314,6 @@ fn extract_chart_text(xml: &[u8]) -> crate::core::Result<String> {
         buf.clear();
     }
 
-    // Emit a structured representation. Each line is independent — the
-    // markdown writer joins them with `\n`.
     let mut out = String::new();
     if !titles.is_empty() {
         out.push_str(&format!("Title: {}", titles.join(" — ")));
@@ -430,8 +343,6 @@ struct ChartSeries {
     values: Vec<String>,
 }
 
-/// Compute the .rels path for a worksheet ZIP entry.
-/// e.g. "xl/worksheets/sheet1.xml" → "xl/worksheets/_rels/sheet1.xml.rels"
 fn sheet_rels_path(sheet_path: &str) -> String {
     if let Some(pos) = sheet_path.rfind('/') {
         let dir = &sheet_path[..pos];
@@ -442,8 +353,6 @@ fn sheet_rels_path(sheet_path: &str) -> String {
     }
 }
 
-/// Read the DRAWING-rel target for a worksheet, parse its `<xdr:pic>`
-/// and `<xdr:sp>` anchors without reading the referenced media payloads.
 fn read_drawing_metadata_for_sheet<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     sheet_path: &str,
@@ -500,10 +409,6 @@ fn read_drawing_metadata_for_sheet<R: Read + Seek>(
     Ok((picture_alt_text, text_shapes))
 }
 
-/// Resolve a `..`-relative target inside an OPC package back to an
-/// absolute ZIP-entry path. Mirrors `PartName::resolve_relative` but
-/// operates on plain ZIP paths (the `from_zip` fast path doesn't use
-/// `PartName`).
 fn resolve_relative_zip_path(source: &str, target: &str) -> crate::core::Result<String> {
     let source = PartName::new(&format!("/{}", source.trim_start_matches('/')))?;
     Ok(source
@@ -533,20 +438,12 @@ struct DrawingAnchors {
     text_shapes: Vec<DrawingTextAnchor>,
 }
 
-/// Parse `xl/drawings/drawingN.xml` and return both `<xdr:pic>` and
-/// `<xdr:sp>` anchors. Supports `<xdr:absoluteAnchor>` (direct EMU
-/// pos+ext) and the cell-anchor variants — for cell anchors we
-/// approximate the absolute origin from `<xdr:from>` x/y when present.
-/// `<xdr:sp>` shapes carry text inside `<xdr:txBody>` runs.
 fn parse_drawing_anchors(xml_data: &[u8]) -> crate::core::Result<DrawingAnchors> {
     use quick_xml::events::Event;
 
     let mut reader = crate::core::xml::make_fast_reader(xml_data);
     let mut out = DrawingAnchors::default();
 
-    // Per-anchor accumulator state. We don't pre-classify the anchor
-    // as picture-vs-text; we discover that mid-walk based on which
-    // child element appears (`pic` vs `sp`).
     enum AnchorKind {
         Unknown,
         Picture,
@@ -560,7 +457,6 @@ fn parse_drawing_anchors(xml_data: &[u8]) -> crate::core::Result<DrawingAnchors>
     let mut cy_emu = 0i64;
     let mut embed_rid: Option<String> = None;
     let mut alt_text: Option<String> = None;
-    // Text-shape state.
     let mut in_txbody = false;
     let mut in_run = false;
     let mut in_a_t = false;
@@ -648,13 +544,6 @@ fn parse_drawing_anchors(xml_data: &[u8]) -> crate::core::Result<DrawingAnchors>
                         }
                     }
                     b"off" if cx_emu == 0 && cy_emu == 0 && matches!(kind, AnchorKind::Unknown) => {
-                        // Honour `<off>` only at the outermost anchor level,
-                        // before we've descended into `<xdr:pic>` or
-                        // `<xdr:sp>`. Otherwise the `<a:off>` inside a
-                        // shape's `<a:xfrm>` (which expresses a transform
-                        // local to the shape, not the anchor origin) would
-                        // overwrite the absolute coordinates parsed from
-                        // `<xdr:pos>`.
                         if let Some(v) = crate::core::xml::optional_attr_str(e, b"x")? {
                             x_emu = v.parse().unwrap_or(x_emu);
                         }

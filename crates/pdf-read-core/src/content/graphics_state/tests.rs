@@ -39,11 +39,9 @@ fn test_matrix_multiply() {
     let m2 = Matrix::scaling(2.0, 2.0);
     let result = m1.multiply(&m2);
 
-    // m1.multiply(&m2) applies m2 first, then m1: first translate, then scale
-    // So point (5,5) -> translate to (15,25) -> scale to (30,50)
     let p = result.transform_point(5.0, 5.0);
-    assert_eq!(p.x, 30.0); // (5+10)*2
-    assert_eq!(p.y, 50.0); // (5+20)*2
+    assert_eq!(p.x, 30.0);
+    assert_eq!(p.y, 50.0);
 }
 
 #[test]
@@ -54,7 +52,6 @@ fn test_matrix_multiply_order() {
     let r1 = m1.multiply(&m2);
     let r2 = m2.multiply(&m1);
 
-    // Different results show multiplication is not commutative
     let p = Point { x: 5.0, y: 0.0 };
     let p1 = r1.transform_point(p.x, p.y);
     let p2 = r2.transform_point(p.x, p.y);
@@ -87,9 +84,6 @@ fn test_matrix_invertible() {
     assert!(!m_degenerate.is_invertible());
 }
 
-/// `advance_text_matrix` in horizontal mode adds `displacement * (a, b)`
-/// to the text matrix translation. This is the single hot-path math
-/// used by every Tj/TJ operator extractor + measure-only path.
 #[test]
 fn test_advance_text_matrix_horizontal() {
     let mut gs = GraphicsState::new();
@@ -109,9 +103,6 @@ fn test_advance_text_matrix_horizontal() {
     assert_eq!(gs.text_matrix.f, 200.0);
 }
 
-/// In vertical mode the displacement multiplies `(c, d)` instead of
-/// `(a, b)` per ISO 32000-1 §9.4.4. With an identity Tm `c = 0`, `d = 1`,
-/// the cursor moves only in y.
 #[test]
 fn test_advance_text_matrix_vertical() {
     let mut gs = GraphicsState::new();
@@ -131,12 +122,6 @@ fn test_advance_text_matrix_vertical() {
     assert_eq!(gs.text_matrix.f, 188.0);
 }
 
-/// Sanity: a 90° rotation Tm in horizontal mode and the same `Tm` in
-/// vertical mode produce different deltas. This is the math that
-/// guarantees the rasterizer + extractor lay glyphs out along the
-/// correct axis when the CTM is itself rotated (e.g., a label that
-/// uses CTM rotation to stand text up vertically — that case must NOT
-/// be conflated with WMode 1, which is a font-level signal).
 #[test]
 fn test_advance_text_matrix_rotated_matrix() {
     let rotated = Matrix {
@@ -188,20 +173,16 @@ fn test_graphics_state_stack_new() {
 fn test_graphics_state_stack_save_restore() {
     let mut stack = GraphicsStateStack::new();
 
-    // Modify current state
     stack.current_mut().font_size = 14.0;
     assert_eq!(stack.current().font_size, 14.0);
 
-    // Save state
     stack.save();
     assert_eq!(stack.depth(), 2);
     assert_eq!(stack.current().font_size, 14.0);
 
-    // Modify again
     stack.current_mut().font_size = 16.0;
     assert_eq!(stack.current().font_size, 16.0);
 
-    // Restore
     stack.restore();
     assert_eq!(stack.depth(), 1);
     assert_eq!(stack.current().font_size, 14.0);
@@ -212,11 +193,9 @@ fn test_graphics_state_stack_restore_limit() {
     let mut stack = GraphicsStateStack::new();
     assert_eq!(stack.depth(), 1);
 
-    // Try to restore when only one state exists
     stack.restore();
-    assert_eq!(stack.depth(), 1); // Should still have one state
+    assert_eq!(stack.depth(), 1);
 
-    // Save and restore multiple times
     stack.save();
     stack.save();
     stack.save();
@@ -227,7 +206,6 @@ fn test_graphics_state_stack_restore_limit() {
     stack.restore();
     assert_eq!(stack.depth(), 1);
 
-    // One more restore should have no effect
     stack.restore();
     assert_eq!(stack.depth(), 1);
 }
@@ -271,7 +249,6 @@ fn test_matrix_default() {
 
 #[test]
 fn graphics_state_default_overprint_is_off() {
-    // ISO 32000-1 Table 128: OP/op default false, OPM default 0.
     let gs = GraphicsState::default();
     assert!(!gs.fill_overprint);
     assert!(!gs.stroke_overprint);

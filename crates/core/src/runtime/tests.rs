@@ -18,8 +18,6 @@ mod tests {
     };
     use tokio_util::sync::CancellationToken;
 
-    /// The shared grep/glob parser fixes one 8 MiB–1 GiB range; the PDF variables need
-    /// narrower ones, and reusing that helper would silently accept out-of-range values.
     #[test]
     fn pdf_memory_variables_use_their_own_ranges() {
         for (environment, default, minimum, maximum) in [
@@ -54,7 +52,6 @@ mod tests {
             assert_eq!(parse(maximum.to_string()).expect("maximum"), maximum);
             assert!(parse((minimum - 1).to_string()).is_err());
             assert!(parse((maximum + 1).to_string()).is_err());
-            // Inside the shared helper's range but outside this variable's.
             assert!(parse(MAX_TOOL_MEMORY_BYTES.to_string()).is_err());
             assert!(
                 parse_tool_memory_bytes(
@@ -79,7 +76,6 @@ mod tests {
             .expect("first PDF call");
         assert!(resources.try_acquire_pdf_gate().is_none());
 
-        // The bounded wait must fail rather than queue indefinitely.
         let waited = std::time::Instant::now();
         assert!(resources.acquire_pdf_gate(&request).await.is_none());
         let waited = waited.elapsed();
@@ -92,8 +88,6 @@ mod tests {
         assert!(resources.try_acquire_pdf_gate().is_some());
     }
 
-    /// A text read must never queue behind a PDF's share of the pool. With the mode
-    /// reservations charged, the pool keeps enough headroom for one.
     #[tokio::test]
     async fn a_charged_pdf_reservation_leaves_room_for_text_reads() {
         let resources = RuntimeResources::new(RuntimeConfig::for_tests(4));
@@ -109,12 +103,6 @@ mod tests {
         drop((image, text));
     }
 
-    /// Mirrors the admission the server performs: a PDF takes its gate and mode
-    /// reservation, then an unrelated text read asks for its 256 KiB the waiting way.
-    ///
-    /// This is the defect the split exists to remove. A PDF that reserves the whole pool
-    /// makes the text read's wait unbounded in practice, so the assertion is that the
-    /// wait resolves promptly, not merely that it eventually resolves.
     #[tokio::test]
     async fn a_running_pdf_does_not_stall_a_concurrent_text_read() {
         let resources = RuntimeResources::new(RuntimeConfig::for_tests(4));

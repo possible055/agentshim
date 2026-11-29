@@ -1,18 +1,5 @@
-//! Adobe-Korea1 (Korean) CID to Unicode mappings.
-//!
-//! Generated from Adobe cid2code.txt (UniKS-UCS2-H + UTF16/UTF32 fallback)
-//! Source: <https://github.com/adobe-type-tools/cmap-resources>
-//!
-//! Coverage: 17097 CID-to-Unicode mappings
-//! Characters: KS X 1001, Hangul syllables, Hanja
-//!
-//! Adobe Technical Note #5093: Adobe-Korea1 Character Collection
-
 use phf::phf_map;
 
-/// CID to Unicode mapping for Adobe-Korea1 character collection.
-///
-/// 17097 entries merged from UniKS-UCS2-H, UTF16, and UTF32 CMaps.
 static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     1u16 => 0x0020,
     2u16 => 0x0021,
@@ -17113,20 +17100,18 @@ static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     18154u16 => 0xD7A3,
 };
 
-/// Look up Unicode code point for a CID in Adobe-Korea1.
 pub fn lookup(cid: u16) -> Option<u32> {
     if let Some(&unicode) = CID_TO_UNICODE.get(&cid) {
         return Some(unicode);
     }
 
-    // Fallback: identity mapping for common Unicode ranges
     match cid {
-        0x1100..=0x11FF => Some(cid as u32), // Hangul Jamo
-        0x3130..=0x318F => Some(cid as u32), // Hangul Compatibility Jamo
-        0xAC00..=0xD7AF => Some(cid as u32), // Hangul Syllables
-        0xA960..=0xA97F => Some(cid as u32), // Hangul Jamo Extended-A
-        0xD7B0..=0xD7FF => Some(cid as u32), // Hangul Jamo Extended-B
-        0x4E00..=0x9FFF => Some(cid as u32), // CJK Unified Ideographs
+        0x1100..=0x11FF => Some(cid as u32),
+        0x3130..=0x318F => Some(cid as u32),
+        0xAC00..=0xD7AF => Some(cid as u32),
+        0xA960..=0xA97F => Some(cid as u32),
+        0xD7B0..=0xD7FF => Some(cid as u32),
+        0x4E00..=0x9FFF => Some(cid as u32),
         _ => None,
     }
 }
@@ -17137,9 +17122,9 @@ mod tests {
 
     #[test]
     fn test_ascii_range() {
-        assert_eq!(lookup(1), Some(0x0020)); // space
-        assert_eq!(lookup(34), Some(0x0041)); // A
-        assert_eq!(lookup(91), Some(0x007A)); // z
+        assert_eq!(lookup(1), Some(0x0020));
+        assert_eq!(lookup(34), Some(0x0041));
+        assert_eq!(lookup(91), Some(0x007A));
     }
 
     #[test]

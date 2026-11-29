@@ -2,9 +2,6 @@ use super::common::{fixtures::*, session::*};
 use super::*;
 use agentshim_test_support::poll::{poll_until_within, wait_for_quiet};
 
-/// L1: process shutdown starts at the global cancellation — the EOF observed on stdin —
-/// and runs in parallel with the protocol drain, so detached trees die inside the shared
-/// shutdown deadline even while responses are still pending on a blocked stdout pipe.
 #[test]
 #[ignore = "local stress: saturates stdout while shutdown races a blocked protocol drain"]
 fn stdin_eof_terminates_detached_trees_while_the_drain_is_still_blocked() {
@@ -39,10 +36,6 @@ fn stdin_eof_terminates_detached_trees_while_the_drain_is_still_blocked() {
             .map(|_| ())
     });
 
-    // Four concurrent foreground responses, each truncated only at the per-call token
-    // ceiling, total more than the stdout pipe holds. Nothing reads them, so the rmcp
-    // drain stays pending after EOF. Nothing observable reports that the drain is
-    // saturated, so the settle wait is a deliberate fixed window.
     for id in 3..7 {
         session.send(&modern_request(id, "tools/call", {
             let mut call = empty_params();
@@ -54,12 +47,10 @@ fn stdin_eof_terminates_detached_trees_while_the_drain_is_still_blocked() {
             call
         }));
     }
-    std::thread::sleep(Duration::from_millis(1_000)); // sleep-allow: no observable event reports drain saturation
+    session.assert_alive_for(Duration::from_secs(1));
     session.stdin.take();
     let eof = Instant::now();
 
-    // The detached tree must stop writing inside the shared shutdown deadline; a quiet
-    // marker window replaces a fixed two-second guess followed by a short recheck.
     wait_for_quiet(
         &marker,
         Duration::from_millis(750),
@@ -75,8 +66,6 @@ fn stdin_eof_terminates_detached_trees_while_the_drain_is_still_blocked() {
     assert!(status.success(), "server exited with {status}");
 }
 
-/// L4/L5: every tree a shutdown owns shares one deadline. Sixteen live trees must not
-/// turn into sixteen serialized five-second waits.
 #[test]
 #[ignore = "local stress: launches sixteen detached process trees"]
 fn shutdown_of_sixteen_detached_trees_shares_one_deadline() {
@@ -124,9 +113,6 @@ fn shutdown_of_sixteen_detached_trees_shares_one_deadline() {
     );
 }
 
-/// `--noprofile --norc` does not stop non-interactive bash from sourcing `BASH_ENV`, so the
-/// inherited environment must strip it (and its POSIX-mode twin `ENV`) before the shell —
-/// including the discovery probe — ever sees it.
 #[test]
 fn bash_env_and_env_are_not_sourced_by_foreground_or_detached_bash() {
     agentshim::bash_report().expect(
@@ -163,9 +149,6 @@ fn bash_env_and_env_are_not_sourced_by_foreground_or_detached_bash() {
         .find_map(|part| part.strip_prefix("job_id="))
         .expect("job_id")
         .to_owned();
-    // Wait for the detached job to reach a terminal state instead of guessing a settle
-    // delay; only then is "the marker never appeared" a verdict about BASH_ENV sourcing
-    // rather than about a shell that had not started yet.
     let settled = poll_until_within(
         Duration::from_secs(10),
         "the detached probe to settle",
@@ -289,8 +272,6 @@ fn detached_job_status_and_termination_work_over_real_stdio_at_capacity() {
     assert!(response_text(&terminated).contains("Outcome: verified"));
 
     let marker = fixture.path().join("marker");
-    // "Outcome: verified" reports the kill landed; the quiet window confirms the tree
-    // actually stopped writing instead of trusting a fixed 300 ms pause.
     wait_for_quiet(
         &marker,
         Duration::from_millis(300),
@@ -429,8 +410,13 @@ fn abrupt_server_death_still_kills_the_detached_primary() {
         if dead {
             Some(true)
         } else if std::time::Instant::now() >= cleanup_deadline {
-            // SAFETY: This is the primary created by this fixture; clean up before failing.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "This is the primary created by this fixture; clean up before failing."
+            )]
+            unsafe {
+                libc::kill(pid, libc::SIGKILL)
+            };
             Some(false)
         } else {
             None

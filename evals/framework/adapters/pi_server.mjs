@@ -53,7 +53,6 @@ for await (const line of lines) {
       },
     });
   } else if (method === "notifications/initialized" || method === "initialized") {
-    // Notification, no response required
   } else if (method === "tools/list") {
     send({
       jsonrpc: "2.0",

@@ -388,8 +388,6 @@ impl ToolEngine {
     ) -> Result<(OwnedSemaphorePermit, OwnedSemaphorePermit), ProcessError> {
         let queued = Instant::now();
         self.ensure_process_active(cancellation)?;
-        // The memory reservation's `timeout_at` is the single deadline gate; an
-        // already-passed deadline elapses it immediately with the same error.
         let foreground = self.resources.try_admit_foreground().ok_or_else(|| {
             if cancellation.is_cancelled() || self.resources.shutdown_token().is_cancelled() {
                 ProcessError::Cancelled

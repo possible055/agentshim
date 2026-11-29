@@ -1,5 +1,3 @@
-//! Workbook-level parsing: sheets, SST, cell grid construction.
-
 use std::io::{Read, Seek};
 
 use crate::cfb::CfbReader;
@@ -9,23 +7,18 @@ use super::error::{Result, XlsError};
 use super::records::*;
 use super::sst::{parse_sst, read_short_unicode_string, read_unicode_string};
 
-/// A parsed legacy XLS document.
 #[derive(Debug)]
 pub struct XlsDocument {
-    /// Worksheets in workbook order.
     pub sheets: Vec<Sheet>,
 }
 
-/// A worksheet from an XLS workbook.
 #[derive(Debug)]
 pub struct Sheet {
-    /// Sheet display name.
     pub name: String,
-    /// Cell values, indexed as `rows[row][col]`.
+
     pub rows: Vec<Vec<CellValue>>,
 }
 
-/// Sheet metadata from BOUNDSHEET records.
 #[derive(Debug)]
 struct SheetInfo {
     name: String,
@@ -89,11 +82,9 @@ impl XlsDocument {
         Some(out)
     }
 
-    /// Open an XLS file from a reader (any `Read + Seek`).
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let mut cfb = CfbReader::new(reader)?;
 
-        // Try "Workbook" (BIFF8) first, then "Book" (BIFF5).
         let stream_data = if cfb.has_stream("Workbook") {
             cfb.open_stream("Workbook")?
         } else if cfb.has_stream("Book") {
@@ -103,7 +94,6 @@ impl XlsDocument {
                 "neither Workbook nor Book stream found".into(),
             ));
         };
-        // Drop CFB early to free file handle and memory.
         drop(cfb);
 
         Self::parse_workbook_stream(&stream_data)
@@ -131,7 +121,6 @@ impl XlsDocument {
             ));
         }
 
-        // Single-pass parsing: globals then sheets sequentially.
         let mut phase = Phase::Globals;
         let mut cells: Vec<Cell> = Vec::new();
         let mut sheet_idx = 0usize;
@@ -143,7 +132,6 @@ impl XlsDocument {
             match phase {
                 Phase::Globals => match rec.record_type {
                     RT_FILEPASS => {
-                        // File is encrypted — we can't read it.
                         return Err(XlsError::UnsupportedVersion(0));
                     }
                     RT_BOUNDSHEET => {
@@ -217,9 +205,7 @@ impl XlsDocument {
                     }
                     _ => {
                         pending_formula_string = None;
-                        // Skip LABEL/RSTRING parsing for non-BIFF8 (avoids slow unicode fallback).
                         if !biff8 && matches!(rec.record_type, RT_LABEL | RT_RSTRING) {
-                            // BIFF5 LABEL: extract text directly.
                             if rec.data.len() >= 8 {
                                 let row = u16::from_le_bytes([rec.data[0], rec.data[1]]);
                                 let col = u16::from_le_bytes([rec.data[2], rec.data[3]]);
@@ -272,7 +258,6 @@ impl XlsDocument {
         Ok(Self { sheets })
     }
 
-    /// Convert to markdown.
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
@@ -288,13 +273,11 @@ impl XlsDocument {
                 continue;
             }
 
-            // Header row.
             let col_count = sheet.rows.iter().map(|r| r.len()).max().unwrap_or(0);
             if col_count == 0 {
                 continue;
             }
 
-            // First row as header.
             out.push('|');
             if let Some(first_row) = sheet.rows.first() {
                 for c in 0..col_count {
@@ -306,14 +289,12 @@ impl XlsDocument {
             }
             out.push('\n');
 
-            // Separator.
             out.push('|');
             for _ in 0..col_count {
                 out.push_str(" --- |");
             }
             out.push('\n');
 
-            // Data rows.
             for row in sheet.rows.iter().skip(1) {
                 out.push('|');
                 for c in 0..col_count {
@@ -374,8 +355,8 @@ fn parse_boundsheet(data: &[u8]) -> Result<SheetInfo> {
         return Err(XlsError::InvalidRecord("BOUNDSHEET too short".into()));
     }
     let offset = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
-    let visibility = data[4]; // 0=visible, 1=hidden, 2=very hidden
-    let _sheet_type = data[5]; // 0=worksheet, 2=chart, 6=VBA
+    let visibility = data[4];
+    let _sheet_type = data[5];
     let (name, _) = read_short_unicode_string(data, 6)?;
 
     Ok(SheetInfo {
@@ -385,9 +366,6 @@ fn parse_boundsheet(data: &[u8]) -> Result<SheetInfo> {
     })
 }
 
-/// Build a 2D grid from sparse cells.
-///
-/// Takes ownership of cell values via `std::mem::take` to avoid cloning.
 fn build_grid(cells: &mut [Cell]) -> Result<Vec<Vec<CellValue>>> {
     if cells.is_empty() {
         return Ok(Vec::new());

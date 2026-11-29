@@ -19,35 +19,19 @@ const MAX_TEXT_PAGES: usize = 20;
 const DEFAULT_TEXT_PAGES: usize = 10;
 pub const MAX_IMAGE_PAGES: usize = 4;
 const DEFAULT_IMAGE_PAGES: usize = 1;
-/// Total base64 across one image response.
-///
-/// 8 MiB rather than the previous 7: four pages divide into it evenly at 2 MiB each,
-/// which is easier to reason about, and image payloads do not draw on the text output
-/// budget. This is a deliberate contract change — the constant, the README, and the
-/// boundary tests move together.
+
 pub const MAX_IMAGE_BASE64_BYTES: usize = 8 * 1024 * 1024;
 
-/// Operational next-step state for one selected page.
-///
-/// These describe what a caller can do about the page, not what the document is. There
-/// is deliberately no `scanned` flag: the format carries no reliable origin signal, and
-/// one document routinely mixes extractable text, bare rasters, vector art, blank
-/// pages, and partial text layers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PdfPageState {
-    /// Usable text of acceptable quality.
     TextReady,
-    /// Text is present but its character quality or coverage is doubtful. Returned with
-    /// the text, never instead of it.
+
     TextUncertain,
-    /// No usable text, but something is drawn — including pages that are pure vector art
-    /// with no image `XObject` at all.
+
     ImageRequired,
-    /// Nothing drawn and no text.
+
     Blank,
-    /// This page could not be processed. Distinct from `ImageRequired`, which means the
-    /// page is fine but needs a different mode: reporting a failure as a blank page
-    /// would tell the caller they had finished reading when they had not.
+
     Unavailable,
 }
 
@@ -64,17 +48,14 @@ impl PdfPageState {
 }
 
 pub struct PdfPageOutcome {
-    /// Zero-based.
     index: usize,
     state: PdfPageState,
     body: String,
-    /// Set when this page's failure must end the call instead of becoming a placeholder.
+
     fatal: Option<ReadError>,
 }
 
 impl Clone for PdfPageOutcome {
-    /// `ReadError` is not `Clone`, and a fatal page never reaches the speculative
-    /// candidate list, so the clone used by the page walk carries `None`.
     fn clone(&self) -> Self {
         Self {
             index: self.index,
@@ -85,7 +66,6 @@ impl Clone for PdfPageOutcome {
     }
 }
 
-/// Where the caller should resume, expressed so it can be replayed verbatim.
 pub struct PdfContinuation {
     pages: String,
     text_offset: Option<usize>,
@@ -96,10 +76,6 @@ pub struct PdfRetryRequest {
     pages: String,
 }
 
-/// The internal shape of a successful PDF read.
-///
-/// This is rendered through the existing text formatter
-/// rather than introducing a parallel response type for PDFs alone.
 pub struct PdfReadOutcome {
     mode: PdfMode,
     page_count: usize,
@@ -139,9 +115,6 @@ pub fn read_pdf(
     verify_source_id(request, source_id)?;
     check_pdf_cancellation(cancellation)?;
     let mode = request.pdf_mode.unwrap_or(PdfMode::Auto);
-    // Installed before the document is opened, because cross-reference parsing and
-    // reconstruction both happen there — a budget entered afterwards would leave the one
-    // path that can allocate a second copy of the source unbounded.
     let _budget = agentshim_pdf_read::enter_budget(
         match mode {
             PdfMode::Image => PdfResourceLimits::image_within(call_bytes),
@@ -179,9 +152,6 @@ pub fn read_pdf(
     }
 }
 
-/// A continuation that names a different source version must fail rather than stitch
-/// two documents together. A request without a cursor keeps the pre-existing fingerprint
-/// behaviour and is reported as unverified.
 fn verify_source_id(request: &ReadRequest, source_id: &str) -> Result<(), ReadError> {
     match request.decoded_pdf_cursor()? {
         Some(cursor) if cursor.source_id != source_id => Err(ReadError::Changed),
@@ -203,9 +173,6 @@ fn select_pages(
     };
     let (start, requested_end) = match requested {
         Some(selector) => parse_page_selector(selector)?,
-        // An unspecified range delivers a first batch with a continuation. Requiring an
-        // explicit range would force a page-count round trip before the most common
-        // request — "show me the beginning" — could be answered at all.
         None => (1, page_count.min(default_pages)),
     };
     if start > page_count {
@@ -213,13 +180,7 @@ fn select_pages(
             "pages {start}-{requested_end} exceed PDF page count {page_count}"
         )));
     }
-    // A range that overshoots the end is clamped rather than refused. The caller does not
-    // know the page count before the first call, so "1-20" is how a whole paper gets asked
-    // for; failing it would cost a round trip to learn a number the response already
-    // carries. A range starting past the end is still an error, because it selects nothing.
     let end = requested_end.min(page_count);
-    // Counted after clamping, so the ceiling bounds the pages actually walked rather than
-    // the width of the selector.
     let count = end - start + 1;
     if count > maximum {
         return Err(ReadError::Validation(format!(
@@ -268,10 +229,6 @@ pub fn parse_page_selector(selector: &str) -> Result<(usize, usize), ReadError> 
     Ok((start, end))
 }
 
-/// Lets the core stop inside long loops instead of only at page boundaries.
-///
-/// The mode runtime ceiling cancels this same token, so checkpoint density is what
-/// decides how quickly a timeout actually stops work.
 fn cancellation_signal(cancellation: &CancellationToken) -> CancelSignal {
     let token = cancellation.clone();
     std::sync::Arc::new(move || token.is_cancelled())

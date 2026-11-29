@@ -86,13 +86,6 @@ pub(super) fn extract_cell_text(cell_span_indices: &[usize], spans: &[TextSpan])
     if cell_span_indices.is_empty() {
         return String::new();
     }
-    // Keep the span reference (not just text) so we can decide spacing based
-    // on the geometric gap and CJK/fullwidth-operator boundary state, exactly
-    // like the inline-flow path does in pipeline/converters/mod.rs.  Without
-    // this, the previous `line.join(" ")` was unconditionally inserting a
-    // space between every adjacent span on the same row, splitting compound
-    // tokens like `40000≤Q＜55000` into `40000≤Q ＜55000` and dropping word-F1
-    // for table-heavy CJK documents (issue 484, issue-336).
     let mut span_entries: Vec<(f32, &TextSpan, String)> = cell_span_indices
         .iter()
         .filter_map(|&idx| {
@@ -109,8 +102,6 @@ pub(super) fn extract_cell_text(cell_span_indices: &[usize], spans: &[TextSpan])
     }
     span_entries.sort_by(|a, b| crate::utils::safe_float_cmp(b.0, a.0));
 
-    // Group into rows by y proximity, then within a row decide separator per
-    // pair of spans using the same gap/CJK rules as inline text assembly.
     let mut lines: Vec<Vec<(&TextSpan, String)>> = Vec::new();
     let mut current_line: Vec<(&TextSpan, String)> =
         vec![(span_entries[0].1, span_entries[0].2.clone())];
@@ -144,13 +135,7 @@ pub(super) fn extract_cell_text(cell_span_indices: &[usize], spans: &[TextSpan])
         .join("\n")
 }
 
-/// Decide what (if any) separator to put between two spans within the same
-/// table cell row.  Mirrors the inline-flow has_horizontal_gap logic from
-/// pipeline/converters/mod.rs: insert a space only when there is a real
-/// horizontal gap that exceeds the inter-glyph kerning floor AND the
-/// boundary is not a CJK ↔ CJK / CJK ↔ fullwidth-operator pair (issue 485).
 pub(super) fn cell_span_separator(prev: &TextSpan, current: &TextSpan) -> &'static str {
-    // Already-present whitespace at the join point — never duplicate.
     if prev.text.ends_with(' ') || current.text.starts_with(' ') {
         return "";
     }
@@ -159,46 +144,30 @@ pub(super) fn cell_span_separator(prev: &TextSpan, current: &TextSpan) -> &'stat
     let gap = current.bbox.x - prev_end_x;
     let font_size = prev.font_size.max(current.font_size).max(1.0);
 
-    // Sub-em gap: glyphs are touching or overlapping (typical inter-glyph
-    // advance).  Don't insert a space — adjacent characters in the same
-    // word/expression must stay glued.  This is what `40000≤Q` + `＜55000`
-    // hits: gap is essentially zero (the source PDF emits the operator as
-    // its own positioned Tj) but the two spans are part of one compound
-    // token in pdftotext's output.
     let space_threshold = font_size * 0.15;
     if gap <= space_threshold {
         return "";
     }
-    // No upper bound: a very large gap (≥ 5 em) used to be treated as a
-    // column boundary and yield no separator, but the caller concatenates
-    // span text when this returns "" — so tokens like `3.80%` and `4.41%`
-    // were rendered as `3.80%4.41%` on wide rate tables.  Mirroring the
-    // inline-flow rule (`pipeline::converters::has_horizontal_gap`), any
-    // gap above the inter-glyph threshold now gets at least a single
-    // space.
 
-    // CJK / fullwidth-operator suppression — same rule as
-    // pipeline::converters::has_horizontal_gap.  pdftotext keeps an
-    // ideograph + adjacent fullwidth/math operator without a separator.
     let is_cjk = |c: char| {
         matches!(
             c as u32,
-            0x3040..=0x309F     // Hiragana
-            | 0x30A0..=0x30FF   // Katakana
-            | 0x4E00..=0x9FFF   // CJK Unified Ideographs
-            | 0xAC00..=0xD7AF   // Hangul
-            | 0x3400..=0x4DBF   // CJK Extension A
-            | 0x20000..=0x2A6DF // CJK Extension B
+            0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0x3400..=0x4DBF
+            | 0x20000..=0x2A6DF
         )
     };
     let is_fw_op = |c: char| {
         matches!(
             c as u32,
             0xFF0B | 0xFF0D | 0xFF1A | 0xFF1B
-            | 0xFF1C..=0xFF1E       // ＜ ＝ ＞
+            | 0xFF1C..=0xFF1E
             | 0x2260 | 0x2248
-            | 0x2264..=0x2265       // ≤ ≥
-            | 0x00B5 | 0x03BC       // µ μ
+            | 0x2264..=0x2265
+            | 0x00B5 | 0x03BC
             | 0x00B1 | 0x00D7 | 0x00F7
         )
     };
@@ -215,10 +184,6 @@ pub(super) fn cell_span_separator(prev: &TextSpan, current: &TextSpan) -> &'stat
     " "
 }
 
-/// Median per-row height across table fragments, estimated as each
-/// fragment's bbox height divided by its row count. Used to scale the
-/// vertical merge tolerance for rule-split bands. Returns 0.0 when no
-/// fragment carries usable geometry.
 pub(super) fn median_fragment_row_height(tables: &[Table]) -> f32 {
     let mut heights: Vec<f32> = tables
         .iter()
@@ -252,15 +217,6 @@ pub(super) fn can_merge_tables(upper: &Table, lower: &Table, x_tol: f32, y_tol: 
     if (u_bbox.width - l_bbox.width).abs() > x_tol {
         return false;
     }
-    // upper sits ABOVE lower in PDF y-up: upper.bbox.y is the BOTTOM of
-    // upper, lower.bbox.y + lower.bbox.height is the TOP of lower.
-    // For them to be vertically adjacent, the upper.bottom must be close
-    // to the lower.top.  We allow a small NEGATIVE gap (overlap) up to
-    // half the smaller table's height — the line-based detector
-    // occasionally produces bboxes that overhang the adjacent table by a
-    // few points when ruling-rule strokes have non-zero thickness or
-    // include the line's drawn extent above/below the baseline.  Real
-    // distinct tables almost always have a meaningful positive gap.
     let upper_bottom = u_bbox.y;
     let lower_top = l_bbox.y + l_bbox.height;
     let gap = upper_bottom - lower_top;

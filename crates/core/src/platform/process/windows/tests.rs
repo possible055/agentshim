@@ -254,16 +254,24 @@ mod tests {
         };
 
         const STILL_ACTIVE_EXIT_CODE: u32 = 259;
-        // Safety: a pure query-open of a PID this test owns; the handle is
-        // closed exactly once when the open succeeded.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "a pure query-open of a PID this test owns; the handle is closed exactly once when the open succeeded."
+        )]
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if handle.is_null() {
             return;
         }
         let mut exit_code = STILL_ACTIVE_EXIT_CODE;
-        // Safety: the process handle and exit-code pointer remain valid for the call.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the process handle and exit-code pointer remain valid for the call."
+        )]
         let succeeded = unsafe { GetExitCodeProcess(handle, &raw mut exit_code) } != 0;
-        // Safety: the handle was returned by `OpenProcess` and is closed exactly once.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the handle was returned by `OpenProcess` and is closed exactly once."
+        )]
         unsafe {
             CloseHandle(handle);
         }

@@ -45,8 +45,6 @@ const SUPPORTED_PROTOCOLS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2024_11_05,
 ];
 
-/// The advertised protocol versions as strings. Single source for tests that
-/// assert the discovery contract, so the list is only ever written once.
 #[must_use]
 pub fn supported_protocol_versions() -> Vec<String> {
     SUPPORTED_PROTOCOLS
@@ -116,11 +114,6 @@ pub struct AgentShim {
     shutdown_execution: Arc<ShutdownExecution>,
 }
 
-/// EOF, transport failure, initialize failure, and explicit shutdown can overlap, but they
-/// must share one shutdown run and one report. The first caller starts the transaction on
-/// a blocking task; everyone else — including callers whose await is cancelled — observes
-/// the same completion through the watch channel, and a dropped wait never aborts the
-/// cleanup itself.
 struct ShutdownExecution {
     slot: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     completed: tokio::sync::watch::Sender<bool>,
@@ -138,8 +131,6 @@ impl ShutdownExecution {
     }
 }
 
-/// Signals completion even when the transaction task panics: waiters — including the CLI's
-/// final await — must never hang on a cleanup that will never report.
 struct CompleteOnDrop(tokio::sync::watch::Sender<bool>);
 
 impl Drop for CompleteOnDrop {
@@ -156,11 +147,6 @@ pub struct AgentShimBuilder {
 }
 
 impl AgentShimBuilder {
-    /// Resolve server defaults from the environment for an explicit repository root.
-    ///
-    /// # Errors
-    ///
-    /// Returns an invalid-input error when runtime environment settings are invalid.
     pub fn from_env(root: impl Into<PathBuf>) -> io::Result<Self> {
         Ok(Self {
             root: root.into(),
@@ -182,7 +168,6 @@ impl AgentShimBuilder {
         self
     }
 
-    /// Select client-specific timeout and aggregate output defaults.
     #[must_use]
     pub fn client_profile(mut self, client_profile: crate::ClientProfile) -> Self {
         self.client_profile = client_profile;
@@ -194,11 +179,6 @@ impl AgentShimBuilder {
         self
     }
 
-    /// Open the repository capability and build the MCP service.
-    ///
-    /// # Errors
-    ///
-    /// Returns the repository root validation or capability-open error.
     pub fn build(self) -> io::Result<AgentShim> {
         let root = Arc::new(RepositoryRoot::open(self.root)?);
         let mut runtime = self.runtime;
@@ -236,19 +216,10 @@ impl AgentShimBuilder {
 }
 
 impl AgentShim {
-    /// Create a builder using environment-derived runtime defaults.
-    ///
-    /// # Errors
-    ///
-    /// Returns an invalid-input error when runtime environment settings are invalid.
     pub fn builder(root: impl Into<PathBuf>) -> io::Result<AgentShimBuilder> {
         AgentShimBuilder::from_env(root)
     }
-    /// Open and retain a capability for an absolute repository root.
-    ///
-    /// # Errors
-    ///
-    /// Returns an invalid-input error for a relative path, or the root-open I/O error.
+
     #[cfg(test)]
     pub(crate) fn from_path(path: impl AsRef<Path>) -> io::Result<Self> {
         Self::builder(path.as_ref().to_owned())?.build()
@@ -269,13 +240,11 @@ impl AgentShim {
         self.burst_output_gate.limit()
     }
 
-    /// Return the fixed token ceiling applied to one tool response.
     #[must_use]
     pub fn tool_output_token_limit(&self) -> usize {
         crate::output::CALL_OUTPUT_TOKEN_LIMIT
     }
 
-    /// Return the selected client output profile.
     #[must_use]
     pub fn client_profile(&self) -> crate::ClientProfile {
         self.host_config.client_profile
@@ -286,19 +255,11 @@ impl AgentShim {
         self.resources.shutdown_token()
     }
 
-    /// Whether no foreground tool call is in flight and no detached tree is live. The
-    /// idle watchdog requires this before cancelling the shutdown token: in-flight work
-    /// counts as activity even while the client itself stays quiet.
     #[must_use]
     pub fn is_idle_quiescent(&self) -> bool {
         !self.resources.has_in_flight_calls() && self.detached.live_tree_count() == 0
     }
 
-    /// The single, re-entrant server-level process shutdown. The first caller runs one
-    /// transaction — cancel the global token, stop roster admission, terminate committed
-    /// trees in parallel, wait for foreground owners and reservations to drain — under one
-    /// shared deadline; later and concurrent callers observe the same result. Cancelling
-    /// the awaiting future never cancels the cleanup itself.
     pub async fn shutdown_processes(&self) {
         let mut slot = self.shutdown_execution.slot.lock().await;
         if slot.is_none() {
@@ -321,33 +282,16 @@ impl AgentShim {
         self.host_config.read_scope
     }
 
-    /// Verify that the retained repository root remains accessible.
-    ///
-    /// # Errors
-    ///
-    /// Returns the capability-relative metadata error when the root is inaccessible.
     pub fn verify_root(&self) -> io::Result<()> {
         self.root.verify()
     }
 
-    /// Probe the bash runtime once so a missing GNU bash surfaces at startup
-    /// instead of mid-task. The result is cached on the service's locator, so
-    /// the first `bash` tool call reuses it without re-probing.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operator-facing explanation when no usable GNU bash was found.
     pub fn verify_bash(&self) -> Result<(), String> {
         self.tool_engine
             .verify_bash()
             .map_err(|error| error.to_string())
     }
 
-    /// Spawn this binary through the platform process lifecycle and verify clean completion.
-    ///
-    /// # Errors
-    ///
-    /// Returns a resolution, launch, capture, cleanup, or unexpected-output error.
     pub async fn verify_process_runtime(&self) -> io::Result<()> {
         let executable = std::env::current_exe()?;
         let request = crate::tools::run_program::ProcessRequest {
@@ -400,7 +344,6 @@ impl AgentShim {
     }
 
     #[must_use]
-    /// Default-profile catalog for snapshots; live instances use their configured catalog.
     pub fn tools_result_for(read_scope: ReadScope) -> ListToolsResult {
         let max_timeout_ms = agentshim_core::tools::exec::default_max_timeout_ms();
         let default_timeout_ms =
@@ -627,10 +570,6 @@ impl AgentShim {
     }
 }
 
-/// One complete ownership shutdown, bounded by a single deadline counted from the token
-/// cancellation rather than one budget per tree. Committed trees are terminated in
-/// parallel outside the roster lock; a tree that cannot be confirmed dead is reported by
-/// pid, and the RAII handle close stays the last resort instead of the mechanism.
 fn shutdown_transaction(resources: &RuntimeResources, detached: &DetachedTrees) {
     let started = std::time::Instant::now();
     let deadline = started + crate::tools::exec::CLEANUP_DEADLINE;

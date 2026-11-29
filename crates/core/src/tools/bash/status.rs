@@ -203,8 +203,6 @@ fn snapshot_from_once(
         offset = offset.saturating_add(read);
     }
     let reaches_end = start.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX)) >= total;
-    // A page smaller than one code point advances using byte escapes; only an
-    // incomplete character at a live log's end must wait for more bytes.
     if let Err(error) = std::str::from_utf8(&bytes)
         && error.error_len().is_none()
         && !(finalized && reaches_end)
@@ -245,7 +243,6 @@ pub fn render_with_budget(
     )
 }
 
-/// Render from the cursor forward, exposing continuation for exactly the bytes delivered.
 pub fn render_cursor_with_budget(
     snapshot: &JobSnapshot,
     requested_bytes: usize,
@@ -431,10 +428,7 @@ fn bounded_diagnostic(value: &str) -> String {
     if value.len() <= LIMIT {
         return value.to_owned();
     }
-    let mut end = LIMIT;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = value.floor_char_boundary(LIMIT);
     format!("{}...[truncated]", &value[..end])
 }
 

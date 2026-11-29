@@ -60,9 +60,6 @@ fn flate_compressed_text_extracts_like_its_raw_equivalent() {
     );
 }
 
-/// Column cells are emitted as separate show operators, and the current extractor runs
-/// them together rather than recovering a Markdown table. Pinned as-is so Phase 4's
-/// bounded sink cannot change layout output without the diff showing it.
 #[test]
 fn table_document_extraction_is_pinned() {
     let document = open(&corpus::table_document());
@@ -81,8 +78,6 @@ fn table_document_extraction_is_pinned() {
     );
 }
 
-/// The quality gate flags this page even though extraction returns usable characters.
-/// `text` mode must keep returning the text and only label it.
 #[test]
 fn garbled_text_layer_keeps_text_but_fails_the_quality_gate() {
     let document = open(&corpus::garbled_text_layer());
@@ -93,15 +88,12 @@ fn garbled_text_layer_keeps_text_but_fails_the_quality_gate() {
         "Loremipsumdolor\n\nsitametconsecte\n\nturadipiscingel\n\nitseddoeiusmod\n"
     );
     assert!(!extracted.trim().is_empty());
-    // The quality gate flags it, but the text is still returned rather than discarded.
     assert_eq!(
         document.assess_page_text(0).unwrap().status,
         PageTextStatus::Uncertain
     );
 }
 
-/// Invisible `Tr 3` text over a full-page raster: usable text and a drawn image are both
-/// true at once, which one combined class could never express.
 #[test]
 fn hidden_text_layer_reports_both_text_and_an_image() {
     let document = open(&corpus::hidden_text_layer());
@@ -147,8 +139,6 @@ fn mixed_document_interleaves_every_page_shape() {
         "Caption above the figure\n"
     );
 
-    // The vector page and the blank page are no longer the same value, and neither is
-    // conflated with the raster page.
     let shapes: Vec<(PageTextStatus, bool, bool)> = (0..corpus::MIXED_PAGE_COUNT)
         .map(|page| {
             let text = document.assess_page_text(page).unwrap();
@@ -172,8 +162,6 @@ fn mixed_document_interleaves_every_page_shape() {
     );
 }
 
-/// A vector-only page draws something and a blank page does not. The visual assessment
-/// is what separates them; the text assessment says "absent" for both.
 #[test]
 fn vector_pages_are_visibly_distinct_from_blank_pages() {
     let vector = open(&corpus::vector_graphics());
@@ -190,8 +178,6 @@ fn vector_pages_are_visibly_distinct_from_blank_pages() {
     assert_eq!((rendered.width_pixels, rendered.height_pixels), (625, 625));
 }
 
-/// Both xref damage triggers reach `reconstruct_xref()`, which now scans in bounded
-/// windows instead of buffering the whole file. Recovery must survive that change.
 #[test]
 fn both_broken_xref_triggers_recover() {
     let unparsable = open(&corpus::broken_xref_unparsable());
@@ -203,8 +189,6 @@ fn both_broken_xref_triggers_recover() {
     assert_eq!(markdown(&empty_table, 0), "Recovered from an empty table\n");
 }
 
-/// Declared dimensions of 100000x100000 are refused by the pre-allocation size check,
-/// and the rest of the page still renders.
 #[test]
 fn oversized_image_dimensions_do_not_allocate() {
     let document = open(&corpus::oversized_image_dimensions());
@@ -216,7 +200,6 @@ fn oversized_image_dimensions_do_not_allocate() {
     assert_eq!((rendered.width_pixels, rendered.height_pixels), (625, 625));
 }
 
-/// The render pixel budget, not the DPI scale, decides the surface for a 200-inch page.
 #[test]
 fn oversized_media_box_is_capped_by_the_pixel_budget() {
     let document = open(&corpus::oversized_media_box());
@@ -237,9 +220,6 @@ fn oversized_media_box_is_capped_by_the_pixel_budget() {
     );
 }
 
-/// Both Flate negatives inflate roughly a thousandfold. Without a call budget installed
-/// the library stays permissive and only the 256 MiB backstop applies, which is what
-/// this pins. `resource_limits.rs` covers the refusal that a budget produces.
 #[test]
 #[ignore = "inflates two 48 MiB Flate streams; run with --ignored"]
 fn flate_bombs_pass_the_backstop_when_no_call_budget_is_installed() {
@@ -252,8 +232,6 @@ fn flate_bombs_pass_the_backstop_when_no_call_budget_is_installed() {
     );
     assert!(image_bomb.len() < 128 * 1024);
 
-    // Both inflate without error. The content bomb is 48 MiB of spaces, so it parses to
-    // no text at all: the point is that the expansion was accepted, not what it yielded.
     let content = open(&content_bomb);
     assert_eq!(markdown(&content, 0), "");
 

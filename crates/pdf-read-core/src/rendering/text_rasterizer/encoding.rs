@@ -1,17 +1,14 @@
 use super::*;
 
-/// Byte grouping mode for CID font character code decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ByteMode {
-    /// Single-byte codes (simple fonts, some predefined CMaps)
     OneByte,
-    /// Always 2-byte codes (Identity-H/V, UCS2)
+
     TwoByte,
-    /// Shift-JIS variable-width (1 or 2 bytes depending on lead byte)
+
     ShiftJIS,
 }
 
-/// Get byte grouping mode for a font.
 pub(super) fn get_byte_mode(font: Option<&crate::fonts::FontInfo>) -> ByteMode {
     if let Some(font) = font {
         if font.subtype == "Type0" {
@@ -49,7 +46,6 @@ pub(super) fn get_byte_mode(font: Option<&crate::fonts::FontInfo>) -> ByteMode {
     }
 }
 
-/// Iterator over characters in a PDF string based on font encoding.
 pub(super) struct TextCharIter<'a> {
     bytes: &'a [u8],
     byte_mode: ByteMode,
@@ -67,7 +63,7 @@ impl<'a> TextCharIter<'a> {
 }
 
 impl<'a> Iterator for TextCharIter<'a> {
-    type Item = (u16, usize); // (char_code, bytes_consumed)
+    type Item = (u16, usize);
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.index >= self.bytes.len() {
@@ -96,7 +92,6 @@ impl<'a> Iterator for TextCharIter<'a> {
     }
 }
 
-/// Fallback function to map common character codes to Unicode when ToUnicode CMap fails.
 pub(super) fn fallback_char_to_unicode(char_code: u32) -> String {
     match char_code {
         0x2014 => "—".to_string(),
@@ -131,25 +126,6 @@ pub(super) fn fallback_char_to_unicode(char_code: u32) -> String {
     }
 }
 
-/// Compute the PDF-spec text advance for `bytes` without painting,
-/// returning the scalar magnitude along the active writing axis.
-///
-/// Mirrors the advance math in [`TextRasterizer::render_unicode_text`] but
-/// without any glyph outline work. Per ISO 32000-1 §9.4.4:
-///
-/// - Horizontal mode (`gs.text_wmode == 0`):
-///   `tx = ((w0 * Tfs) + Tc + Tw) * Th`
-/// - Vertical mode (`gs.text_wmode == 1`):
-///   `ty = (w1y * Tfs) + Tc + Tw`
-///
-/// `w0` / `w1y` are in 1000ths of an em, `Tfs` is the font size, `Tc` is
-/// `char_space`, `Tw` is `word_space` (applied at the space CID 0x20), and
-/// `Th` is `horizontal_scaling / 100` (used in horizontal mode only — per
-/// §9.3.4 horizontal scaling is along the writing direction).
-///
-/// When no font metrics are available we fall back to a half-em estimate per
-/// character — same constant `render_text_fallback` uses for the visible path,
-/// so the suppressed branch stays consistent with the painted branch.
 pub(super) fn measure_text_bytes(
     bytes: &[u8],
     gs: &GraphicsState,
@@ -162,13 +138,6 @@ pub(super) fn measure_text_bytes(
 
     if let Some(font) = font_info {
         for (char_code, _) in TextCharIter::new(bytes, Some(font)) {
-            // Per ISO 32000-1 §9.4.4 the advance formula differs by writing
-            // mode:
-            //   horizontal: tx = ((w0 * Tfs) + Tc + Tw) * Th
-            //   vertical:   ty = (w1y * Tfs) + Tc + Tw       (NO Th)
-            // Tz is defined as glyph stretching along the *horizontal*
-            // direction only (§9.3.4); it does not scale vertical w1y or
-            // vertical Tc / Tw.
             if wmode == 0 {
                 let glyph_adv = font.get_glyph_width(char_code) * font_size / 1000.0;
                 advance += (glyph_adv + gs.char_space) * h_scale;
@@ -185,8 +154,6 @@ pub(super) fn measure_text_bytes(
             }
         }
     } else {
-        // No font info — half-em estimate per byte. Match the wmode-aware
-        // arm above by omitting h_scale in vertical mode.
         let char_width = font_size * 0.6;
         for &b in bytes {
             if wmode == 0 {

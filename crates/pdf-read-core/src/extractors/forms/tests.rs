@@ -21,12 +21,10 @@ fn test_parse_field_value_string() {
 
 #[test]
 fn test_parse_field_value_boolean() {
-    // Test checkbox "Yes" name
     let obj = Object::Name("Yes".to_string());
     let value = FormExtractor::parse_field_value(&obj, &FieldType::Button);
     assert!(matches!(value, FieldValue::Boolean(true)));
 
-    // Test checkbox "Off" name
     let obj = Object::Name("Off".to_string());
     let value = FormExtractor::parse_field_value(&obj, &FieldType::Button);
     assert!(matches!(value, FieldValue::Boolean(false)));
@@ -44,8 +42,6 @@ fn test_parse_field_value_array() {
         FieldValue::Array(ref v) if v.len() == 2 && v[0] == "Option1"
     ));
 }
-
-// === FormField construction tests ===
 
 #[test]
 fn test_form_field_construction_minimal() {
@@ -103,8 +99,6 @@ fn test_form_field_construction_full() {
     assert!(field.appearance_chars.is_some());
 }
 
-// === FieldType tests ===
-
 #[test]
 fn test_field_type_equality() {
     assert_eq!(FieldType::Button, FieldType::Button);
@@ -118,12 +112,10 @@ fn test_field_type_equality() {
 fn test_field_type_unknown_variant() {
     let unknown = FieldType::Unknown("Custom".to_string());
     assert!(matches!(unknown, FieldType::Unknown(ref s) if s == "Custom"));
-    // Two Unknown with same string should be equal
     assert_eq!(
         FieldType::Unknown("X".to_string()),
         FieldType::Unknown("X".to_string())
     );
-    // Two Unknown with different strings should differ
     assert_ne!(
         FieldType::Unknown("X".to_string()),
         FieldType::Unknown("Y".to_string())
@@ -136,8 +128,6 @@ fn test_field_type_clone() {
     let cloned = ft.clone();
     assert_eq!(ft, cloned);
 }
-
-// === FieldValue tests ===
 
 #[test]
 fn test_field_value_text() {
@@ -182,8 +172,6 @@ fn test_field_value_clone() {
     assert_eq!(val, cloned);
 }
 
-// === parse_field_value edge cases ===
-
 #[test]
 fn test_parse_field_value_button_on() {
     let obj = Object::Name("On".to_string());
@@ -200,7 +188,6 @@ fn test_parse_field_value_button_no() {
 
 #[test]
 fn test_parse_field_value_button_custom_name() {
-    // A radio button with a custom name value (not Yes/On/No/Off)
     let obj = Object::Name("RadioOption3".to_string());
     let value = FormExtractor::parse_field_value(&obj, &FieldType::Button);
     assert!(matches!(value, FieldValue::Name(ref s) if s == "RadioOption3"));
@@ -264,10 +251,9 @@ fn test_parse_field_value_array_with_names() {
 
 #[test]
 fn test_parse_field_value_array_mixed_types() {
-    // Array with mixed types - non-string/name items should be filtered out
     let obj = Object::Array(vec![
         Object::String(b"Text".to_vec()),
-        Object::Integer(42), // Should be filtered out
+        Object::Integer(42),
         Object::Name("Name".to_string()),
     ]);
     let value = FormExtractor::parse_field_value(&obj, &FieldType::Choice);
@@ -280,8 +266,6 @@ fn test_parse_field_value_array_mixed_types() {
         _ => panic!("Expected Array"),
     }
 }
-
-// === BorderStyle tests ===
 
 #[test]
 fn test_border_style_default() {
@@ -320,7 +304,6 @@ fn test_border_style_type_from_pdf_name_all_variants() {
 
 #[test]
 fn test_border_style_type_from_pdf_name_unknown() {
-    // Unknown names should default to Solid
     assert_eq!(BorderStyleType::from_pdf_name("X"), BorderStyleType::Solid);
     assert_eq!(BorderStyleType::from_pdf_name(""), BorderStyleType::Solid);
 }
@@ -356,8 +339,6 @@ fn test_border_style_type_default() {
     assert_eq!(bst, BorderStyleType::Solid);
 }
 
-// === AppearanceCharacteristics tests ===
-
 #[test]
 fn test_appearance_characteristics_default() {
     let ac = AppearanceCharacteristics::default();
@@ -387,8 +368,6 @@ fn test_appearance_characteristics_custom() {
     assert_eq!(ac.rotation.unwrap(), 90);
 }
 
-// === parse_border_style tests ===
-
 #[test]
 fn test_parse_border_style_full() {
     use std::collections::HashMap;
@@ -414,7 +393,7 @@ fn test_parse_border_style_integer_width() {
     let obj = Object::Dictionary(dict);
     let bs = FormExtractor::parse_border_style(&obj).unwrap();
     assert_eq!(bs.width, 3.0);
-    assert_eq!(bs.style, BorderStyleType::Solid); // default
+    assert_eq!(bs.style, BorderStyleType::Solid);
 }
 
 #[test]
@@ -423,8 +402,8 @@ fn test_parse_border_style_defaults() {
     let dict = HashMap::new();
     let obj = Object::Dictionary(dict);
     let bs = FormExtractor::parse_border_style(&obj).unwrap();
-    assert_eq!(bs.width, 1.0); // default width
-    assert_eq!(bs.style, BorderStyleType::Solid); // default style
+    assert_eq!(bs.width, 1.0);
+    assert_eq!(bs.style, BorderStyleType::Solid);
     assert!(bs.dash_array.is_none());
 }
 
@@ -434,8 +413,6 @@ fn test_parse_border_style_not_dict() {
     let result = FormExtractor::parse_border_style(&obj);
     assert!(result.is_none());
 }
-
-// === field_flags tests ===
 
 #[test]
 fn test_field_flags_read_only() {
@@ -486,8 +463,6 @@ fn test_field_flags_choice_flags() {
     assert_eq!(field_flags::COMMIT_ON_SEL_CHANGE, 1 << 26);
 }
 
-// === decode_text_string tests ===
-
 #[test]
 fn test_decode_text_string_ascii() {
     let bytes = b"Hello World";
@@ -497,7 +472,6 @@ fn test_decode_text_string_ascii() {
 
 #[test]
 fn test_decode_text_string_utf16be() {
-    // UTF-16BE BOM + "Hi"
     let bytes = vec![0xFE, 0xFF, 0x00, 0x48, 0x00, 0x69];
     let result = FormExtractor::decode_text_string(&bytes);
     assert_eq!(result, Some("Hi".to_string()));
@@ -512,13 +486,10 @@ fn test_decode_text_string_empty() {
 
 #[test]
 fn test_decode_text_string_utf16be_empty_after_bom() {
-    // Just the BOM, no content
     let bytes = vec![0xFE, 0xFF];
     let result = FormExtractor::decode_text_string(&bytes);
     assert_eq!(result, Some("".to_string()));
 }
-
-// === FormField clone and debug tests ===
 
 #[test]
 fn test_form_field_clone() {
@@ -566,8 +537,6 @@ fn test_form_field_debug() {
     assert!(debug_str.contains("Signature"));
 }
 
-// === FieldType and FieldValue parse tests ===
-
 #[test]
 fn test_parse_field_type_all_known() {
     assert_eq!(FormExtractor::parse_field_type("Btn"), FieldType::Button);
@@ -586,7 +555,6 @@ fn test_parse_field_type_preserves_unknown_name() {
 
 #[test]
 fn test_parse_field_value_utf16be_string() {
-    // UTF-16BE BOM + "AB"
     let bytes = vec![0xFE, 0xFF, 0x00, 0x41, 0x00, 0x42];
     let obj = Object::String(bytes);
     let value = FormExtractor::parse_field_value(&obj, &FieldType::Text);

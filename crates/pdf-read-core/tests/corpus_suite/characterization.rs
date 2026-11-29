@@ -168,8 +168,6 @@ fn characterizes_markdown() {
     assert!(markdown.contains("Readable body text."));
 }
 
-/// The single class became two independent assessments: whether the text is usable, and
-/// what the page draws. A raster page and a text page differ in both.
 #[test]
 fn characterizes_page_assessment() {
     let document = open_pdf(&characterization_pdf());

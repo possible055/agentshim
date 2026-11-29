@@ -1,70 +1,63 @@
-//! Core annotation types and enums per PDF spec ISO 32000-1:2008, Section 12.5.
-//!
-//! This module provides shared types used by both annotation reading and writing.
-
-/// Annotation subtype per PDF spec Table 169.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AnnotationSubtype {
-    /// Text annotation (sticky note) - Section 12.5.6.4
     Text,
-    /// Link annotation - Section 12.5.6.5
+
     Link,
-    /// Free text annotation - Section 12.5.6.6
+
     FreeText,
-    /// Line annotation - Section 12.5.6.7
+
     Line,
-    /// Square annotation - Section 12.5.6.8
+
     Square,
-    /// Circle annotation - Section 12.5.6.8
+
     Circle,
-    /// Polygon annotation - Section 12.5.6.9
+
     Polygon,
-    /// Polyline annotation - Section 12.5.6.9
+
     PolyLine,
-    /// Highlight annotation - Section 12.5.6.10
+
     Highlight,
-    /// Underline annotation - Section 12.5.6.10
+
     Underline,
-    /// Squiggly underline annotation - Section 12.5.6.10
+
     Squiggly,
-    /// Strikeout annotation - Section 12.5.6.10
+
     StrikeOut,
-    /// Rubber stamp annotation - Section 12.5.6.12
+
     Stamp,
-    /// Caret annotation - Section 12.5.6.11
+
     Caret,
-    /// Ink annotation - Section 12.5.6.13
+
     Ink,
-    /// Popup annotation - Section 12.5.6.14
+
     Popup,
-    /// File attachment annotation - Section 12.5.6.15
+
     FileAttachment,
-    /// Sound annotation - Section 12.5.6.16
+
     Sound,
-    /// Movie annotation - Section 12.5.6.17
+
     Movie,
-    /// Widget annotation (form field) - Section 12.5.6.19
+
     Widget,
-    /// Screen annotation - Section 12.5.6.18
+
     Screen,
-    /// Printer's mark annotation - Section 12.5.6.20
+
     PrinterMark,
-    /// Trap network annotation - Section 12.5.6.21
+
     TrapNet,
-    /// Watermark annotation - Section 12.5.6.22
+
     Watermark,
-    /// 3D annotation - Section 12.5.6.24
+
     ThreeD,
-    /// Redaction annotation - Section 12.5.6.23
+
     Redact,
-    /// RichMedia annotation - Adobe Extension Level 3
+
     RichMedia,
-    /// Unknown annotation type
+
     Unknown,
 }
 
 impl AnnotationSubtype {
-    /// Get the PDF name for this annotation subtype.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::Text => "Text",
@@ -98,7 +91,6 @@ impl AnnotationSubtype {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "Text" => Self::Text,
@@ -132,7 +124,6 @@ impl AnnotationSubtype {
         }
     }
 
-    /// Check if this is a markup annotation (has popup, replies, etc.)
     pub fn is_markup(&self) -> bool {
         matches!(
             self,
@@ -156,7 +147,6 @@ impl AnnotationSubtype {
         )
     }
 
-    /// Check if this is a text markup annotation.
     pub fn is_text_markup(&self) -> bool {
         matches!(
             self,
@@ -165,123 +155,102 @@ impl AnnotationSubtype {
     }
 }
 
-/// Annotation flags per PDF spec Table 165.
-///
-/// These flags control how the annotation behaves when displayed or printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AnnotationFlags(u32);
 
 impl AnnotationFlags {
-    /// Invisible flag (bit 1) - If set, do not display if no AP.
     pub const INVISIBLE: u32 = 1 << 0;
-    /// Hidden flag (bit 2) - If set, do not display or print.
+
     pub const HIDDEN: u32 = 1 << 1;
-    /// Print flag (bit 3) - If set, print annotation when printing.
+
     pub const PRINT: u32 = 1 << 2;
-    /// NoZoom flag (bit 4) - If set, do not scale with page zoom.
+
     pub const NO_ZOOM: u32 = 1 << 3;
-    /// NoRotate flag (bit 5) - If set, do not rotate with page.
+
     pub const NO_ROTATE: u32 = 1 << 4;
-    /// NoView flag (bit 6) - If set, do not display on screen.
+
     pub const NO_VIEW: u32 = 1 << 5;
-    /// ReadOnly flag (bit 7) - If set, do not allow interaction.
+
     pub const READ_ONLY: u32 = 1 << 6;
-    /// Locked flag (bit 8) - If set, do not allow deletion/modification.
+
     pub const LOCKED: u32 = 1 << 7;
-    /// ToggleNoView flag (bit 9) - Invert NoView on mouse events.
+
     pub const TOGGLE_NO_VIEW: u32 = 1 << 8;
-    /// LockedContents flag (bit 10) - If set, do not allow content modification.
+
     pub const LOCKED_CONTENTS: u32 = 1 << 9;
 
-    /// Create new flags from raw value.
     pub fn new(value: u32) -> Self {
         Self(value)
     }
 
-    /// Create empty flags.
     pub fn empty() -> Self {
         Self(0)
     }
 
-    /// Create default flags for printing (PRINT flag set).
     pub fn printable() -> Self {
         Self(Self::PRINT)
     }
 
-    /// Get raw value.
     pub fn bits(&self) -> u32 {
         self.0
     }
 
-    /// Check if a flag is set.
     pub fn contains(&self, flag: u32) -> bool {
         (self.0 & flag) != 0
     }
 
-    /// Set a flag.
     pub fn set(&mut self, flag: u32) {
         self.0 |= flag;
     }
 
-    /// Clear a flag.
     pub fn clear(&mut self, flag: u32) {
         self.0 &= !flag;
     }
 
-    /// Check if invisible.
     pub fn is_invisible(&self) -> bool {
         self.contains(Self::INVISIBLE)
     }
 
-    /// Check if hidden.
     pub fn is_hidden(&self) -> bool {
         self.contains(Self::HIDDEN)
     }
 
-    /// Check if printable.
     pub fn is_printable(&self) -> bool {
         self.contains(Self::PRINT)
     }
 
-    /// Check if no zoom.
     pub fn is_no_zoom(&self) -> bool {
         self.contains(Self::NO_ZOOM)
     }
 
-    /// Check if no rotate.
     pub fn is_no_rotate(&self) -> bool {
         self.contains(Self::NO_ROTATE)
     }
 
-    /// Check if read only.
     pub fn is_read_only(&self) -> bool {
         self.contains(Self::READ_ONLY)
     }
 
-    /// Check if locked.
     pub fn is_locked(&self) -> bool {
         self.contains(Self::LOCKED)
     }
 }
 
-/// Border style type per PDF spec Table 166.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BorderStyleType {
-    /// Solid border (S)
     #[default]
     Solid,
-    /// Dashed border (D)
+
     Dashed,
-    /// Beveled border (B)
+
     Beveled,
-    /// Inset border (I)
+
     Inset,
-    /// Underline border (U)
+
     Underline,
 }
 
 impl BorderStyleType {
-    /// Get PDF name for this border style.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::Solid => "S",
@@ -292,7 +261,6 @@ impl BorderStyleType {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "S" => Self::Solid,
@@ -305,19 +273,16 @@ impl BorderStyleType {
     }
 }
 
-/// Border style dictionary per PDF spec Table 166.
 #[derive(Debug, Clone, Default)]
 pub struct AnnotationBorderStyle {
-    /// Border width in points.
     pub width: f32,
-    /// Border style type.
+
     pub style: BorderStyleType,
-    /// Dash pattern for dashed borders [dash, gap, dash, gap, ...].
+
     pub dash_pattern: Option<Vec<f32>>,
 }
 
 impl AnnotationBorderStyle {
-    /// Create a solid border with given width.
     pub fn solid(width: f32) -> Self {
         Self {
             width,
@@ -326,7 +291,6 @@ impl AnnotationBorderStyle {
         }
     }
 
-    /// Create a dashed border.
     pub fn dashed(width: f32, dash: f32, gap: f32) -> Self {
         Self {
             width,
@@ -335,7 +299,6 @@ impl AnnotationBorderStyle {
         }
     }
 
-    /// Create no visible border.
     pub fn none() -> Self {
         Self {
             width: 0.0,
@@ -345,18 +308,15 @@ impl AnnotationBorderStyle {
     }
 }
 
-/// Border effect style per PDF spec Table 167.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BorderEffectStyle {
-    /// No effect (S)
     #[default]
     None,
-    /// Cloudy border (C)
+
     Cloudy,
 }
 
 impl BorderEffectStyle {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::None => "S",
@@ -364,7 +324,6 @@ impl BorderEffectStyle {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "C" => Self::Cloudy,
@@ -373,43 +332,38 @@ impl BorderEffectStyle {
     }
 }
 
-/// Border effect dictionary per PDF spec Table 167.
 #[derive(Debug, Clone, Default)]
 pub struct BorderEffect {
-    /// Effect style.
     pub style: BorderEffectStyle,
-    /// Effect intensity (for cloudy effect, 0-2 recommended).
+
     pub intensity: f32,
 }
 
-/// Line ending style per PDF spec Table 176.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineEndingStyle {
-    /// No line ending
     #[default]
     None,
-    /// Square filled with interior color
+
     Square,
-    /// Circle filled with interior color
+
     Circle,
-    /// Diamond filled with interior color
+
     Diamond,
-    /// Open arrow (two lines forming acute angle)
+
     OpenArrow,
-    /// Closed arrow (filled triangle)
+
     ClosedArrow,
-    /// Butt (perpendicular line at endpoint)
+
     Butt,
-    /// Reverse open arrow
+
     ROpenArrow,
-    /// Reverse closed arrow
+
     RClosedArrow,
-    /// Slash (30 degrees from perpendicular)
+
     Slash,
 }
 
 impl LineEndingStyle {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::None => "None",
@@ -425,7 +379,6 @@ impl LineEndingStyle {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "None" => Self::None,
@@ -443,54 +396,43 @@ impl LineEndingStyle {
     }
 }
 
-/// Annotation color representation.
-///
-/// Colors are specified as values in the range 0.0 to 1.0.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum AnnotationColor {
-    /// No color (transparent)
     #[default]
     None,
-    /// Grayscale (1 component)
+
     Gray(f32),
-    /// RGB color (3 components)
+
     Rgb(f32, f32, f32),
-    /// CMYK color (4 components)
+
     Cmyk(f32, f32, f32, f32),
 }
 
 impl AnnotationColor {
-    /// Create yellow color (common for highlights).
     pub fn yellow() -> Self {
         Self::Rgb(1.0, 1.0, 0.0)
     }
 
-    /// Create red color.
     pub fn red() -> Self {
         Self::Rgb(1.0, 0.0, 0.0)
     }
 
-    /// Create green color.
     pub fn green() -> Self {
         Self::Rgb(0.0, 1.0, 0.0)
     }
 
-    /// Create blue color.
     pub fn blue() -> Self {
         Self::Rgb(0.0, 0.0, 1.0)
     }
 
-    /// Create black color.
     pub fn black() -> Self {
         Self::Gray(0.0)
     }
 
-    /// Create white color.
     pub fn white() -> Self {
         Self::Gray(1.0)
     }
 
-    /// Convert to PDF array representation.
     pub fn to_array(&self) -> Option<Vec<f32>> {
         match self {
             Self::None => None,
@@ -500,7 +442,6 @@ impl AnnotationColor {
         }
     }
 
-    /// Parse from PDF array.
     pub fn from_array(arr: &[f32]) -> Self {
         match arr.len() {
             0 => Self::None,
@@ -512,28 +453,25 @@ impl AnnotationColor {
     }
 }
 
-/// Text annotation icon types per PDF spec Section 12.5.6.4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAnnotationIcon {
-    /// Comment icon
     Comment,
-    /// Key icon
+
     Key,
-    /// Note icon (default)
+
     #[default]
     Note,
-    /// Help icon
+
     Help,
-    /// New paragraph icon
+
     NewParagraph,
-    /// Paragraph icon
+
     Paragraph,
-    /// Insert icon
+
     Insert,
 }
 
 impl TextAnnotationIcon {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::Comment => "Comment",
@@ -546,7 +484,6 @@ impl TextAnnotationIcon {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "Comment" => Self::Comment,
@@ -561,21 +498,18 @@ impl TextAnnotationIcon {
     }
 }
 
-/// Text markup annotation type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextMarkupType {
-    /// Highlight annotation
     Highlight,
-    /// Underline annotation
+
     Underline,
-    /// Squiggly underline annotation
+
     Squiggly,
-    /// Strikeout annotation
+
     StrikeOut,
 }
 
 impl TextMarkupType {
-    /// Get the annotation subtype.
     pub fn subtype(&self) -> AnnotationSubtype {
         match self {
             Self::Highlight => AnnotationSubtype::Highlight,
@@ -585,55 +519,51 @@ impl TextMarkupType {
         }
     }
 
-    /// Get default color for this markup type.
     pub fn default_color(&self) -> AnnotationColor {
         match self {
             Self::Highlight => AnnotationColor::yellow(),
             Self::Underline => AnnotationColor::green(),
-            Self::Squiggly => AnnotationColor::Rgb(1.0, 0.5, 0.0), // Orange
+            Self::Squiggly => AnnotationColor::Rgb(1.0, 0.5, 0.0),
             Self::StrikeOut => AnnotationColor::red(),
         }
     }
 }
 
-/// Standard stamp types per PDF spec Section 12.5.6.12.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum StampType {
-    /// Approved stamp
     Approved,
-    /// Experimental stamp
+
     Experimental,
-    /// Not approved stamp
+
     NotApproved,
-    /// As-is stamp
+
     AsIs,
-    /// Expired stamp
+
     Expired,
-    /// Not for public release stamp
+
     NotForPublicRelease,
-    /// Confidential stamp
+
     Confidential,
-    /// Final stamp
+
     Final,
-    /// Sold stamp
+
     Sold,
-    /// Departmental stamp
+
     Departmental,
-    /// For comment stamp
+
     ForComment,
-    /// Top secret stamp
+
     TopSecret,
-    /// Draft stamp
+
     #[default]
     Draft,
-    /// For public release stamp
+
     ForPublicRelease,
-    /// Custom stamp name
+
     Custom(String),
 }
 
 impl StampType {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> String {
         match self {
             Self::Approved => "Approved".to_string(),
@@ -654,7 +584,6 @@ impl StampType {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "Approved" => Self::Approved,
@@ -676,20 +605,17 @@ impl StampType {
     }
 }
 
-/// FreeText annotation intent per PDF spec Section 12.5.6.6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FreeTextIntent {
-    /// Plain free text (text box comment)
     #[default]
     FreeText,
-    /// Callout with line pointing to content
+
     FreeTextCallout,
-    /// Typewriter-style text
+
     FreeTextTypeWriter,
 }
 
 impl FreeTextIntent {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::FreeText => "FreeText",
@@ -698,7 +624,6 @@ impl FreeTextIntent {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "FreeTextCallout" => Self::FreeTextCallout,
@@ -708,20 +633,17 @@ impl FreeTextIntent {
     }
 }
 
-/// Text alignment (quadding) per PDF spec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlignment {
-    /// Left-justified (0)
     #[default]
     Left,
-    /// Centered (1)
+
     Center,
-    /// Right-justified (2)
+
     Right,
 }
 
 impl TextAlignment {
-    /// Get PDF integer value.
     pub fn to_pdf_int(&self) -> i32 {
         match self {
             Self::Left => 0,
@@ -730,7 +652,6 @@ impl TextAlignment {
         }
     }
 
-    /// Parse from PDF integer.
     pub fn from_pdf_int(value: i32) -> Self {
         match value {
             1 => Self::Center,
@@ -740,18 +661,15 @@ impl TextAlignment {
     }
 }
 
-/// Caret annotation symbol per PDF spec Section 12.5.6.11.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CaretSymbol {
-    /// No symbol
     #[default]
     None,
-    /// Paragraph symbol (pilcrow)
+
     Paragraph,
 }
 
 impl CaretSymbol {
-    /// Get PDF name.
     pub fn pdf_name(&self) -> &'static str {
         match self {
             Self::None => "None",
@@ -759,7 +677,6 @@ impl CaretSymbol {
         }
     }
 
-    /// Parse from PDF name.
     pub fn from_pdf_name(name: &str) -> Self {
         match name {
             "P" => Self::Paragraph,

@@ -281,8 +281,6 @@ impl DetachedTrees {
         self.changed.notify_all();
     }
 
-    /// Locate one job and render its state-independent snapshot base plus the log
-    /// reader and finalized flag the two read paths share.
     fn lookup_job(
         &self,
         job_id: &str,
@@ -406,8 +404,6 @@ impl DetachedTrees {
         state.active.len().saturating_add(state.reserved)
     }
 
-    /// Move one running job into the Terminating phase and claim its process tree
-    /// for a terminator; the caller keeps the roster lock and notifies the change.
     fn take_running_tree(&self, job: &mut ActiveJob, cause: StopCause) -> TerminationWork {
         let phase = std::mem::replace(&mut job.phase, ActivePhase::Terminating(cause));
         let ActivePhase::Running(tree) = phase else {
@@ -563,10 +559,6 @@ impl DetachedTrees {
         pids
     }
 
-    /// Enforce one job's log quota and deadline: poll the registration until one
-    /// fires or the job finishes, then begin stopping the tree with the matching
-    /// cause. Hosts arm this once per detached launch; the 50 ms poll bounds the
-    /// stop latency while letting the deadline sleep dominate most of the wait.
     pub fn arm_deadline_enforcement(&self, job_id: &str, shutdown: CancellationToken) {
         let Some(registration) = self.deadline_registration(job_id) else {
             return;

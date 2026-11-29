@@ -26,8 +26,6 @@ fn continuation_parameter_combinations_are_rejected_before_io() {
         Err(ReadError::Validation(_))
     ));
 
-    // Token shapes are covered by the cursor module's own tests; this only proves
-    // validation surfaces a decode failure rather than reaching the filesystem.
     let mut malformed_cursor = request("document.pdf");
     malformed_cursor.pdf_cursor = Some("512".to_owned());
     assert!(matches!(
@@ -345,8 +343,6 @@ fn second_change_fails_explicitly() {
     ));
 }
 
-/// The first attempt must notice the path was replaced mid-read; the retry then reads
-/// the replacement, so the caller sees the new file's content rather than a splice.
 #[test]
 fn replaced_path_is_detected_and_retry_reads_the_replacement() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -366,8 +362,6 @@ fn replaced_path_is_detected_and_retry_reads_the_replacement() {
     assert!(output.contains("1\tnew"));
 }
 
-/// Unlinking an open Unix file leaves the handle's contents stable, so the read is
-/// still a coherent version and must succeed instead of forcing a doomed retry.
 #[cfg(unix)]
 #[test]
 fn unlinked_open_file_counts_as_unchanged() {
@@ -459,9 +453,12 @@ fn named_pipe_and_device_paths_are_rejected_without_blocking() {
     let fixture = tempfile::tempdir().expect("fixture");
     let fifo = fixture.path().join("source.fifo");
     let fifo_bytes = CString::new(fifo.as_os_str().as_bytes()).expect("FIFO path");
-    // Safety: `fifo_bytes` is a NUL-terminated path owned by this test, and the
-    // mode bits only apply to the FIFO this test is about to create.
-    assert_eq!(unsafe { libc::mkfifo(fifo_bytes.as_ptr(), 0o600) }, 0);
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "fifo_bytes is a NUL-terminated path owned by the test, and the mode applies to the new FIFO"
+    )]
+    let status = unsafe { libc::mkfifo(fifo_bytes.as_ptr(), 0o600) };
+    assert_eq!(status, 0);
     let root = access(fixture.path());
     let cancellation = CancellationToken::new();
     assert!(execute(&root, &request("source.fifo"), &cancellation).is_err());

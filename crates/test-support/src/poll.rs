@@ -4,13 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Cadence between condition polls: short enough that deadlines stay accurate,
-/// long enough not to spin. Every wait in test code should go through the
-/// helpers in this module; a bare `thread::sleep` cannot express "wait for the
-/// event" and turns slow CI machines into flaky tests.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// Polls `condition` until it returns `Some`, or panics naming `what` at `deadline`.
 pub fn poll_until<T>(deadline: Instant, what: &str, mut condition: impl FnMut() -> Option<T>) -> T {
     loop {
         if let Some(value) = condition() {
@@ -24,7 +19,6 @@ pub fn poll_until<T>(deadline: Instant, what: &str, mut condition: impl FnMut() 
     }
 }
 
-/// [`poll_until`] with a relative timeout.
 pub fn poll_until_within<T>(
     timeout: Duration,
     what: &str,
@@ -33,9 +27,6 @@ pub fn poll_until_within<T>(
     poll_until(Instant::now() + timeout, what, condition)
 }
 
-/// Asserts that `alive` still holds at every poll until `deadline` passes,
-/// then returns normally. The observation-driven counterpart to sleeping a
-/// fixed duration and hoping a process was still alive throughout.
 pub fn hold_until(deadline: Instant, what: &str, mut alive: impl FnMut() -> bool) {
     loop {
         assert!(alive(), "{what}");
@@ -46,9 +37,6 @@ pub fn hold_until(deadline: Instant, what: &str, mut alive: impl FnMut() -> bool
     }
 }
 
-/// Waits until `path` has not changed size for `quiet`, returning the settled
-/// size. Panics if the file keeps changing past `deadline`. Use this instead of
-/// sleep-and-compare when asserting that a detached process stopped writing.
 pub fn wait_for_quiet(path: &Path, quiet: Duration, deadline: Instant, what: &str) -> u64 {
     let mut last_size = file_size(path);
     let mut last_change = Instant::now();

@@ -1,13 +1,5 @@
 use super::*;
 
-/// Execute operators for separation plate rendering, dispatching paint
-/// operations to **all** target inks in parallel.
-///
-/// `pixmaps` and `target_inks` are parallel slices: `pixmaps[i]` receives
-/// paint for ink `target_inks[i]`. The operator stream is walked exactly
-/// once; every paint site (fill, stroke, text, Form XObject) iterates the
-/// pair list and contributes to each plate whose ink the current colour
-/// touches.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_separation_operators(
     pixmaps: &mut [Pixmap],
@@ -28,11 +20,6 @@ pub(super) fn execute_separation_operators(
             gs.stroke_color_space = inherited.stroke_color_space.clone();
             gs.fill_color_cmyk = inherited.fill_color_cmyk;
             gs.stroke_color_cmyk = inherited.stroke_color_cmyk;
-            // §8.10.1: inherit the caller's overprint state too. Without
-            // this, an outer `gs` setting OP=true would be silently
-            // dropped at the Form XObject boundary and the form's CMYK
-            // content would knock out underlying inks against the
-            // caller's intent.
             gs.fill_overprint = inherited.fill_overprint;
             gs.stroke_overprint = inherited.stroke_overprint;
             gs.overprint_mode = inherited.overprint_mode;
@@ -58,7 +45,6 @@ pub(super) fn execute_separation_operators(
     let mut clip_stack: Vec<Option<Mask>> = vec![None];
     let mut in_text_object = false;
 
-    // Pre-resolve ExtGState for the gs cache.
     let ext_g_state_resolved: Option<Object> = match resources {
         Object::Dictionary(rd) => rd
             .get("ExtGState")
@@ -76,21 +62,9 @@ pub(super) fn execute_separation_operators(
         _ => None,
     };
 
-    // Pixmap extent — every plate shares the same dimensions because they
-    // all originate from a single allocation in `render_plates_for_inks`.
-    // If `pixmaps` is empty (no inks to render), use a zero extent; the
-    // operator walk still progresses for graphics-state tracking but
-    // paint loops are no-ops because there are no targets.
     let pixmap_width = pixmaps.first().map(|p| p.width()).unwrap_or(0);
     let pixmap_height = pixmaps.first().map(|p| p.height()).unwrap_or(0);
 
-    // Pipeline-driven dispatch state. The pipeline replaces the inline
-    // `tint_for_ink` decision tree for Separation / DeviceN / ICCBased
-    // sources — it's the only path that evaluates Type-4 tint
-    // transforms, honours §8.6.6.3 `/All` and `/None`, and routes via
-    // the §11.7.4 / §11.7.4.3 InkRouter rules. Process colour direct
-    // (DeviceCMYK / DeviceGray) and DeviceRGB keep the inline fast
-    // path because the inline arms are already correct for those.
     let pipeline = ResolutionPipeline::new();
     let mut backend = SeparationBackend::new();
     let target_inks_owned: Vec<InkName> = target_inks.iter().map(|s| InkName::new(*s)).collect();
@@ -249,12 +223,6 @@ pub(super) fn execute_separation_operators(
                 gs_stack.current_mut().dash_pattern = (array.clone(), *phase);
             }
             Operator::SetRenderingIntent { intent } => {
-                // §10.7.3 — mirror the composite renderer's dispatch.
-                // The per-plate path doesn't consult OutputIntent for
-                // its CMYK channels (the plates ARE the press target),
-                // but `gs.rendering_intent` still flows through the
-                // resolver's ICCBased N=4 path, so keeping it current
-                // matches the composite path's behaviour.
                 gs_stack.current_mut().rendering_intent = intent.clone();
             }
 
@@ -479,7 +447,6 @@ pub(super) fn execute_separation_operators(
                 }
             }
 
-            // Text object
             Operator::BeginText => {
                 in_text_object = true;
                 let gs = gs_stack.current_mut();
@@ -490,7 +457,6 @@ pub(super) fn execute_separation_operators(
                 in_text_object = false;
             }
 
-            // Text state
             Operator::Tc { char_space } => {
                 gs_stack.current_mut().char_space = *char_space;
             }
@@ -517,7 +483,6 @@ pub(super) fn execute_separation_operators(
                 gs.text_wmode = wmode;
             }
 
-            // Text positioning
             Operator::Td { tx, ty } => {
                 if in_text_object {
                     let gs = gs_stack.current_mut();
@@ -559,10 +524,6 @@ pub(super) fn execute_separation_operators(
                 }
             }
 
-            // Text showing. Each `render_*_to_plate` returns a scalar
-            // advance along the active writing axis; the caller routes it
-            // into the text matrix through `advance_text_matrix`, which
-            // performs the H/V axis swap in one place.
             Operator::Tj { text } => {
                 if in_text_object {
                     let advance = render_text_to_plate(
@@ -650,7 +611,6 @@ pub(super) fn execute_separation_operators(
                 }
             }
 
-            // ExtGState
             Operator::SetExtGState { dict_name } => {
                 let entry = ext_g_state_cache
                     .entry(dict_name.clone())
@@ -666,9 +626,6 @@ pub(super) fn execute_separation_operators(
                 entry.apply(gs_stack.current_mut());
             }
 
-            // XObject — Form XObjects recurse into their content stream;
-            // Image XObjects route per-channel samples to the matching ink
-            // plates (§8.9, §11.7.4 default routing).
             Operator::Do { name } => {
                 if let Some(xobjects) = xobjects_resolved.as_ref().and_then(|o| o.as_dict()) {
                     if let Some(xobj_ref_obj) = xobjects.get(name) {
@@ -716,8 +673,6 @@ pub(super) fn execute_separation_operators(
                                         let combined = combine_transforms(base_transform, &gs.ctm)
                                             .pre_concat(form_matrix);
 
-                                        // Inherit the calling context's colour state into the
-                                        // form's initial graphics state (PDF §8.10.1, O5).
                                         let empty = SeparationColorState::new();
                                         let cs = color_state_stack.last().unwrap_or(&empty);
                                         let inherited = InheritedState {

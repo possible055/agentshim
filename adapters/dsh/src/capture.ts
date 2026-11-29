@@ -36,10 +36,6 @@ export function resolveCaptureRoot(value: string): string {
 
 const execFileAsync = promisify(execFile)
 
-// Bare names resolve through PATH, and a Git Bash / MSYS launch puts its own
-// coreutils ahead of System32: `whoami` there is the GNU build, which rejects
-// `/user` and exits non-zero, failing plugin activation and taking the whole
-// cordis plugin tree down with it. These two must be the Windows executables.
 const system32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
 const whoamiExe = join(system32, 'whoami.exe')
 const icaclsExe = join(system32, 'icacls.exe')

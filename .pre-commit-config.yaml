@@ -17,9 +17,11 @@ repos:
         stages: [pre-commit]
       - id: trailing-whitespace
         name: Repository / Trailing whitespace
+        exclude: '^THIRD-PARTY-NOTICES$'
         stages: [pre-commit]
       - id: mixed-line-ending
         name: Repository / Line endings
+        exclude: '^THIRD-PARTY-NOTICES$'
       - id: check-added-large-files
         name: Repository / Large files
         args: ["--maxkb=5000"]
@@ -58,10 +60,8 @@ repos:
     hooks:
       - id: typos
         name: Repository / Spelling
-        # The upstream hook defaults to --write-changes, which silently
-        # applies single-suggestion corrections inside string literals and
-        # data assets. Check-only; corrections are applied deliberately.
         args: [--force-exclude]
+        exclude: '^THIRD-PARTY-NOTICES$'
 
   - repo: local
     hooks:
@@ -89,7 +89,6 @@ repos:
 
       - id: proc-stat-eval-tests
         name: Evals / proc_stat parser self-tests
-        # runpy keeps the repository root as the import base for the evals.* import.
         entry: python3
         args:
           [

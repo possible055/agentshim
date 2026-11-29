@@ -7,15 +7,6 @@ use super::io::{DecodeError, SourceEncoding};
 
 const MIN_AUTODETECT_NON_ASCII_BYTES: usize = 8;
 
-/// Resolve a caller-supplied WHATWG label to the canonical name `encoding_rs` uses.
-///
-/// Returning `&'static str` lets a label validated once travel through the `Copy` search
-/// plan without allocating again for every candidate file.
-///
-/// # Errors
-///
-/// Returns [`DecodeError::UnknownEncoding`] for a label `encoding_rs` does not resolve, or
-/// resolves only to the replacement encoding.
 pub fn normalize_label(label: &str) -> Result<&'static str, DecodeError> {
     let trimmed = label.trim_matches(char::is_whitespace);
     Encoding::for_label_no_replacement(trimmed.as_bytes())
@@ -51,8 +42,6 @@ pub fn detect_legacy_encoding(
     }
 }
 
-/// The one BOM table for both the streaming and the chunked decode paths. UTF-32
-/// entries must sort before the UTF-16 entries they extend.
 #[derive(Clone, Copy)]
 pub(crate) enum Bom {
     Utf32,
@@ -152,8 +141,6 @@ fn decode_utf8<'input>(
     let mut bytes = std::mem::take(carry);
     bytes.extend_from_slice(input);
     match std::str::from_utf8(&bytes) {
-        // `bytes` is owned, so the borrowed text must be copied out; `to_owned`
-        // reuses the already-validated `&str` instead of re-scanning the buffer.
         Ok(text) => Ok(Cow::Owned(text.to_owned())),
         Err(error) if error.error_len().is_none() && !is_last => {
             let valid_up_to = error.valid_up_to();

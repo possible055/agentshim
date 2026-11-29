@@ -1,12 +1,7 @@
 use super::*;
 
-// 3.14 is a common PDF test value, not trying to use PI constant
 #[allow(clippy::approx_constant)]
 fn _allow_approx_const() {}
-
-// ========================================================================
-// Basic Token Tests
-// ========================================================================
 
 #[test]
 fn test_parse_positive_integer() {
@@ -57,10 +52,6 @@ fn test_parse_negative_real_starting_with_dot() {
     assert_eq!(result, Ok((&b""[..], Token::Real(-0.002))));
 }
 
-/// A real literal with enough digits to overflow `f64` (well past the
-/// PDF 32000-1 Annex C.2 implementation limit of ±3.403×10^38) must
-/// clamp to a finite value instead of becoming `Infinity` — an infinite
-/// coordinate can poison downstream arithmetic into NaN.
 #[test]
 fn test_parse_oversized_real_clamps_to_finite() {
     let huge = "9".repeat(400) + ".0";
@@ -87,10 +78,6 @@ fn test_parse_oversized_negative_real_clamps_to_finite_negative() {
         other => panic!("expected Token::Real, got {other:?}"),
     }
 }
-
-// ========================================================================
-// String Tests
-// ========================================================================
 
 #[test]
 fn test_parse_literal_string() {
@@ -155,10 +142,6 @@ fn test_parse_empty_hex_string() {
     assert_eq!(result, Ok((&b""[..], Token::HexString(b""))));
 }
 
-// ========================================================================
-// Name Tests
-// ========================================================================
-
 #[test]
 fn test_parse_name() {
     let result = token(b"/Type");
@@ -179,46 +162,37 @@ fn test_parse_name_with_special_chars() {
 
 #[test]
 fn test_parse_empty_name() {
-    // Empty name is technically invalid per spec but we accept in lenient mode
     let result = token(b"/ ");
     assert_eq!(result, Ok((&b" "[..], Token::Name("".to_string()))));
 }
 
 #[test]
 fn test_parse_name_with_hex_escape() {
-    // /A#20B should decode to "A B"
     let result = token(b"/A#20B");
     assert_eq!(result, Ok((&b""[..], Token::Name("A B".to_string()))));
 }
 
 #[test]
 fn test_parse_name_with_multiple_hex_escapes() {
-    // /A#20B#23C should decode to "A B#C"
     let result = token(b"/A#20B#23C");
     assert_eq!(result, Ok((&b""[..], Token::Name("A B#C".to_string()))));
 }
 
 #[test]
 fn test_parse_name_with_invalid_hex_escape() {
-    // /A#ZZ has invalid hex - should keep # literal
     let result = token(b"/A#ZZ");
     assert_eq!(result, Ok((&b""[..], Token::Name("A#ZZ".to_string()))));
 }
 
 #[test]
 fn test_decode_name_escapes_directly() {
-    // Test the decoder function directly
     assert_eq!(decode_name_escapes("Type"), "Type");
     assert_eq!(decode_name_escapes("A#20B"), "A B");
     assert_eq!(decode_name_escapes("A#20B#23C"), "A B#C");
-    assert_eq!(decode_name_escapes("A#"), "A#"); // Invalid - # at end
-    assert_eq!(decode_name_escapes("A#2"), "A#2"); // Invalid - only 1 digit
-    assert_eq!(decode_name_escapes("A#ZZ"), "A#ZZ"); // Invalid hex
+    assert_eq!(decode_name_escapes("A#"), "A#");
+    assert_eq!(decode_name_escapes("A#2"), "A#2");
+    assert_eq!(decode_name_escapes("A#ZZ"), "A#ZZ");
 }
-
-// ========================================================================
-// Keyword Tests
-// ========================================================================
 
 #[test]
 fn test_parse_true() {
@@ -292,10 +266,6 @@ fn test_parse_reference_marker() {
     assert_eq!(result, Ok((&b""[..], Token::R)));
 }
 
-// ========================================================================
-// Whitespace and Comment Tests
-// ========================================================================
-
 #[test]
 fn test_skip_leading_whitespace() {
     let result = token(b"  \n\t42");
@@ -319,10 +289,6 @@ fn test_skip_mixed_whitespace_and_comments() {
     let result = token(b"  % Comment\n  \t% Another\n  42");
     assert_eq!(result, Ok((&b""[..], Token::Integer(42))));
 }
-
-// ========================================================================
-// Edge Cases
-// ========================================================================
 
 #[test]
 fn test_multiple_tokens() {
@@ -355,18 +321,15 @@ fn test_tokens_function() {
 
 #[test]
 fn test_dict_vs_hex_string() {
-    // << should parse as dict start, not hex string
     let result = token(b"<<");
     assert_eq!(result, Ok((&b""[..], Token::DictStart)));
 
-    // < should parse as hex string
     let result = token(b"<ABC>");
     assert_eq!(result, Ok((&b""[..], Token::HexString(b"ABC"))));
 }
 
 #[test]
 fn test_complex_pdf_snippet() {
-    // Realistic PDF snippet
     let input = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj";
     let (input, tok1) = token(input).unwrap();
     assert_eq!(tok1, Token::Integer(1));
@@ -409,12 +372,10 @@ fn test_complex_pdf_snippet() {
 
 #[test]
 fn test_real_vs_integer_distinction() {
-    // These should parse as integers
     assert!(matches!(token(b"0").unwrap().1, Token::Integer(0)));
     assert!(matches!(token(b"42").unwrap().1, Token::Integer(42)));
     assert!(matches!(token(b"-123").unwrap().1, Token::Integer(-123)));
 
-    // These should parse as reals
     assert!(matches!(token(b"0.0").unwrap().1, Token::Real(_)));
     assert!(matches!(token(b"3.14").unwrap().1, Token::Real(_)));
     assert!(matches!(token(b".5").unwrap().1, Token::Real(_)));

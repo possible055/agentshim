@@ -4,8 +4,6 @@ mod platform;
 mod profile;
 mod server;
 
-// The MCP shell owns transport, catalog, client profiles, and output gating; every
-// compute path below lives in the host-neutral core crate.
 pub use agentshim_core::{encoding, path, runtime, tools, traversal};
 
 pub use diagnostics::{
@@ -18,12 +16,6 @@ pub use output::{
 pub use path::ReadScope;
 pub use profile::ClientProfile;
 
-/// Report the probed bash for `agentshim doctor`, so a missing installation surfaces at
-/// deployment time instead of mid-task.
-///
-/// # Errors
-///
-/// Returns the operator-facing explanation when no usable GNU bash was found.
 pub fn bash_report() -> Result<(std::path::PathBuf, String), String> {
     let root = std::env::current_dir()
         .map_err(|error| error.to_string())

@@ -32,10 +32,6 @@ fn test_named_stroke_color_space_fallback_rgb() {
     assert!((state.stroke_color_rgb.2 - 0.7).abs() < 0.01);
 }
 
-// ========================================================================
-// COVERAGE TESTS: Line style & misc operators
-// ========================================================================
-
 #[test]
 fn test_set_line_cap() {
     let mut extractor = TextExtractor::new();
@@ -89,7 +85,6 @@ fn test_set_flatness() {
 #[test]
 fn test_set_ext_gstate() {
     let mut extractor = TextExtractor::new();
-    // Should not panic, just logs debug info
     extractor
         .execute_operator_public(Operator::SetExtGState {
             dict_name: "GS1".to_string(),
@@ -100,7 +95,6 @@ fn test_set_ext_gstate() {
 #[test]
 fn test_paint_shading() {
     let mut extractor = TextExtractor::new();
-    // Should not panic, just logs debug info
     extractor
         .execute_operator_public(Operator::PaintShading {
             name: "sh1".to_string(),
@@ -120,13 +114,12 @@ fn test_inline_image_operator() {
             data: vec![0u8; 100],
         })
         .unwrap();
-    // Should not panic and not produce text
 }
 
 #[test]
 fn test_inline_image_no_dimensions() {
     let mut extractor = TextExtractor::new();
-    let dict = HashMap::new(); // no W/H
+    let dict = HashMap::new();
     extractor
         .execute_operator_public(Operator::InlineImage {
             dict: Box::new(dict),
@@ -135,31 +128,23 @@ fn test_inline_image_no_dimensions() {
         .unwrap();
 }
 
-// ========================================================================
-// COVERAGE TESTS: Email pattern detection with config
-// ========================================================================
-
 #[test]
 fn test_email_context_at_sign_end() {
-    // Pattern: user@ + domain
     assert!(is_email_context("user@", "domain.com"));
 }
 
 #[test]
 fn test_email_context_domain_dot() {
-    // Pattern: user@domain. + com
     assert!(is_email_context("user@domain.", "com"));
 }
 
 #[test]
 fn test_email_context_not_alpha_after_at() {
-    // @ followed by non-alphanumeric should not be email
     assert!(!is_email_context("user@", " "));
 }
 
 #[test]
 fn test_email_context_long_preceding_text() {
-    // Test with very long preceding text (should only check last 64 bytes)
     let long_prefix = "a".repeat(200) + "@domain";
     assert!(is_email_context(&long_prefix, ".com"));
 }
@@ -173,7 +158,6 @@ fn test_should_insert_space_with_email_config() {
     };
     let fonts = HashMap::new();
 
-    // Email context with gap below threshold: suppress space
     let decision = should_insert_space(
         "user@domain",
         ".com",
@@ -203,7 +187,6 @@ fn test_should_insert_space_email_large_gap() {
     };
     let fonts = HashMap::new();
 
-    // Email context with very large gap: insert space
     let decision = should_insert_space(
         "user@domain",
         ".com",
@@ -234,7 +217,6 @@ fn test_should_insert_space_email_with_font_info() {
     let font = create_test_font();
     fonts.insert("F1".to_string(), Arc::new(font));
 
-    // Email context uses font metrics for threshold
     let decision = should_insert_space(
         "user@domain",
         ".com",
@@ -252,10 +234,6 @@ fn test_should_insert_space_email_with_font_info() {
     assert!(!decision.insert_space);
 }
 
-// ========================================================================
-// COVERAGE TESTS: Citation marker detection with config
-// ========================================================================
-
 #[test]
 fn test_should_insert_space_citation_context() {
     let config = SpanMergingConfig {
@@ -266,7 +244,7 @@ fn test_should_insert_space_citation_context() {
     let fonts = HashMap::new();
 
     let prev_bbox = Rect::new(10.0, 100.0, 50.0, 12.0);
-    let next_bbox = Rect::new(60.0, 105.0, 10.0, 7.0); // Raised, smaller
+    let next_bbox = Rect::new(60.0, 105.0, 10.0, 7.0);
 
     let decision = should_insert_space(
         "text",
@@ -293,7 +271,7 @@ fn test_is_pictographic_ranges() {
     assert!(is_pictographic('📄'));
     assert!(is_pictographic('✅'));
     assert!(!is_pictographic('A'));
-    assert!(!is_pictographic('→')); // arrow excluded (math/symbol text)
+    assert!(!is_pictographic('→'));
     assert!(!is_pictographic('5'));
 }
 
@@ -301,8 +279,6 @@ fn test_is_pictographic_ranges() {
 fn test_should_insert_space_emoji_letter_boundary() {
     let config = SpanMergingConfig::default();
     let fonts = HashMap::new();
-    // The real case (arxiv_2510.26287): a wide emoji glyph abuts the next
-    // token, so the gap is exactly 0. The space must still be kept.
     let decision0 = should_insert_space(
         "📄", "README", 0.0, 12.0, "F1", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -311,7 +287,6 @@ fn test_should_insert_space_emoji_letter_boundary() {
         "emoji→letter with a zero (abutting) gap must keep space"
     );
 
-    // A positive gap also keeps it.
     let decision = should_insert_space(
         "📄", "README", 0.5, 12.0, "F1", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -320,8 +295,6 @@ fn test_should_insert_space_emoji_letter_boundary() {
         "emoji→letter with a positive gap keeps the space"
     );
 
-    // A combined emoji sequence (next char is another pictograph, not a
-    // letter) must NOT be forced into a space by this rule.
     let combined = should_insert_space(
         "📄", "📄", 0.0, 12.0, "F1", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -342,7 +315,6 @@ fn test_should_insert_space_citation_geometric() {
     let prev_bbox = Rect::new(10.0, 100.0, 50.0, 12.0);
     let next_bbox = Rect::new(60.0, 105.0, 10.0, 7.0);
 
-    // Citation context with large geometric gap
     let decision = should_insert_space(
         "text",
         "1",
@@ -392,16 +364,11 @@ fn test_should_insert_space_citation_with_font() {
     assert!(decision.insert_space);
 }
 
-// ========================================================================
-// COVERAGE TESTS: Line break detection
-// ========================================================================
-
 #[test]
 fn test_line_break_different_column() {
     let config = SpanMergingConfig::default();
     let fonts = HashMap::new();
 
-    // prev and next at very different X positions (different columns)
     let prev_bbox = Rect::new(50.0, 700.0, 200.0, 12.0);
     let next_bbox = Rect::new(400.0, 680.0, 200.0, 12.0);
 
@@ -419,8 +386,6 @@ fn test_line_break_different_column() {
         12.0,
         12.0,
     );
-    // Different column - should not trigger same_column line break path
-    // The default no space path should apply
 }
 
 #[test]
@@ -428,7 +393,6 @@ fn test_line_break_not_triggered_small_vertical_gap() {
     let config = SpanMergingConfig::default();
     let fonts = HashMap::new();
 
-    // Small vertical gap - not a line break
     let prev_bbox = Rect::new(100.0, 700.0, 200.0, 12.0);
     let next_bbox = Rect::new(100.0, 699.0, 200.0, 12.0);
 
@@ -446,12 +410,7 @@ fn test_line_break_not_triggered_small_vertical_gap() {
         12.0,
         12.0,
     );
-    // Small vertical gap should not trigger line break
 }
-
-// ========================================================================
-// COVERAGE TESTS: WordBoundary tiebreaker path
-// ========================================================================
 
 #[test]
 fn test_should_insert_space_tiebreaker_with_bboxes() {
@@ -461,8 +420,6 @@ fn test_should_insert_space_tiebreaker_with_bboxes() {
     let prev_bbox = Rect::new(100.0, 700.0, 50.0, 12.0);
     let next_bbox = Rect::new(155.0, 700.0, 50.0, 12.0);
 
-    // TJ triggered but gap does not suggest space (conflict)
-    // Should go through tiebreaker
     let decision = should_insert_space(
         "word",
         "next",
@@ -477,7 +434,6 @@ fn test_should_insert_space_tiebreaker_with_bboxes() {
         12.0,
         12.0,
     );
-    // Result depends on WordBoundaryDetector
 }
 
 #[test]
@@ -488,7 +444,6 @@ fn test_should_insert_space_geometric_only_conflict() {
     let prev_bbox = Rect::new(100.0, 700.0, 50.0, 12.0);
     let next_bbox = Rect::new(155.0, 700.0, 50.0, 12.0);
 
-    // No TJ but gap suggests space (conflict with no TJ)
     let decision = should_insert_space(
         "word",
         "next",
@@ -503,12 +458,7 @@ fn test_should_insert_space_geometric_only_conflict() {
         12.0,
         12.0,
     );
-    // Geometric alone - should go through tiebreaker path
 }
-
-// ========================================================================
-// COVERAGE TESTS: Font-aware spacing in should_insert_space
-// ========================================================================
 
 #[test]
 fn test_should_insert_space_font_aware() {
@@ -516,31 +466,16 @@ fn test_should_insert_space_font_aware() {
     let mut fonts: HashMap<String, Arc<FontInfo>> = HashMap::new();
     fonts.insert("F1".to_string(), Arc::new(create_test_font()));
 
-    // With font info, threshold is calculated from font metrics
     let decision = should_insert_space(
         "word", "next", 0.5, 12.0, "F1", &fonts, false, &config, None, None, 12.0, 12.0,
     );
-    // The result depends on font-specific threshold
 }
 
-// ── #12 spec-aligned gap correction (§9.4.4): the fallback-width
-//    inflation that splits "SalesForce" → "SalesF orce" is only applied
-//    when glyphs actually overlap (raw_gap < 0), per corrected_space_gap ──
-
-/// Adjacent glyphs (raw_gap == 0) on a fallback-width font must NOT be
-/// inflated into a phantom gap — this is the "SalesF"+"orce" case. The
-/// reported gap stays 0 so no spurious word space is inserted.
 #[test]
 fn test_corrected_space_gap_no_inflation_when_adjacent() {
-    // raw_gap 0.0, unreliable widths, non-empty: must stay 0.0.
     assert_eq!(corrected_space_gap(0.0, false, 34.23, false), 0.0);
-    // small positive raw gap (academic "XGBoostX"+"provides") untouched.
     assert_eq!(corrected_space_gap(0.47, false, 50.0, false), 0.47);
 }
-
-// ========================================================================
-// COVERAGE TESTS: insert_space_as_span
-// ========================================================================
 
 #[test]
 fn test_insert_space_as_span() {
@@ -555,10 +490,6 @@ fn test_insert_space_as_span() {
     assert_eq!(extractor.spans.last().unwrap().text, " ");
     assert!(extractor.spans.last().unwrap().offset_semantic);
 }
-
-// ========================================================================
-// COVERAGE TESTS: split_fused_words
-// ========================================================================
 
 #[test]
 fn test_split_fused_words_camelcase() {
@@ -644,10 +575,6 @@ fn test_split_fused_words_no_split() {
     assert_eq!(extractor.spans[0].text, "hello");
 }
 
-// ========================================================================
-// COVERAGE TESTS: Word boundary mode primary
-// ========================================================================
-
 #[test]
 fn test_extractor_with_primary_word_boundary() {
     let config = TextExtractionConfig {
@@ -673,10 +600,6 @@ fn test_extractor_with_primary_word_boundary() {
         text
     );
 }
-
-// ========================================================================
-// COVERAGE TESTS: TextExtractor with_config builder
-// ========================================================================
 
 #[test]
 fn test_extractor_with_config_copies_word_boundary_mode() {

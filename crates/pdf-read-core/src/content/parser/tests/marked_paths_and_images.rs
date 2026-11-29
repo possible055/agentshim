@@ -1,7 +1,5 @@
 use super::*;
 
-// ── Marked content operators ────────────────────────────────────
-
 #[test]
 fn test_parse_bmc() {
     let stream = b"/Span BMC";
@@ -62,8 +60,6 @@ fn test_parse_marked_content_nesting() {
     assert!(matches!(ops[5], Operator::EndMarkedContent));
     assert!(matches!(ops[6], Operator::EndMarkedContent));
 }
-
-// ── Path operators ──────────────────────────────────────────────
 
 #[test]
 fn test_parse_bezier_curves() {
@@ -178,8 +174,6 @@ fn test_parse_rectangle() {
     }
 }
 
-// ── Text state operators ────────────────────────────────────────
-
 #[test]
 fn test_parse_tr_render_mode() {
     let stream = b"1 Tr";
@@ -228,8 +222,6 @@ fn test_parse_single_quote_operator() {
     }
 }
 
-// ── Unknown / Other operators ───────────────────────────────────
-
 #[test]
 fn test_parse_unknown_operator() {
     let stream = b"42 XYZ";
@@ -276,13 +268,10 @@ fn test_parse_mp_dp_marked_point() {
     assert!(matches!(&ops[1], Operator::Other { name, .. } if name == "DP"));
 }
 
-// ── parse_content_stream_images_only ────────────────────────────
-
 #[test]
 fn test_images_only_captures_do() {
     let stream = b"q 1 0 0 1 0 0 cm /Im1 Do Q";
     let ops = parse_content_stream_images_only(stream).unwrap();
-    // Should capture q, cm, Do, Q
     assert!(ops
         .iter()
         .any(|op| matches!(op, Operator::Do { ref name } if name == "Im1")));
@@ -295,14 +284,12 @@ fn test_images_only_captures_do() {
 fn test_images_only_skips_text_blocks() {
     let stream = b"BT /F1 12 Tf (Hello) Tj ET /Im1 Do";
     let ops = parse_content_stream_images_only(stream).unwrap();
-    // Should NOT contain any text operators (BT, Tf, Tj, ET)
     for op in &ops {
         assert!(!matches!(op, Operator::BeginText));
         assert!(!matches!(op, Operator::EndText));
         assert!(!matches!(op, Operator::Tf { .. }));
         assert!(!matches!(op, Operator::Tj { .. }));
     }
-    // Should contain Do
     assert!(ops.iter().any(|op| matches!(op, Operator::Do { .. })));
 }
 
@@ -316,7 +303,6 @@ fn test_images_only_empty_stream() {
 fn test_images_only_pure_text_stream() {
     let stream = b"BT /F1 12 Tf 100 700 Td (Hello) Tj ET";
     let ops = parse_content_stream_images_only(stream).unwrap();
-    // No image operators expected
     assert!(ops.is_empty() || !ops.iter().any(|op| matches!(op, Operator::Tj { .. })));
 }
 
@@ -324,7 +310,6 @@ fn test_images_only_pure_text_stream() {
 fn test_images_only_inline_image() {
     let stream = b"q 1 0 0 1 0 0 cm BI /W 2 /H 2 ID AB EI Q";
     let ops = parse_content_stream_images_only(stream).unwrap();
-    // Should capture the inline image
     assert!(ops
         .iter()
         .any(|op| matches!(op, Operator::InlineImage { .. })));
@@ -334,18 +319,15 @@ fn test_images_only_inline_image() {
 fn test_images_only_multiple_text_blocks() {
     let stream = b"BT (A) Tj ET BT (B) Tj ET q /Im1 Do Q BT (C) Tj ET";
     let ops = parse_content_stream_images_only(stream).unwrap();
-    // Should skip all text blocks, capture Do
     assert!(ops.iter().any(|op| matches!(op, Operator::Do { .. })));
     assert!(!ops.iter().any(|op| matches!(op, Operator::Tj { .. })));
 }
-
-// ── parse_content_stream_text_only edge cases ───────────────────
 
 #[test]
 fn test_text_only_preserves_text_state_ops_inside_bt() {
     let stream = b"BT 2 Tc 3 Tw 50 Tz 14 TL 1 Tr 5 Ts ET";
     let ops = parse_content_stream_text_only(stream).unwrap();
-    assert_eq!(ops.len(), 8); // BT + 6 state ops + ET
+    assert_eq!(ops.len(), 8);
     assert!(matches!(ops[0], Operator::BeginText));
     assert!(matches!(ops[1], Operator::Tc { .. }));
     assert!(matches!(ops[2], Operator::Tw { .. }));
@@ -360,7 +342,6 @@ fn test_text_only_preserves_text_state_ops_inside_bt() {
 fn test_text_only_inline_image_outside_bt_skipped() {
     let stream = b"BI /W 2 /H 2 ID XY EI BT (Hi) Tj ET";
     let ops = parse_content_stream_text_only(stream).unwrap();
-    // Inline image outside text block should be skipped in text-only mode
     assert!(!ops
         .iter()
         .any(|op| matches!(op, Operator::InlineImage { .. })));
@@ -369,7 +350,6 @@ fn test_text_only_inline_image_outside_bt_skipped() {
 
 #[test]
 fn test_text_only_cm_before_bt_preserved() {
-    // cm before BT should be preserved (needed for CTM calculations)
     let stream = b"q 1 0 0 1 72 700 cm BT (Hello) Tj ET Q";
     let ops = parse_content_stream_text_only(stream).unwrap();
     assert!(ops.iter().any(|op| matches!(op, Operator::Cm { .. })));

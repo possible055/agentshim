@@ -47,7 +47,7 @@ jobs:
             echo "commit_sha must be a full 40-character hexadecimal commit SHA" >&2
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
@@ -93,8 +93,7 @@ jobs:
           ' <<<"$metadata")"
           tag="v$version"
 
-          # Validate all workspace crates are lockstep versioned
-          for crate in agentshim-core agentshim-napi; do
+          for crate in agentshim-core agentshim-napi agentshim-test-support; do
             crate_ver="$(jq -er --arg name "$crate" '
               [.packages[] | select(.name == $name)] |
               if length == 1 then .[0].version
@@ -107,7 +106,6 @@ jobs:
             fi
           done
 
-          # Validate DSH npm package versions match
           dsh_ver="$(jq -er '.version' adapters/dsh/package.json)"
           if [[ "$dsh_ver" != "$version" ]]; then
             echo "adapters/dsh/package.json version $dsh_ver does not match $version" >&2
@@ -176,10 +174,6 @@ jobs:
             exit 1
           fi
 
-          # dsh-adapter.yml is path-filtered, so a push run only exists when the
-          # commit touches its paths. Release commits always qualify because
-          # scripts/prepare-release bumps Cargo.toml; changing that filter or
-          # the release flow breaks this lookup.
           dsh_runs="$(gh api -X GET \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/dsh-adapter.yml/runs" \
             -f branch=main \
@@ -316,11 +310,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           save-if: "false"
       - name: Unix runner preflight
@@ -350,7 +344,7 @@ jobs:
       - name: Install native release target
         run: rustup target add ${{ matrix.target }}
       - name: Build release binaries
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }} -p agentshim -p agentshim-napi
       - name: Verify Unix release binary version
         if: matrix.platform != 'windows'
         shell: bash
@@ -371,6 +365,9 @@ jobs:
           if ($actual -cne $expected) {
             throw "Release binary reported '$actual'; expected '$expected'."
           }
+      - name: Check third-party notices match Cargo.lock
+        run: >-
+          node -e "const fs = require('fs'); const crypto = require('crypto'); const hash = crypto.createHash('sha256').update(fs.readFileSync('Cargo.lock')).digest('hex'); if (!fs.readFileSync('THIRD-PARTY-NOTICES', 'utf8').includes('Cargo.lock SHA256: ' + hash + '\n')) throw new Error('Regenerate THIRD-PARTY-NOTICES for the current Cargo.lock');"
       - name: Stage Unix archive contents
         if: matrix.platform != 'windows'
         shell: bash
@@ -380,7 +377,7 @@ jobs:
           stage="dist/$name"
           mkdir -p "$stage/config"
           cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$stage/"
-          cp README.md LICENSE "$stage/"
+          cp README.md LICENSE THIRD-PARTY-NOTICES "$stage/"
           cp config/AGENTS.agentshim.md config/codex.linux.toml.example config/codex.windows.toml.example "$stage/config/"
           if [[ "${{ matrix.platform }}" == macos ]]; then
             cp config/codex.macos.toml.example "$stage/config/"
@@ -389,6 +386,7 @@ jobs:
           expected_manifest="$(printf '%s\n' \
             LICENSE \
             README.md \
+            THIRD-PARTY-NOTICES \
             codex.toml.example \
             "${{ matrix.binary }}" \
             config/AGENTS.agentshim.md \
@@ -413,13 +411,14 @@ jobs:
           $configStage = Join-Path $stage "config"
           New-Item -ItemType Directory -Force $configStage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.binary }}" $stage
-          Copy-Item README.md, LICENSE $stage
+          Copy-Item README.md, LICENSE, THIRD-PARTY-NOTICES $stage
           Copy-Item config/AGENTS.agentshim.md, config/codex.linux.toml.example, config/codex.windows.toml.example $configStage
           Copy-Item "${{ matrix.config }}" (Join-Path $stage "codex.toml.example")
           $stagePath = (Resolve-Path $stage).Path
           $expected = @(
               "LICENSE",
               "README.md",
+              "THIRD-PARTY-NOTICES",
               "codex.toml.example",
               "${{ matrix.binary }}",
               "config/AGENTS.agentshim.md",
@@ -451,6 +450,7 @@ jobs:
           $expected = @(
               "LICENSE",
               "README.md",
+              "THIRD-PARTY-NOTICES",
               "codex.toml.example",
               "${{ matrix.binary }}",
               "config/AGENTS.agentshim.md",
@@ -488,6 +488,7 @@ jobs:
           mkdir -p dist/npm
           cp "target/${{ matrix.target }}/release/${{ matrix.napi_dylib }}" "adapters/dsh/npm/${{ matrix.npm_platform }}/agentshim_napi.node"
           cp LICENSE "adapters/dsh/npm/${{ matrix.npm_platform }}/LICENSE"
+          cp THIRD-PARTY-NOTICES "adapters/dsh/npm/${{ matrix.npm_platform }}/THIRD-PARTY-NOTICES"
           npm pack "adapters/dsh/npm/${{ matrix.npm_platform }}" --pack-destination dist/npm
       - name: Stage and pack npm platform package (Windows)
         if: matrix.platform == 'windows'
@@ -496,6 +497,7 @@ jobs:
           New-Item -ItemType Directory -Force "dist/npm" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/${{ matrix.napi_dylib }}" "adapters/dsh/npm/${{ matrix.npm_platform }}/agentshim_napi.node"
           Copy-Item LICENSE "adapters/dsh/npm/${{ matrix.npm_platform }}/LICENSE"
+          Copy-Item THIRD-PARTY-NOTICES "adapters/dsh/npm/${{ matrix.npm_platform }}/THIRD-PARTY-NOTICES"
           npm pack "adapters/dsh/npm/${{ matrix.npm_platform }}" --pack-destination dist/npm
       - name: Load and verify native addon (Unix)
         if: matrix.platform != 'windows'
@@ -527,7 +529,7 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: sh scripts/test-install-linux.sh "$PWD/dist" "${{ needs.preflight.outputs.version }}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: agentshim-${{ matrix.target }}
           path: |
@@ -535,7 +537,7 @@ jobs:
             dist/*.${{ matrix.format }}.sha256
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: npm-platform-${{ matrix.npm_platform }}
           path: |
@@ -550,11 +552,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: dist
           pattern: agentshim-*
@@ -705,8 +707,6 @@ jobs:
           }
 
           release_args=("$TAG" dist/*)
-          # An existing tag already identifies the target commit. Passing its
-          # older workflow-bearing commit makes GitHub require workflow write.
           if [[ "$tag_preexisting" != true ]]; then
             release_args+=(--target "$COMMIT_SHA")
           fi
@@ -744,8 +744,6 @@ jobs:
             LC_ALL=C sort
           )"
           actual_assets="$(jq -r '.assets[].name' <<<"$release" | LC_ALL=C sort)"
-          # Existing tags can make GitHub report a branch in target_commitish;
-          # verify the tag ref itself against the requested commit instead.
           ref_type="$(jq -r '.object.type' <<<"$ref")"
           ref_sha="$(jq -r '.object.sha' <<<"$ref")"
           if [[ "$ref_type" == tag ]]; then
@@ -782,18 +780,18 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 11.28.7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 26.13.0
           registry-url: 'https://registry.npmjs.org'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           path: npm-dist
           pattern: npm-platform-*

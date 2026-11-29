@@ -25,9 +25,6 @@ def parse_proc_stat(text: str) -> ProcStat:
 
     pid = int(text[:open_paren].strip())
     remainder = text[close_paren + 1 :].split()
-    # After comm: state ppid pgrp session tty_nr tpgid flags minflt cminflt
-    # majflt cmajflt utime stime cutime cstime priority nice num_threads
-    # itrealvalue starttime vsize rss ...
     if len(remainder) < 22:
         raise ValueError("invalid /proc/<pid>/stat: truncated field list")
     return ProcStat(

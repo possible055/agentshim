@@ -1,10 +1,5 @@
-// AUTO-GENERATED from Adobe Glyph List
-// Source: https://github.com/adobe-type-tools/agl-aglfn
-// License: BSD-3-Clause
-
 use phf::phf_map;
 
-/// Adobe Glyph List - complete 4000+ glyph name to Unicode mapping
 pub(crate) static ADOBE_GLYPH_LIST: phf::Map<&'static str, char> = phf_map! {
     "A" => '\u{0041}',
     "AE" => '\u{00C6}',
@@ -4288,5 +4283,3 @@ pub(crate) static ADOBE_GLYPH_LIST: phf::Map<&'static str, char> = phf_map! {
     "zuhiragana" => '\u{305A}',
     "zukatakana" => '\u{30BA}',
 };
-
-// Total entries: 4281

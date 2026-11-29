@@ -1,6 +1,3 @@
-//! Façade over the process vocabulary that lives in `platform::process`. The tool-facing
-//! names are re-exported here so request/result paths stay stable for hosts and tests.
-
 pub(crate) mod report;
 
 pub use crate::platform::process::{

@@ -255,7 +255,7 @@ impl OfficeReadDocument {
             let unit = self.render_unit(unit_index)?;
             budget::check_cancelled()?;
             budget::check_markdown_bytes(unit.len())?;
-            if offset > unit.len() || !unit.is_char_boundary(offset) {
+            if !unit.is_char_boundary(offset) {
                 return Err(OfficeReadError::Invalid { stage: "cursor" });
             }
             if offset == unit.len() {
@@ -271,10 +271,7 @@ impl OfficeReadDocument {
                 offset = 0;
                 continue;
             }
-            let mut take = available;
-            while take > 0 && !remaining.is_char_boundary(take) {
-                take -= 1;
-            }
+            let take = remaining.floor_char_boundary(available);
             if take == 0 {
                 let character_bytes = remaining.chars().next().map_or(0, char::len_utf8);
                 return Err(OfficeReadError::ResourceLimit {

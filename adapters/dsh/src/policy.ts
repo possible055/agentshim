@@ -57,11 +57,6 @@ export interface SandboxAttribution {
 
 export interface ProcessPolicy {
   readonly advertisesEscalation: boolean
-  /**
-   * Standing policy + escalation for one final command argv: resolves the sandbox
-   * mode, runs the one-call approval when requested, and returns the wrapped argv
-   * (confined) or `undefined` (danger-full-access / no sandbox composed).
-   */
   wrapArgv(
     name: string,
     argv: readonly string[],

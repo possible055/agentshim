@@ -1,7 +1,3 @@
-//! Text and content extraction from PDF documents.
-//!
-//! Provides high-performance extraction of text, images, paths, and layout analysis.
-
 pub mod auto;
 pub mod ccitt_bilevel;
 pub mod forms;

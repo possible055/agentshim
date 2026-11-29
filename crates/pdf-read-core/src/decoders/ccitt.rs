@@ -1,24 +1,7 @@
-//! CCITTFaxDecode implementation.
-//!
-//! In-house ITU-T T.6 (Group 4, 2D) CCITT fax decoder for monochrome scanned
-//! images, plus the pass-through filter used in the stream-filter chain.
-//!
-//! The image-decode path (`decode`) replaces a third-party crate that could not
-//! honor `/EncodedByteAlign` (the filter has no such hook and its bit reader is
-//! private), which made byte-aligned fax scanners decode to garbage/blank pages.
-//! It also recovers partial content from truncated/damaged streams instead of
-//! discarding the whole page.
-//!
-//! PDF Spec: ISO 32000-1:2008 §7.4.6 (CCITTFaxDecode); algorithm: ITU-T T.6/T.4.
-
 use crate::decoders::{CcittParams, StreamDecoder};
 use crate::error::{Error, Result};
 use crate::extractors::ccitt_bilevel::{append_transition_row, transitions_to_bytes};
 
-/// CCITTFaxDecode stream filter (pass-through).
-///
-/// The raw CCITT codestream is kept compressed in the filter chain; actual
-/// image decompression happens in `decode` at image-extraction time.
 pub struct CcittFaxDecoder;
 
 impl StreamDecoder for CcittFaxDecoder {
@@ -32,39 +15,26 @@ impl StreamDecoder for CcittFaxDecoder {
     }
 }
 
-/// Outcome of an image decode: packed bilevel rows plus how the stream ended,
-/// so the caller can distinguish a clean decode from recovered-partial content.
 pub struct CcittDecoded {
-    /// Packed bilevel bytes, `ceil(columns/8)` per row, MSB = leftmost pixel,
-    /// `0 = white, 1 = black` (BEFORE any `BlackIs1` inversion). Padded with
-    /// white rows to `Rows` when `Rows` is known.
     pub data: Vec<u8>,
-    /// Rows actually decoded from the codestream (excludes white padding).
+
     pub rows_decoded: usize,
-    /// True when the stream was truncated/damaged and the tail is recovered
-    /// (white-padded) rather than a clean full-height / EOFB decode.
+
     pub recovered_partial: bool,
 }
 
-/// Decode a CCITT codestream to packed bilevel bytes, dispatching on `/K`:
-/// Group 4 (T.6, `K < 0`) here, Group 3 (T.4, `K >= 0`) in [`decode_g3`].
-///
-/// Returns `Err` only when zero usable rows could be produced (genuinely
-/// undecodable) — the caller may then fall back.
-/// `BlackIs1` is NOT applied here; the caller owns that inversion.
 pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
     let width = params.columns as u16;
     if width == 0 {
         return Err(Error::Decode("CCITT decode requires /Columns".to_string()));
     }
     if !params.is_group_4() {
-        // Group 3: K == 0 is pure 1-D (Modified Huffman); K > 0 is mixed 1-D/2-D.
         return decode_g3(data, params);
     }
 
     let bytes_per_row = (width as usize).div_ceil(8);
     let mut reader = BitReader::new(data);
-    let mut reference = transition_buffer(width)?; // imaginary all-white line above row 0
+    let mut reference = transition_buffer(width)?;
     let mut current = transition_buffer(width)?;
     let mut out = packed_output_buffer(bytes_per_row, params.rows)?;
     let mut decoded_rows = 0usize;
@@ -77,18 +47,13 @@ pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
                 break;
             }
         }
-        // /EncodedByteAlign: each coded row begins on a byte boundary, so skip
-        // the zero fill bits left over from the previous row before reading the
-        // next row's first mode code (pdfium-guarded: if a skipped bit is 1 the
-        // declared alignment is wrong for this stream — disable it rather than
-        // corrupt every subsequent row).
         if byte_align && decoded_rows > 0 {
             byte_align_skip(&mut reader, &mut byte_align);
         }
         if reader.eod() {
             if let Some(h) = params.rows {
                 if decoded_rows < h as usize {
-                    recovered = true; // ran out of data before all rows
+                    recovered = true;
                 }
             }
             break;
@@ -96,7 +61,7 @@ pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
 
         current.clear();
         match decode_row_g4(&mut reader, &reference, width, &mut current) {
-            RowStatus::EndOfBlock => break, // clean EOFB
+            RowStatus::EndOfBlock => break,
             RowStatus::AllocationFailed => {
                 return Err(Error::Decode(
                     "Unable to grow CCITT row transition buffer".to_string(),
@@ -104,7 +69,7 @@ pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
             }
             RowStatus::Error => {
                 if decoded_rows >= 1 {
-                    recovered = true; // keep the rows we have; do NOT blank the page
+                    recovered = true;
                     break;
                 }
                 return Err(Error::Decode(
@@ -119,7 +84,6 @@ pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
         }
     }
 
-    // Pad missing trailing rows with white when the height is known.
     if let Some(h) = params.rows {
         let white_row = transitions_to_bytes::<u16>(&[], width as usize)?;
         while out.len() / bytes_per_row.max(1) < h as usize {
@@ -144,19 +108,12 @@ pub fn decode(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
     })
 }
 
-/// Decode a CCITT **Group 3** (T.4) codestream. `params.k == 0` is pure 1-D
-/// (Modified Huffman); `params.k > 0` is mixed 1-D/2-D where a tag bit after the
-/// line's EOL selects that line's coding (`1` = 1-D, `0` = 2-D-relative). EOL
-/// codes (`000000000001`, absorbing any leading fill bits) delimit lines and are
-/// tolerated whether or not `/EndOfLine` is declared; six consecutive EOLs is the
-/// return-to-control terminator. Shares the run tables, reference-line walk and
-/// recovery contract with the Group 4 path. `BlackIs1` is the caller's to apply.
 fn decode_g3(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
     let width = params.columns as u16;
     let two_dimensional = params.k > 0;
     let bytes_per_row = (width as usize).div_ceil(8);
     let mut reader = BitReader::new(data);
-    let mut reference = transition_buffer(width)?; // imaginary all-white line above row 0
+    let mut reference = transition_buffer(width)?;
     let mut current = transition_buffer(width)?;
     let mut out = packed_output_buffer(bytes_per_row, params.rows)?;
     let mut decoded_rows = 0usize;
@@ -172,7 +129,6 @@ fn decode_g3(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
         if byte_align && decoded_rows > 0 {
             byte_align_skip(&mut reader, &mut byte_align);
         }
-        // Swallow the line's EOL (plus fill); 6+ in a row is RTC = end of page.
         let eols = skip_eols(&mut reader);
         if reader.eod() {
             if let Some(h) = params.rows {
@@ -186,7 +142,6 @@ fn decode_g3(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
             break;
         }
 
-        // Mixed 2-D streams prefix every line with a 1-D/2-D tag bit.
         let one_d = if two_dimensional {
             match reader.peek(1) {
                 Some(b) => {
@@ -214,7 +169,7 @@ fn decode_g3(data: &[u8], params: &CcittParams) -> Result<CcittDecoded> {
             }
             RowStatus::Error => {
                 if decoded_rows >= 1 {
-                    recovered = true; // keep decoded rows; do NOT blank the page
+                    recovered = true;
                     break;
                 }
                 return Err(Error::Decode(
@@ -281,10 +236,6 @@ fn transition_buffer(width: u16) -> Result<Vec<u16>> {
     Ok(transitions)
 }
 
-/// Decode one Group 3 1-D (Modified Huffman) row: runs alternate white→black
-/// from the left edge, each a make-up+terminating MH code. Pushes color-flip
-/// columns (first run white) into `current`, matching the G4 row contract so the
-/// shared `transitions_to_bytes` packs it identically.
 fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) -> RowStatus {
     let mut a0: u16 = 0;
     let mut white = true;
@@ -292,8 +243,6 @@ fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) 
     while a0 < width {
         let run = match read_run(reader, white) {
             Some(v) => v,
-            // The run tables can't read an EOL/EOFB or fill: a clean line ends
-            // here if we already placed a run, otherwise the row is undecodable.
             None => return if any { RowStatus::Ok } else { RowStatus::Error },
         };
         let a1 = match a0.checked_add(run) {
@@ -302,7 +251,7 @@ fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) 
         };
         any = true;
         if a1 >= width {
-            break; // final run reaches the right edge; no trailing flip to push
+            break;
         }
         if !try_push_transition(current, a1) {
             return RowStatus::AllocationFailed;
@@ -313,11 +262,6 @@ fn decode_row_g3_1d(reader: &mut BitReader, width: u16, current: &mut Vec<u16>) 
     RowStatus::Ok
 }
 
-/// Consume a maximal run of EOL codes at the cursor (`>= 11` zero bits — fill
-/// included — followed by a `1`), returning how many were eaten. Leaves the
-/// reader untouched when the next bits are not an EOL; when a trailing fill of
-/// `>= 11` zeros runs into the end of data it is treated as a terminator and
-/// the reader is left at EOD.
 fn skip_eols(reader: &mut BitReader) -> usize {
     let mut count = 0usize;
     loop {
@@ -329,29 +273,24 @@ fn skip_eols(reader: &mut BitReader) -> usize {
                     reader.consume(1);
                     zeros += 1;
                 }
-                Some(_) => break, // the terminating 1 bit of an EOL
+                Some(_) => break,
                 None => {
-                    // Ran out of data inside the zero run.
                     if zeros < 11 {
-                        reader.bit = save; // not an EOL — leave the cursor put
+                        reader.bit = save;
                     }
                     return count;
                 }
             }
         }
         if zeros >= 11 {
-            reader.consume(1); // eat the EOL's terminating 1
+            reader.consume(1);
             count += 1;
         } else {
-            reader.bit = save; // a short zero run is real code, not an EOL
+            reader.bit = save;
             return count;
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Bit reader (MSB-first over a byte slice)
-// ---------------------------------------------------------------------------
 
 struct BitReader<'a> {
     data: &'a [u8],
@@ -363,7 +302,6 @@ impl<'a> BitReader<'a> {
         BitReader { data, bit: 0 }
     }
 
-    /// Peek the next `n` bits (≤16) MSB-first, or `None` if fewer remain.
     fn peek(&self, n: u8) -> Option<u16> {
         if n == 0 {
             return Some(0);
@@ -393,8 +331,6 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// Skip zero fill to the next byte boundary; disable byte-align if a non-zero
-/// fill bit shows the flag is mis-declared for this stream (pdfium behavior).
 fn byte_align_skip(reader: &mut BitReader, active: &mut bool) {
     if !*active {
         return;
@@ -404,8 +340,6 @@ fn byte_align_skip(reader: &mut BitReader, active: &mut bool) {
         match reader.peek(1) {
             Some(0) => reader.consume(1),
             Some(_) => {
-                // A 1 in the fill region: the /EncodedByteAlign flag is wrong
-                // for this stream — disable it rather than corrupt later rows.
                 *active = false;
                 return;
             }
@@ -413,10 +347,6 @@ fn byte_align_skip(reader: &mut BitReader, active: &mut bool) {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Mode + run-length code decoding
-// ---------------------------------------------------------------------------
 
 #[derive(Copy, Clone)]
 enum Mode {
@@ -427,8 +357,6 @@ enum Mode {
     Eof,
 }
 
-/// T.6 2D mode prefix codes (prefix-free, shortest first). Verified against
-/// ITU-T T.6 and the `fax` crate tables.
 static MODE_CODES: &[(u8, u16, Mode)] = &[
     (1, 0b1, Mode::Vertical(0)),
     (3, 0b001, Mode::Horizontal),
@@ -453,8 +381,6 @@ fn read_mode(reader: &mut BitReader) -> Option<Mode> {
     None
 }
 
-/// Read one Modified-Huffman run length for the given color (accumulating
-/// make-up codes until a terminating code `< 64`).
 fn read_run(reader: &mut BitReader, white: bool) -> Option<u16> {
     let table = if white { WHITE_CODES } else { BLACK_CODES };
     let mut sum: u16 = 0;
@@ -475,14 +401,6 @@ fn read_run(reader: &mut BitReader, white: bool) -> Option<u16> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Reference-line changing-element walk (ported from the verified `fax` crate)
-// ---------------------------------------------------------------------------
-
-/// `edges[k]` is a color flip on the reference line; the run before `edges[0]`
-/// is white, so `edges[k]` starts black when `k` is even, white when odd.
-/// Find the first reference edge right of `start` whose run color is `want_black`
-/// (the color opposite the current coding color). Advances `pos` past it.
 fn next_color(
     edges: &[u16],
     pos: &mut usize,
@@ -549,18 +467,15 @@ fn try_push_transition(transitions: &mut Vec<u16>, position: u16) -> bool {
     true
 }
 
-/// Decode one G4 (T.6) row relative to `reference`, pushing color-flip column
-/// positions (first run white) into `current`. Ported from the verified `fax`
-/// crate `Group4Decoder::advance`.
 fn decode_row_g4(
     reader: &mut BitReader,
     reference: &[u16],
     width: u16,
     current: &mut Vec<u16>,
 ) -> RowStatus {
-    let mut pos = 0usize; // cursor over reference edges
+    let mut pos = 0usize;
     let mut a0: u16 = 0;
-    let mut black = false; // current coding color (start white)
+    let mut black = false;
     let mut start_of_row = true;
 
     loop {
@@ -583,7 +498,7 @@ fn decode_row_g4(
                 let b1 = next_color(reference, &mut pos, a0, !black, start_of_row).unwrap_or(width);
                 let a1i = b1 as i32 + delta as i32;
                 if a1i < 0 || a1i > width as i32 {
-                    break; // malformed → end the line, keep what we have
+                    break;
                 }
                 let a1 = a1i as u16;
                 if a1 < width && !try_push_transition(current, a1) {
@@ -633,11 +548,6 @@ fn decode_row_g4(
     }
     RowStatus::Ok
 }
-
-// ---------------------------------------------------------------------------
-// Modified-Huffman run tables (generated from ITU-T T.4, verified prefix-free).
-// (len_bits, code, run_length); make-up codes have run >= 64.
-// ---------------------------------------------------------------------------
 
 #[rustfmt::skip]
 static WHITE_CODES: &[(u8, u16, u16)] = &[

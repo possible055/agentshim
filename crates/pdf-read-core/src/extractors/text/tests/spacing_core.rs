@@ -6,20 +6,17 @@ fn test_default() {
     assert_eq!(extractor.char_count(), 0);
 }
 
-/// Test unified space decision: Boundary space already present
 #[test]
 fn test_space_decision_boundary_space() {
     let config = SpanMergingConfig::default();
     let fonts = std::collections::HashMap::new();
 
-    // Preceding text ends with space
     let decision = should_insert_space(
         "word ", "next", 0.0, 12.0, "TestFont", &fonts, false, &config, None, None, 12.0, 12.0,
     );
     assert!(!decision.insert_space);
     assert_eq!(decision.source, SpaceSource::AlreadyPresent);
 
-    // Following text starts with space
     let decision = should_insert_space(
         "word", " next", 0.0, 12.0, "TestFont", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -27,19 +24,11 @@ fn test_space_decision_boundary_space() {
     assert_eq!(decision.source, SpaceSource::AlreadyPresent);
 }
 
-/// Regression test for issue flagged in PR #281 review:
-/// a long number emitted as multiple digit-only spans with a kerning-sized
-/// positive gap must NOT have a space inserted between the digits (would
-/// turn "123456" into "123 456"). Adjacent table cell digit values with a
-/// larger gap must still be separated.
 #[test]
 fn test_space_decision_digit_digit_gap_threshold() {
     let config = SpanMergingConfig::default();
     let fonts = std::collections::HashMap::new();
 
-    // Kerning-sized gap (0.3pt) between digit spans — must NOT insert.
-    // For 12pt font with no font-info fallback, geometric_threshold is
-    // typically around 1.5pt, so half of that is 0.75pt.
     let kerning = should_insert_space(
         "123", "456", 0.3, 12.0, "TestFont", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -49,8 +38,6 @@ fn test_space_decision_digit_digit_gap_threshold() {
         kerning
     );
 
-    // Larger gap (2pt) between digit spans — adjacent table cell values,
-    // must still insert a space.
     let table_cells = should_insert_space(
         "123", "456", 2.0, 12.0, "TestFont", &fonts, false, &config, None, None, 12.0, 12.0,
     );
@@ -61,11 +48,6 @@ fn test_space_decision_digit_digit_gap_threshold() {
     );
 }
 
-/// Test split boundary merging with space insertion
-///
-/// When split_boundary_before=true, it indicates the span is part of a boundary
-/// that was previously split (e.g., from CamelCase fusion like "theGeneral").
-/// These spans should be merged WITH a space to preserve word separation.
 #[test]
 fn test_split_boundary_merges_with_space() {
     let spans = vec![
@@ -120,7 +102,7 @@ fn test_split_boundary_merges_with_space() {
             mcid: None,
             mcid_scope: None,
             sequence: 1,
-            split_boundary_before: true, // Marks this as part of a split boundary
+            split_boundary_before: true,
             offset_semantic: false,
             primary_detected: false,
             is_italic: false,
@@ -137,48 +119,30 @@ fn test_split_boundary_merges_with_space() {
         },
     ];
 
-    // Simulate extraction state
     let mut extractor = TextExtractor::new();
     extractor.spans = spans;
     extractor.merging_config = SpanMergingConfig::default();
 
-    // Merge adjacent spans
     extractor.merge_adjacent_spans();
 
-    // Per PDF Spec ISO 32000-1:2008 Section 9.4.4 and implementation design:
-    // split_boundary_before=true means "merge with a space, never without"
-    // This ensures "length" + "This" becomes "length This" not "lengthThis"
-    // The spans are merged INTO ONE span with space-separated text
     assert_eq!(extractor.spans.len(), 1);
     assert_eq!(extractor.spans[0].text, "the General");
 }
 
-// Removed: test_should_insert_space_heuristic - function doesn't exist in current codebase
-
-/// Test boundary space detection
 #[test]
 fn test_has_boundary_space() {
-    // Preceding text with trailing space
     assert!(has_boundary_space("word ", "next"));
 
-    // Following text with leading space
     assert!(has_boundary_space("word", " next"));
 
-    // Both with space
     assert!(has_boundary_space("word ", " next"));
 
-    // Neither
     assert!(!has_boundary_space("word", "next"));
 
-    // Only whitespace characters count
     assert!(has_boundary_space("word\t", "next"));
     assert!(has_boundary_space("word\n", "next"));
     assert!(has_boundary_space("word", "\tnext"));
 }
-
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: TextExtractionConfig
-// ========================================================================
 
 #[test]
 fn test_text_extraction_config_new_defaults() {
@@ -202,7 +166,7 @@ fn test_text_extraction_config_with_word_margin_ratio() {
     let config = TextExtractionConfig::with_word_margin_ratio(0.15);
     assert_eq!(config.word_margin_ratio, 0.15);
     assert!(config.use_adaptive_tj_threshold);
-    assert_eq!(config.space_insertion_threshold, -120.0); // fallback
+    assert_eq!(config.space_insertion_threshold, -120.0);
 }
 
 #[test]
@@ -228,10 +192,6 @@ fn test_text_extraction_config_with_profile() {
     let profile = config.profile.unwrap();
     assert_eq!(profile.name, "Academic");
 }
-
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: SpanMergingConfig
-// ========================================================================
 
 #[test]
 fn test_span_merging_config_defaults() {
@@ -286,10 +246,6 @@ fn test_span_merging_config_legacy() {
     assert!(config.adaptive_config.is_none());
 }
 
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: SpaceDecision
-// ========================================================================
-
 #[test]
 fn test_space_decision_insert() {
     let d = SpaceDecision::insert(SpaceSource::TjOffset, 0.95);
@@ -309,14 +265,10 @@ fn test_space_decision_no_space() {
 #[test]
 fn test_space_decision_clamp_confidence() {
     let d = SpaceDecision::insert(SpaceSource::GeometricGap, 1.5);
-    assert_eq!(d.confidence, 1.0); // clamped
+    assert_eq!(d.confidence, 1.0);
     let d2 = SpaceDecision::insert(SpaceSource::GeometricGap, -0.5);
-    assert_eq!(d2.confidence, 0.0); // clamped
+    assert_eq!(d2.confidence, 0.0);
 }
-
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Text operators via execute_operator
-// ========================================================================
 
 #[test]
 fn test_operator_td_positioning() {
@@ -324,33 +276,24 @@ fn test_operator_td_positioning() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // BT, set font, Td to position (100, 700), show "X", ET
     let stream = b"BT /F1 12 Tf 100 700 Td (X) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
     assert_eq!(chars.len(), 1);
     assert_eq!(chars[0].char, 'X');
-    // After Td(100, 700), position should be near (100, 700)
     assert!((chars[0].bbox.x - 100.0).abs() < 2.0);
     assert!((chars[0].bbox.y - 700.0).abs() < 2.0);
 }
 
-/// Issue #254: TD Y offset must be scaled by the text matrix.
-/// Pattern: `/F1 1 Tf 10 0 0 10 72 700 Tm (Line one) Tj 0 -1.3 TD (Line two) Tj`
-/// The Tm sets a 10x scale, so `0 -1.3 TD` should produce a 13pt vertical gap,
-/// not 1.3pt. Both lines must appear in extracted text.
 #[test]
 fn test_issue_254_tm_scale_td_offset() {
     let mut extractor = TextExtractor::new();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Font size 1 with Tm scale 10 — effective font size is 10pt.
-    // TD(0, -1.3) in text space = 13pt in user space.
     let stream = b"BT /F1 1 Tf 10 0 0 10 72 700 Tm (Line one) Tj 0 -1.3 TD (Line two) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
-    // Collect unique text
     let text: String = chars.iter().map(|c| c.char).collect();
     assert!(
         text.contains("Line one"),
@@ -363,7 +306,6 @@ fn test_issue_254_tm_scale_td_offset() {
         text
     );
 
-    // Verify the Y gap is ~13pt (1.3 * 10), not 1.3pt
     let line_one_y = chars.iter().find(|c| c.char == 'L').unwrap().bbox.y;
     let line_two_chars: Vec<_> = chars.iter().filter(|c| c.char == 'L').collect();
     assert!(
@@ -385,7 +327,6 @@ fn test_operator_td_sets_leading() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // TD sets leading = -ty, then positions text
     let stream = b"BT /F1 12 Tf 100 -14 TD (A) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
@@ -399,14 +340,12 @@ fn test_operator_tstar_line_break() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // TL sets leading, then T* moves to next line using leading
     let stream = b"BT /F1 12 Tf 14 TL 100 700 Td (A) Tj T* (B) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
     assert_eq!(chars.len(), 2);
     assert_eq!(chars[0].char, 'A');
     assert_eq!(chars[1].char, 'B');
-    // B should be on a different line (different Y)
     assert!((chars[0].bbox.y - chars[1].bbox.y).abs() > 1.0);
 }
 
@@ -416,7 +355,6 @@ fn test_operator_quote_next_line_show_text() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // ' operator: T* + Tj combined
     let stream = b"BT /F1 12 Tf 14 TL 100 700 Td (A) Tj (B) ' ET";
     let chars = extractor.extract(stream).unwrap();
 
@@ -431,7 +369,6 @@ fn test_operator_double_quote() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // " operator: set word/char spacing, T*, Tj
     let stream = b"BT /F1 12 Tf 14 TL 100 700 Td 1 2 (Hi) \" ET";
     let chars = extractor.extract(stream).unwrap();
 
@@ -463,7 +400,7 @@ fn test_operator_tw_word_spacing() {
     let stream = b"BT /F1 12 Tf 5 Tw 100 700 Td (A B) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
-    assert!(chars.len() >= 3); // A, space, B
+    assert!(chars.len() >= 3);
 }
 
 #[test]
@@ -489,7 +426,6 @@ fn test_operator_tl_leading() {
     let chars = extractor.extract(stream).unwrap();
 
     assert_eq!(chars.len(), 2);
-    // A and B should be 20pt apart vertically (the leading value)
     let y_diff = (chars[0].bbox.y - chars[1].bbox.y).abs();
     assert!(
         y_diff > 10.0,
@@ -504,7 +440,6 @@ fn test_operator_ts_text_rise() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Ts sets text rise (superscript/subscript)
     let stream = b"BT /F1 12 Tf 5 Ts 100 700 Td (X) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
@@ -518,17 +453,12 @@ fn test_operator_tr_render_mode() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Tr sets rendering mode
     let stream = b"BT /F1 12 Tf 1 Tr 100 700 Td (X) Tj ET";
     let chars = extractor.extract(stream).unwrap();
 
     assert_eq!(chars.len(), 1);
     assert_eq!(chars[0].char, 'X');
 }
-
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Color operators
-// ========================================================================
 
 #[test]
 fn test_set_fill_rgb() {

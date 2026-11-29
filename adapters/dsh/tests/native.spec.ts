@@ -39,8 +39,6 @@ async function stageAddon(): Promise<string | undefined> {
 
 const stagedAddon = await stageAddon()
 
-// A missing addon must never be silent: in CI it fails the suite outright, and
-// locally it skips with a loud warning instead of a green run nobody noticed.
 if (stagedAddon === undefined) {
   const message = 'native.spec.ts requires the built addon; run `cargo build -p agentshim-napi` first'
   if (process.env.CI) {
@@ -303,9 +301,6 @@ describe('native addon loading', () => {
       }, controller.signal)
       running.push(engine.spawnPrepared(prepared.handle))
     }
-    // A child writes its marker only after its spawn was admitted, so waiting for both
-    // markers proves both engines draw on the shared host capacity without assuming a
-    // wall-clock delay that slow runners would flake on.
     for (const marker of admissionMarkers) {
       const admittedDeadline = Date.now() + 10_000
       while (true) {
@@ -500,7 +495,6 @@ describe('native addon loading', () => {
     })
     const handle = engine.startBackgroundPrepared(prepared.handle)
 
-    // readOutput drains the live buffer, so the poll accumulates what earlier reads took.
     let partial = handle.readOutput()
     const outputDeadline = Date.now() + 5_000
     while (!partial.includes('x')) {
@@ -531,8 +525,6 @@ describe('native addon loading', () => {
     const marker = join(root, 'marker.txt')
     const prepared = engine.prepareBash({
       command: 'while :; do printf x >> marker.txt; sleep 0.02; done',
-      // The deadline runs from spawn, so it has to outlast shell startup: Git Bash reaches
-      // its first loop iteration far later than the loop cadence suggests.
       timeoutMs: 2_000,
       background: true,
     })
@@ -550,8 +542,6 @@ describe('native addon loading', () => {
     const outcome = await handle.done()
     expect(outcome.status).toBe('timed_out')
     const first = (await stat(marker)).size
-    // The timed-out tree must stop writing: observe the marker instead of
-    // trusting a fixed 150 ms settle pause.
     await waitForCondition(async () => (await stat(marker)).size === first, 5_000, 'the timed-out tree to stop writing')
     await handle.dispose()
     await engine.close()
@@ -571,9 +561,6 @@ describe('native addon loading', () => {
     })
     const handle = engine.startBackgroundPrepared(prepared.handle)
     const done = handle.done()
-    // Deliberately races the 100 ms timeout against cancel; there is no
-    // observable event for "at the same time as the timeout".
-    // sleep-allow: race-window setup
     await sleep(100)
     handle.cancel('race with timeout')
     const close = engine.close()
@@ -672,9 +659,6 @@ describe('native addon loading', () => {
       }
     }
     await worker.terminate()
-    // Negative assertion: the orphan marker must never appear, so the wait has
-    // to outlast the child's 1.5 s write timer — no event can prove absence.
-    // sleep-allow: absence window for the orphan marker
     await sleep(2_000)
     await expect(access(orphanMarker)).rejects.toThrow()
   })
@@ -721,9 +705,6 @@ describe('native addon loading', () => {
       }
     }
     await worker.terminate()
-    // Negative assertion: the orphan marker must never appear, so the wait has
-    // to outlast the child's 1.5 s write timer — no event can prove absence.
-    // sleep-allow: absence window for the orphan marker
     await sleep(2_000)
     await expect(access(orphanMarker)).rejects.toThrow()
   })

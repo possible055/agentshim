@@ -76,8 +76,6 @@ struct PlatformFingerprint {
     file_index: u64,
     length: u64,
     last_write_time: i64,
-    // Renaming a file leaves its index, size, and write time alone while updating the
-    // change time, so this is what lets a same-handle fingerprint notice a rename.
     change_time: i64,
 }
 
@@ -88,9 +86,6 @@ struct PlatformFingerprint {
     modified: Option<std::time::SystemTime>,
 }
 
-/// FNV-1a. Chosen over `DefaultHasher` because the token has to mean the same thing in
-/// a later process, and `DefaultHasher`'s output is explicitly not guaranteed stable
-/// across toolchain releases. This is a mix-up guard, not a security digest.
 fn stable_hash(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in bytes {
@@ -101,12 +96,6 @@ fn stable_hash(bytes: &[u8]) -> u64 {
 }
 
 impl FileFingerprint {
-    /// Opaque token identifying this exact source version.
-    ///
-    /// Continuation requests carry it back so a source replaced between rounds is
-    /// rejected instead of silently stitching two different documents together. It is
-    /// derived from the same fingerprint the retry logic already trusts, and is
-    /// deliberately a hash so identity and timestamps are not exposed to the caller.
     pub fn source_id(&self) -> String {
         let mut material = Vec::with_capacity(64);
         material.push(u8::from(self.regular));
@@ -163,7 +152,6 @@ impl FileFingerprint {
             return Ok(false);
         }
 
-        // Unlinking an open Unix file updates ctime while leaving the handle's contents stable.
         Ok(
             (self.platform.changed_seconds == current.platform.changed_seconds
                 && self.platform.changed_nanoseconds == current.platform.changed_nanoseconds)
@@ -171,9 +159,6 @@ impl FileFingerprint {
         )
     }
 
-    /// True when the open file has been unlinked. Unix keeps such a handle's contents
-    /// stable, so a read that captured its state before the unlink is still a coherent
-    /// version even though the path is gone.
     #[cfg(unix)]
     pub(crate) fn unlinked(&self) -> bool {
         self.platform.nlink == 0
@@ -238,9 +223,6 @@ impl FileFingerprint {
         let basic: FILE_BASIC_INFO = query_file_information(handle, FileBasicInfo)?;
         Ok(Self {
             regular: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0,
-            // State fingerprints carry no identity: grep compares them against the open
-            // handle only, and the bench-only pathname-reopen policy reopens with
-            // `from_file` when it needs identity.
             platform: PlatformFingerprint {
                 volume: 0,
                 file_index: 0,
@@ -278,8 +260,10 @@ fn query_by_handle(
     let mut info = <windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION>::default();
     #[cfg(feature = "bench-internals")]
     let started = std::time::Instant::now();
-    // SAFETY: `handle` is borrowed from a live file, and `info` is writable for the
-    // structure `GetFileInformationByHandle` fills.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`handle` is borrowed from a live file, and `info` is writable for the structure `GetFileInformationByHandle` fills."
+    )]
     let succeeded = unsafe { GetFileInformationByHandle(handle, &raw mut info) };
     #[cfg(feature = "bench-internals")]
     record_fingerprint_query(started.elapsed());
@@ -301,8 +285,10 @@ fn query_file_information<T: Default>(
     let size = u32::try_from(std::mem::size_of::<T>()).expect("file information size fits DWORD");
     #[cfg(feature = "bench-internals")]
     let started = std::time::Instant::now();
-    // SAFETY: `handle` is borrowed from a live file, and `value` is writable for the
-    // structure size corresponding to `class` at each call site.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`handle` is borrowed from a live file, and `value` is writable for the structure size corresponding to `class` at each call site."
+    )]
     let succeeded =
         unsafe { GetFileInformationByHandleEx(handle, class, (&raw mut value).cast(), size) };
     #[cfg(feature = "bench-internals")]

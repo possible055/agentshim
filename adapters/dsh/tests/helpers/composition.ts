@@ -19,14 +19,6 @@ import type { JobChunk, JobView } from '@deepseek-ai/dsh-jobs'
 import * as agentshim from '../../src/index.ts'
 import type { Config } from '../../src/index.ts'
 
-// Shared harness for the composition specs. Serialization constraints, previously
-// implicit in `--maxWorkers=1` script flags, are explicit here:
-// - the native addon is staged once per test file and published through
-//   `process.env.AGENTSHIM_DSH_NATIVE_DLL` at module scope, so these specs must
-//   never run with file parallelism (see `fileParallelism: false` in
-//   vitest.config.ts);
-// - plugin activation fails hard when the addon is not built — a missing addon
-//   must fail the suite, never silently skip it.
 
 const builtNativeDll = fileURLToPath(new URL(
   process.platform === 'win32'
@@ -154,13 +146,6 @@ export interface MintedPresetAgent extends MintedAgent {
   readonly standing: Scope
 }
 
-/**
- * Mint an agent in the DSH Web shape: the model-facing tools sit in a standing
- * preset mount that is the agent's scope PARENT, not in the host's global
- * layer. `mintAgent` above builds the TUI/headless shape instead, where those
- * tools are global — a registry read that forgets its viewing scope still
- * resolves them there, so only this topology exercises the scoped lookup.
- */
 export async function mintPresetAgent(
   ctx: Context,
   name: string,

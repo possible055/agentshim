@@ -2,9 +2,6 @@
 required = true
 command = "/absolute/path/to/agentshim"
 args = ["serve", "--client-profile", "codex"]
-# Unrestricted mode (default) allows any absolute read/grep/glob path. To
-# restrict to repository and Codex skill/plugin paths, use:
-# args = ["serve", "--client-profile", "codex", "--read-scope", "normal"]
 supports_parallel_tool_calls = true
 tool_timeout_sec = 600
 enabled_tools = ["read", "grep", "glob", "run_program", "bash", "bash_status"]

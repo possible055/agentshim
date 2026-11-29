@@ -1,20 +1,3 @@
-//! Persist object directory resolution for legacy PPT97 binary files.
-//!
-//! PowerPoint 97 uses incremental ("fast") saves: each save appends new or
-//! changed top-level records to the end of the "PowerPoint Document" stream
-//! and writes a fresh `UserEditAtom` + `PersistDirectoryAtom` recording where
-//! the *current* copy of every persist object now lives. Older, superseded
-//! copies of records (e.g. a `Slide` container from before an edit) are left
-//! behind in the stream — nothing compacts them away.
-//!
-//! A naive sequential scan of the stream from front to back therefore cannot
-//! tell current content from stale, orphaned leftovers: whichever copy
-//! happens to come first wins. Locating the *current* content for a given
-//! slide requires resolving its `persistIdRef` through this directory, built
-//! by walking `CurrentUserAtom.offsetToCurrentEdit` → `UserEditAtom` chain
-//! (via `offsetLastEdit`) → merged `PersistDirectoryAtom` entries, per
-//! [MS-PPT] 2.1.2.
-
 use std::collections::{HashMap, HashSet};
 
 use super::records::{
@@ -22,39 +5,21 @@ use super::records::{
 };
 use super::{PptError, Result};
 
-/// Guards against a corrupted or cyclic `offsetLastEdit` chain.
 const MAX_EDIT_CHAIN_LEN: usize = 4096;
 
-/// Resolves a persist object identifier to its current byte offset within the
-/// "PowerPoint Document" stream.
 #[derive(Debug, Default, Clone)]
 pub struct PersistDirectory {
     offsets: HashMap<u32, u32>,
-    /// Persist ID of the current `DocumentContainer` (`UserEditAtom.docPersistIdRef`).
+
     pub doc_persist_id: u32,
 }
 
 impl PersistDirectory {
-    /// Byte offset of the persist object with the given ID, if known.
     pub fn resolve(&self, persist_id: u32) -> Option<usize> {
         self.offsets.get(&persist_id).map(|&o| o as usize)
     }
 }
 
-/// Build the persist object directory for `stream` (the raw "PowerPoint
-/// Document" bytes).
-///
-/// `current_user` is the raw "Current User" stream, if present; its
-/// `offsetToCurrentEdit` field is the normal, spec-correct way to find the
-/// most recent `UserEditAtom`. When that stream is absent, or its offset
-/// doesn't land on a valid `UserEditAtom`, falls back to a bounded top-level
-/// scan of `stream` for the highest-offset `UserEditAtom` — every save
-/// appends a fresh one at the end, so the highest offset is always the most
-/// recent edit regardless of what the `Current User` stream says.
-///
-/// Returns `None` if no `UserEditAtom` can be found at all (e.g. a minimal
-/// hand-built stream in a test) — callers should fall back to a different
-/// extraction strategy in that case.
 pub fn build(stream: &[u8], current_user: Option<&[u8]>) -> Result<Option<PersistDirectory>> {
     let current_start = current_user
         .and_then(offset_to_current_edit)
@@ -87,8 +52,6 @@ pub fn build(stream: &[u8], current_user: Option<&[u8]>) -> Result<Option<Persis
 
         let entries = persist_directory_entries_at(stream, edit.offset_persist_directory)?
             .ok_or_else(|| PptError::Corrupted("invalid persist directory".to_owned()))?;
-        // Visiting newest-edit-first: only fill in IDs not already known,
-        // so an older edit's entry never overwrites a newer one.
         for (id, off) in entries {
             crate::budget::charge_ppt_item("office_ppt_persist_entries")
                 .map_err(map_budget_error)?;
@@ -120,11 +83,6 @@ struct UserEditAtom {
     doc_persist_id_ref: u32,
 }
 
-/// Parse a `UserEditAtom` ([MS-PPT] 2.3.3) at an absolute offset in `stream`.
-///
-/// Body layout: `lastSlideIdRef`(4)@0, packed version fields(4)@4,
-/// `offsetLastEdit`(4)@8, `offsetPersistDirectory`(4)@12,
-/// `docPersistIdRef`(4)@16, `persistIdSeed`(4)@20, `lastView`+`unused`(4)@24.
 fn user_edit_atom_at(stream: &[u8], offset: usize) -> Option<UserEditAtom> {
     let header_bytes = stream.get(offset..offset + 8)?;
     let header = RecordHeader::parse(header_bytes).ok()?;
@@ -146,8 +104,6 @@ fn user_edit_atom_at(stream: &[u8], offset: usize) -> Option<UserEditAtom> {
     })
 }
 
-/// Parse a `CurrentUserAtom` ([MS-PPT] 2.3.2) `offsetToCurrentEdit` field
-/// (body offset 8, 4 bytes) from the raw "Current User" stream.
 fn offset_to_current_edit(current_user: &[u8]) -> Option<usize> {
     let header = RecordHeader::parse(current_user.get(0..8)?).ok()?;
     if header.rec_type != RT_CURRENT_USER_ATOM || header.is_container() {
@@ -158,12 +114,6 @@ fn offset_to_current_edit(current_user: &[u8]) -> Option<usize> {
     Some(u32::from_le_bytes([field[0], field[1], field[2], field[3]]) as usize)
 }
 
-/// Parse a `PersistDirectoryAtom` ([MS-PPT] 2.3.4/2.3.5) at an absolute
-/// offset in `stream`, returning `(persistId, streamOffset)` pairs.
-///
-/// Each `PersistDirectoryEntry` is a 4-byte header (`persistId` in the low 20
-/// bits, `cPersist` count in the high 12 bits) followed by `cPersist` 4-byte
-/// stream offsets for sequential persist IDs starting at `persistId`.
 fn persist_directory_entries_at(stream: &[u8], offset: u32) -> Result<Option<Vec<(u32, u32)>>> {
     let offset = offset as usize;
     let Some(header_bytes) = stream.get(offset..offset.saturating_add(8)) else {
@@ -214,13 +164,6 @@ fn persist_directory_entries_at(stream: &[u8], offset: u32) -> Result<Option<Vec
     Ok(Some(entries))
 }
 
-/// Bounded top-level scan for the highest-offset `UserEditAtom` in `stream`.
-///
-/// `UserEditAtom`s only ever appear at the top level of the stream (never
-/// nested inside another container), so a single-level, non-recursive walk
-/// is sufficient — and safe even when some unrelated top-level record has a
-/// corrupted/oversized length, since `RecordIter` bounds each record by its
-/// own declared length rather than by successfully parsing its contents.
 fn find_latest_user_edit_atom(stream: &[u8]) -> Result<Option<usize>> {
     let mut latest = None;
     for rec in RecordIter::new(stream) {

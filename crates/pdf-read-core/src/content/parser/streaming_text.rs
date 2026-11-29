@@ -1,7 +1,5 @@
 use super::*;
 
-/// Parse a sub-region of a content stream for text operators.
-/// Used by the pre-scan path to parse only identified text-bearing regions.
 pub(super) fn parse_region_text_only<F>(data: &[u8], handler: &mut F) -> Result<()>
 where
     F: FnMut(Operator) -> Result<()>,

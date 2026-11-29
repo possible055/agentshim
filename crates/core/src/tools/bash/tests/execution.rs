@@ -164,8 +164,6 @@ fn injected_environment_carries_the_probed_locale_and_no_colour_defaults() {
     );
 }
 
-/// `PATH` has to override rather than inject: on Windows the inherited variable may be spelled
-/// `Path`, and an injected duplicate would lose to it.
 #[test]
 fn a_probed_toolchain_path_replaces_the_inherited_one() {
     let plan = bash_environment(
@@ -229,8 +227,6 @@ fn disabled_msys_conversion_is_a_noop_outside_windows() {
     );
 }
 
-/// busybox has no MSYS2 argument rewriting, so the override would be dead weight on the
-/// ash backend even when the caller asks for it.
 #[cfg(windows)]
 #[test]
 fn an_ash_runtime_never_receives_the_msys2_conversion_override() {
@@ -246,9 +242,6 @@ fn an_ash_runtime_never_receives_the_msys2_conversion_override() {
     );
 }
 
-/// The failure this reproduces is a shell that cannot see its own coreutils: on Windows a
-/// `PowerShell` `PATH` carries `Git\cmd` and `Git\mingw64\bin` but not `Git\usr\bin`, so `sleep`,
-/// `grep`, and `sed` all exit 127.
 #[test]
 fn the_shell_can_run_the_utilities_that_ship_beside_it() {
     if !bash_is_available() {

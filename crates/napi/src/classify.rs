@@ -2,10 +2,6 @@ use std::collections::HashSet;
 
 use napi_derive::napi;
 
-/// One runner-failure evidence rule, mirroring the DSH sandbox contract: an
-/// optional exit-code gate, informational lines excluded by case-insensitive
-/// full-line equality, then case-insensitive fatal signatures matched within
-/// each remaining stderr line.
 #[napi(object)]
 #[derive(Clone)]
 pub struct RunnerFailureRule {
@@ -14,9 +10,6 @@ pub struct RunnerFailureRule {
     pub informational_lines: Option<Vec<String>>,
 }
 
-/// Sandbox classification inputs for one confined spawn: the backend's denial
-/// dialect and runner-failure rules, exactly as the official DSH sandbox
-/// service produced them for the wrapped argv.
 #[napi(object)]
 #[derive(Clone)]
 pub struct SandboxAttribution {
@@ -29,8 +22,6 @@ pub(crate) struct Classification {
     pub(crate) runner_failed: bool,
 }
 
-/// `Number.parseInt(exit, 10)` semantics for core exit labels: leading decimal
-/// digits, `None` for anything without them ("signal 9" never passes a gate).
 fn parse_exit(exit: &str) -> Option<u32> {
     let digits: String = exit.chars().take_while(char::is_ascii_digit).collect();
     if digits.is_empty() {
@@ -80,9 +71,6 @@ fn denial(exit: Option<&str>, stderr: &str, signatures: &[String]) -> bool {
         .any(|signature| lowered.contains(&signature.to_lowercase()))
 }
 
-/// Classify one settled spawn against the confinement attribution. `exit` is
-/// `None` when the process never settled (launch failure, timeout); rules
-/// without an exit-code gate may still match the DSH sandbox attribution contract.
 pub(crate) fn classify(
     exit: Option<&str>,
     stderr: &str,

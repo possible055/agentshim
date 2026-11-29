@@ -411,8 +411,6 @@ fn detached_windows_bash_receives_the_disabled_argument_conversion_environment()
     trees.terminate_all();
 }
 
-/// A foreground call owns its whole tree on both platforms: `&` does not buy a process that
-/// outlives the response. `detach` is the supported way to do that.
 #[test]
 fn a_backgrounded_child_does_not_hold_the_foreground_call_open() {
     if !bash_is_available() {
@@ -448,9 +446,6 @@ fn a_backgrounded_child_does_not_hold_the_foreground_call_open() {
     );
 }
 
-/// A failed liveness query is a degraded observation, not an exit report: the roster must
-/// keep the job owner and its capacity booked, because dropping the slot would close the
-/// only handle and kill a tree that may still be running.
 #[test]
 fn a_degraded_liveness_query_keeps_the_owner_and_capacity() {
     if !bash_is_available() {
@@ -583,9 +578,6 @@ fn shutdown_retains_uncertain_pid_from_an_existing_termination_owner() {
     assert_eq!(trees.shutdown_unverified_pids(), [pid]);
 }
 
-/// L2/L3: `begin_shutdown` closes admission, and the spawn-to-commit window re-checks it.
-/// A tree that committed after the shutdown must be rolled back by the caller — terminated
-/// with a bounded, verified wait — never adopted by a roster that has already swept.
 #[test]
 fn shutdown_racing_a_detached_call_rolls_back_the_late_commit() {
     if !bash_is_available() {
@@ -671,9 +663,6 @@ fn a_roster_that_stopped_accepting_rejects_new_detached_admissions() {
     assert_eq!(trees.reserved_count(), 0);
 }
 
-/// Two calls in one instance cannot share an observation pipe: the duplicate is rejected
-/// at reservation time, before the log is opened, and the path is reusable once the
-/// previous owner has finished.
 #[test]
 fn an_active_log_path_is_not_reused_and_frees_when_the_owner_finishes() {
     if !bash_is_available() {

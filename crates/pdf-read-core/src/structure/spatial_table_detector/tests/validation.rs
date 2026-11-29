@@ -2,11 +2,9 @@ use super::*;
 
 #[test]
 fn test_reject_table_with_too_many_empty_cells() {
-    // Build a table with 12 columns but ~80% empty cells — should be rejected.
     use crate::structure::table_extractor::{Table, TableCell, TableRow};
     let col_count = 12;
     let mut rows = Vec::new();
-    // Header row: only 3 of 12 cells have text
     let mut header = TableRow::new(true);
     for c in 0..col_count {
         header.cells.push(TableCell {
@@ -24,7 +22,6 @@ fn test_reject_table_with_too_many_empty_cells() {
         });
     }
     rows.push(header);
-    // 4 data rows: only 2 of 12 cells have text each
     for r in 0..4 {
         let mut row = TableRow::new(false);
         for c in 0..col_count {
@@ -50,7 +47,6 @@ fn test_reject_table_with_too_many_empty_cells() {
         col_count,
         bbox: None,
     };
-    // 5 rows * 12 cols = 60 total, 3 + 4*2 = 11 filled, 49 empty → 81.7% empty
     assert!(
         !is_valid_table(&table),
         "Table with >60% empty cells should be rejected"
@@ -89,12 +85,6 @@ fn test_valid_table_passes_validation() {
     );
 }
 
-/// Product data sheets have label/value rows that look like 2-column
-/// tables to the spatial detector (key text on the left, value on
-/// the right, with faint cell backgrounds). When the right-hand
-/// value wraps, the detector emits a continuation row whose left
-/// cell is empty — the hallmark of this false positive. Such tables
-/// must be rejected so their rows remain in the flow text.
 #[test]
 fn test_narrow_shallow_table_rejected_as_false_positive() {
     use crate::structure::table_extractor::{Table, TableCell, TableRow};
@@ -108,7 +98,6 @@ fn test_narrow_shallow_table_rejected_as_false_positive() {
             "Resistance to cleaning agents",
             "adhered to aluminium, 8 h in solution (0.5% household",
         ),
-        // Wrapping continuation → empty left cell.
         ("", "cleaning agents) at room temperature and 65° C, no"),
     ];
     let mut rows = Vec::new();
@@ -147,9 +136,6 @@ fn test_narrow_shallow_table_rejected_as_false_positive() {
     );
 }
 
-/// A 2-column data table with enough filled rows is a real table
-/// and must continue to pass validation. Pins the threshold so the
-/// narrow-table guard does not regress genuine two-column tables.
 #[test]
 fn test_narrow_deep_table_still_accepted() {
     use crate::structure::table_extractor::{Table, TableCell, TableRow};
@@ -189,10 +175,6 @@ fn test_narrow_deep_table_still_accepted() {
     );
 }
 
-/// A sparse 2-column table with a missing value on the right is a
-/// legitimate pattern (key/value lists, form layouts, "N/A" rows) and
-/// must NOT match the narrow-table false-positive signature, which
-/// targets empty-LEFT / filled-RIGHT continuation rows specifically.
 #[test]
 fn test_narrow_sparse_table_with_missing_right_value_accepted() {
     use crate::structure::table_extractor::{Table, TableCell, TableRow};
@@ -241,8 +223,6 @@ fn test_narrow_sparse_table_with_missing_right_value_accepted() {
 
 #[test]
 fn test_text_only_tables_capped_at_max_columns() {
-    // Build spans that form 8+ columns of text aligned across rows.
-    // detect_tables_from_spans should reject when columns exceed max_table_columns.
     let mut spans = Vec::new();
     let col_xs = [50.0_f32, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0];
     let row_ys = [700.0_f32, 680.0, 660.0, 640.0, 620.0];
@@ -253,8 +233,6 @@ fn test_text_only_tables_capped_at_max_columns() {
         }
     }
 
-    // Use tight tolerance so each X position becomes its own column,
-    // and cap at 6 columns via config.
     let config = TableDetectionConfig {
         column_tolerance: 5.0,
         column_merge_threshold: 8.0,
@@ -272,10 +250,6 @@ fn test_text_only_tables_capped_at_max_columns() {
 
 #[test]
 fn test_extended_grid_when_lines_dont_cross() {
-    // H-lines at y=100 and y=50 spanning full width x=0..500
-    // V-lines at y=300..350 at x=0, x=100, x=200
-    // These lines don't physically cross but should produce
-    // a 1-row x 2-col grid via extended intersections.
     let lines = vec![
         make_h_line(0.0, 100.0, 500.0),
         make_h_line(0.0, 50.0, 500.0),
@@ -284,7 +258,6 @@ fn test_extended_grid_when_lines_dont_cross() {
         make_v_line(200.0, 300.0, 50.0),
     ];
 
-    // Place text in the cells to satisfy min_table_cells.
     let spans = vec![
         create_test_span("A", 30.0, 70.0, 20.0, 10.0),
         create_test_span("B", 130.0, 70.0, 20.0, 10.0),
@@ -313,7 +286,6 @@ fn test_extended_grid_when_lines_dont_cross() {
 
 #[test]
 fn test_merge_vertically_adjacent_tables() {
-    // Two tables with 3 columns each, bboxes separated by 5pt (< ADJACENT_TABLE_MERGE_GAP).
     let table1 = Table {
         rows: vec![TableRow {
             cells: vec![
@@ -386,7 +358,6 @@ fn test_merge_vertically_adjacent_tables() {
         }],
         has_header: false,
         col_count: 3,
-        // Top at 155, so gap = 155 - (100+50) = 5pt
         bbox: Some(Rect::new(0.0, 155.0, 300.0, 50.0)),
     };
 
@@ -431,7 +402,6 @@ fn test_no_merge_when_gap_too_large() {
         }],
         has_header: false,
         col_count: 1,
-        // Top at 200, gap = 200 - 150 = 50pt >> ADJACENT_TABLE_MERGE_GAP
         bbox: Some(Rect::new(0.0, 200.0, 300.0, 50.0)),
     };
 
@@ -444,32 +414,21 @@ fn test_no_merge_when_gap_too_large() {
     );
 }
 
-// ---------------------------------------------------------------
-// Census / W-2 / 1099 table detection tests
-// ---------------------------------------------------------------
-
 #[test]
 fn test_census_h_and_v_in_different_regions() {
-    // Census-style layout: H-lines at y=100, y=50 spanning full width (x=36..576)
-    // V-lines at y=500..550 at positions x=36, 117, 197, 277, 357, 437, 517, 576
-    // The H and V lines DON'T physically cross (different Y regions)
-    // But they should produce a table via extended grid.
     let lines = vec![
-        // H-lines in the lower Y region
-        make_h_line(36.0, 100.0, 540.0), // y=100, x=36..576
-        make_h_line(36.0, 50.0, 540.0),  // y=50, x=36..576
-        // V-lines in a completely different (higher) Y region
-        make_v_line(36.0, 500.0, 50.0),  // x=36, y=500..550
-        make_v_line(117.0, 500.0, 50.0), // x=117
-        make_v_line(197.0, 500.0, 50.0), // x=197
-        make_v_line(277.0, 500.0, 50.0), // x=277
-        make_v_line(357.0, 500.0, 50.0), // x=357
-        make_v_line(437.0, 500.0, 50.0), // x=437
-        make_v_line(517.0, 500.0, 50.0), // x=517
-        make_v_line(576.0, 500.0, 50.0), // x=576
+        make_h_line(36.0, 100.0, 540.0),
+        make_h_line(36.0, 50.0, 540.0),
+        make_v_line(36.0, 500.0, 50.0),
+        make_v_line(117.0, 500.0, 50.0),
+        make_v_line(197.0, 500.0, 50.0),
+        make_v_line(277.0, 500.0, 50.0),
+        make_v_line(357.0, 500.0, 50.0),
+        make_v_line(437.0, 500.0, 50.0),
+        make_v_line(517.0, 500.0, 50.0),
+        make_v_line(576.0, 500.0, 50.0),
     ];
 
-    // Place text spans in the cells (between the H-lines).
     let spans = vec![
         create_test_span("A", 60.0, 70.0, 20.0, 10.0),
         create_test_span("B", 140.0, 70.0, 20.0, 10.0),
@@ -494,7 +453,6 @@ fn test_census_h_and_v_in_different_regions() {
         "Census layout with H/V in different Y regions should produce at least 1 table"
     );
     let table = &tables[0];
-    // Should have ~7 columns (8 V-lines = 7 column spans) and 1 row (2 H-lines = 1 row)
     assert!(
         table.col_count >= 5,
         "Census table should have at least 5 columns, got {}",
@@ -504,19 +462,12 @@ fn test_census_h_and_v_in_different_regions() {
 
 #[test]
 fn test_w2_grid_not_fragmented() {
-    // W-2 style: V-lines at x=100,200,300 spanning y=100..700 (full form)
-    // V-lines at x=350,450 spanning y=300..500 (sub-section only)
-    // H-lines at y=100,200,300,400,500,600,700
-    // Should produce 1 table (or a few that merge), not 5+ fragments.
     let lines = vec![
-        // Full-height V-lines
-        make_v_line(100.0, 100.0, 600.0), // x=100, y=100..700
-        make_v_line(200.0, 100.0, 600.0), // x=200, y=100..700
-        make_v_line(300.0, 100.0, 600.0), // x=300, y=100..700
-        // Sub-section V-lines
-        make_v_line(350.0, 300.0, 200.0), // x=350, y=300..500
-        make_v_line(450.0, 300.0, 200.0), // x=450, y=300..500
-        // H-lines across full width
+        make_v_line(100.0, 100.0, 600.0),
+        make_v_line(200.0, 100.0, 600.0),
+        make_v_line(300.0, 100.0, 600.0),
+        make_v_line(350.0, 300.0, 200.0),
+        make_v_line(450.0, 300.0, 200.0),
         make_h_line(100.0, 100.0, 350.0),
         make_h_line(100.0, 200.0, 350.0),
         make_h_line(100.0, 300.0, 350.0),
@@ -526,7 +477,6 @@ fn test_w2_grid_not_fragmented() {
         make_h_line(100.0, 700.0, 350.0),
     ];
 
-    // Place text in cells
     let spans = vec![
         create_test_span("R1C1", 120.0, 150.0, 30.0, 10.0),
         create_test_span("R1C2", 220.0, 150.0, 30.0, 10.0),
@@ -556,7 +506,6 @@ fn test_w2_grid_not_fragmented() {
         "W-2 grid should produce at most 2 tables (not fragmented into {})",
         tables.len()
     );
-    // The total row count across all tables should be reasonable (not duplicated).
     let total_filled: usize = tables
         .iter()
         .flat_map(|t| &t.rows)
@@ -572,33 +521,24 @@ fn test_w2_grid_not_fragmented() {
 
 #[test]
 fn test_invoice_still_separate_tables() {
-    // Invoice layout with header + main table:
-    // Header V-lines at x=410,535 spanning y=71..143
-    // Main table V-lines at x=22,103,490,541,589 spanning y=150..553
-    // H-lines shared near y=150 (header at y=83,142; main at y=150,553)
-    // Should produce 2 separate tables (header + main), not 1 merged.
     let lines = vec![
-        // Header table
-        make_h_line(410.0, 83.0, 125.0),  // y=83
-        make_h_line(410.0, 142.0, 125.0), // y=142
-        make_v_line(410.0, 71.0, 72.0),   // x=410, y=71..143
-        make_v_line(535.0, 71.0, 72.0),   // x=535, y=71..143
-        // Main table
-        make_h_line(22.0, 150.0, 567.0),  // y=150
-        make_h_line(22.0, 553.0, 567.0),  // y=553
-        make_v_line(22.0, 150.0, 403.0),  // x=22, y=150..553
-        make_v_line(103.0, 150.0, 403.0), // x=103, y=150..553
-        make_v_line(490.0, 150.0, 403.0), // x=490, y=150..553
-        make_v_line(541.0, 150.0, 403.0), // x=541, y=150..553
-        make_v_line(589.0, 150.0, 403.0), // x=589, y=150..553
+        make_h_line(410.0, 83.0, 125.0),
+        make_h_line(410.0, 142.0, 125.0),
+        make_v_line(410.0, 71.0, 72.0),
+        make_v_line(535.0, 71.0, 72.0),
+        make_h_line(22.0, 150.0, 567.0),
+        make_h_line(22.0, 553.0, 567.0),
+        make_v_line(22.0, 150.0, 403.0),
+        make_v_line(103.0, 150.0, 403.0),
+        make_v_line(490.0, 150.0, 403.0),
+        make_v_line(541.0, 150.0, 403.0),
+        make_v_line(589.0, 150.0, 403.0),
     ];
 
-    // Spans in header
     let mut spans = vec![
         create_test_span("Balance Due", 420.0, 100.0, 80.0, 10.0),
         create_test_span("$500.00", 420.0, 120.0, 60.0, 10.0),
     ];
-    // Spans in main table
     for i in 0..6 {
         let y = 160.0 + i as f32 * 60.0;
         spans.push(create_test_span("Date", 30.0, y, 40.0, 10.0));

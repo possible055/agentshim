@@ -198,7 +198,10 @@ fn unix_timeout_terminates_descendant_process_group() {
         .trim()
         .parse::<i32>()
         .expect("pid integer");
-    // Safety: signal 0 only checks for the PID's existence; no signal is delivered.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "signal 0 only checks for the PID's existence; no signal is delivered."
+    )]
     let result = unsafe { libc::kill(pid, 0) };
     assert_eq!(result, -1);
     assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
@@ -246,9 +249,10 @@ fn unix_session_escape_parent_fixture() {
         ])
         .env("AGENTSHIM_SESSION_ESCAPE_FIXTURE", "helper")
         .env("AGENTSHIM_SESSION_ESCAPE_PID_FILE", &pid_file);
-    // Safety: `pre_exec` runs the closure between `fork` and `exec`, so it may
-    // only call async-signal-safe functions; `setsid` is, and the closure
-    // performs no allocation.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pre_exec` runs the closure between `fork` and `exec`, so it may only call async-signal-safe functions; `setsid` is, and the closure performs no allocation."
+    )]
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -319,8 +323,13 @@ fn unix_session_escape_does_not_detach_pipe_workers() {
         .trim()
         .parse::<i32>()
         .expect("numeric helper PID");
-    // SAFETY: The fixture owns this PID and always terminates it before asserting.
-    unsafe { libc::kill(helper_pid, libc::SIGKILL) };
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "The fixture owns this PID and always terminates it before asserting."
+    )]
+    unsafe {
+        libc::kill(helper_pid, libc::SIGKILL)
+    };
     let cleanup_deadline = std::time::Instant::now() + Duration::from_secs(2);
     while process::active_pipe_workers_for_tests() != 0
         && std::time::Instant::now() < cleanup_deadline

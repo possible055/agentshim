@@ -438,11 +438,6 @@ pub struct LogStatus {
     pub dropped: u64,
 }
 
-/// Inspect the configured diagnostic log directory without modifying it.
-///
-/// # Errors
-///
-/// Returns configuration, directory, or JSON parsing errors encountered during inspection.
 pub fn status(config: &DiagnosticsConfig) -> io::Result<LogStatus> {
     let logs = list_logs(&config.directory)?;
     let mut dropped = 0_u64;
@@ -466,11 +461,6 @@ pub fn status(config: &DiagnosticsConfig) -> io::Result<LogStatus> {
     })
 }
 
-/// Apply retention and capacity limits while preserving today's active logs.
-///
-/// # Errors
-///
-/// Returns an I/O error when maintenance is busy or a selected old file cannot be removed.
 pub fn purge(config: &DiagnosticsConfig) -> io::Result<PurgeReport> {
     prepare_directory(&config.directory)?;
     let lock = open_private_append(&config.directory.join(".maintenance.lock"))?;

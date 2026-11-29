@@ -1,9 +1,6 @@
 use super::*;
 
 impl PageRenderer {
-    /// Returns `true` when the font currently selected in `gs` is a Type 3
-    /// font. Type 3 glyphs are user-defined content streams, rendered by
-    /// [`Self::render_type3_text`] rather than the outline rasteriser.
     pub(super) fn current_font_is_type3(&self, gs: &GraphicsState) -> bool {
         gs.font_name
             .as_deref()
@@ -12,10 +9,6 @@ impl PageRenderer {
             .unwrap_or(false)
     }
 
-    /// Render a Type 3 `TJ` array: each string element paints glyphs and each
-    /// numeric element shifts the cursor by `-offset/1000 × Tfs` along the
-    /// writing axis. Returns the total text-space advance; the caller applies
-    /// it once via `advance_text_matrix`.
     pub(super) fn render_type3_tj_array(
         &mut self,
         pixmap: &mut Pixmap,
@@ -27,8 +20,6 @@ impl PageRenderer {
         resources: &Object,
     ) -> Result<f32> {
         use crate::content::operators::TextElement;
-        // A local graphics-state copy tracks the cursor across elements; the
-        // real text matrix is advanced once by the caller with the returned sum.
         let mut gs_local = gs.clone();
         let mut total = 0.0f32;
         for element in array {
@@ -56,11 +47,6 @@ impl PageRenderer {
         Ok(total)
     }
 
-    /// Render one Type 3 text string. For each byte code the glyph name is
-    /// resolved through the font's `/Encoding` `/Differences`, its `/CharProcs`
-    /// content stream is executed under `FontMatrix × text-space × CTM`
-    /// (ISO 32000-1 §9.6.5) using the font's own `/Resources`, and the cursor
-    /// is advanced by the glyph width. Returns the total text-space advance.
     pub(super) fn render_type3_text(
         &mut self,
         pixmap: &mut Pixmap,
@@ -80,12 +66,8 @@ impl PageRenderer {
             None => return Ok(0.0),
         };
 
-        // Total advance for the whole string. Computed up front so it is
-        // applied even when individual glyph descriptions are missing, and
-        // shared with the outline text path for a consistent cursor.
         let string_advance = self.text_rasterizer.measure_text(text, gs, &self.fonts);
 
-        // Resolve the raw Type 3 font dictionary from the resource tree.
         let font_dict_obj = resources
             .as_dict()
             .and_then(|rd| rd.get("Font"))
@@ -97,10 +79,8 @@ impl PageRenderer {
             None => return Ok(string_advance),
         };
 
-        // Glyph-space → text-space FontMatrix (default 1/1000 em, Type 1-like).
         let font_matrix = type3_font_matrix(font_dict);
 
-        // /CharProcs (glyph name → content stream).
         let char_procs_obj = font_dict
             .get("CharProcs")
             .and_then(|o| doc.resolve_object(o).ok());
@@ -109,13 +89,11 @@ impl PageRenderer {
             None => return Ok(string_advance),
         };
 
-        // The font's own /Resources, falling back to the page/form resources.
         let font_resources = font_dict
             .get("Resources")
             .and_then(|o| doc.resolve_object(o).ok())
             .unwrap_or_else(|| resources.clone());
 
-        // combined_base = base · CTM · Tm  (user→device · text matrix).
         let transform = combine_transforms(base_transform, &gs.ctm);
         let tm = &gs.text_matrix;
         let combined_base =
@@ -123,12 +101,8 @@ impl PageRenderer {
 
         let font_size = gs.font_size;
         let h_scale = gs.horizontal_scaling / 100.0;
-        // Glyphs are suppressed for the invisible / clip-only render modes.
         let paint_glyphs = gs.render_mode != 3 && gs.render_mode != 7;
 
-        // Load the Type 3 font's own resources into the font / colour-space
-        // caches for the duration of the glyph descriptions (mirrors the Form
-        // XObject path so CharProcs that reference fonts / XObjects resolve).
         let saved_fonts = self.fonts.clone();
         let saved_color_spaces = self.color_spaces.clone();
         let _ = self.load_resources(doc, &font_resources);
@@ -141,10 +115,6 @@ impl PageRenderer {
                 if let Some(name) = font_info.diff_glyph_names.get(&code) {
                     if let Some(stream) = char_procs.get(name) {
                         if let Some(data) = decode_type3_charproc(doc, stream) {
-                            // Glyph placement: combined_base · translate(cursor)
-                            // · scale(Tfs) · FontMatrix. The cursor is the
-                            // un-scaled x position with Th applied at placement,
-                            // matching the outline text path.
                             let px = x_cursor * h_scale;
                             let glyph_transform = combined_base
                                 .pre_translate(px, gs.text_rise)
@@ -175,11 +145,6 @@ impl PageRenderer {
         Ok(string_advance)
     }
 
-    /// Execute a single Type 3 glyph description under `glyph_transform`. The
-    /// first glyph operator selects the colour model: `d1` marks a stencil
-    /// painted with the current fill colour (all colour operators inside are
-    /// ignored), while `d0` lets the glyph set its own colours (ISO 32000-1
-    /// §9.6.5.2). Malformed streams and over-deep recursion are skipped.
     pub(super) fn render_type3_glyph(
         &mut self,
         pixmap: &mut Pixmap,
@@ -195,11 +160,9 @@ impl PageRenderer {
         }
         let operators = match parse_content_stream(data) {
             Ok(ops) => ops,
-            Err(_) => return Ok(()), // malformed glyph — skip, width already applied
+            Err(_) => return Ok(()),
         };
 
-        // Detect the d0 / d1 metric operator (parsed as `Other`). `d1` locks
-        // the fill colour; `d0` leaves the glyph free to set its own colours.
         let is_d1 = operators
             .iter()
             .find_map(|op| match op {

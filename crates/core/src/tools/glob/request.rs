@@ -41,7 +41,6 @@ pub enum GlobTraversal {
     ParallelBatched,
 }
 
-/// Filesystem entry kind returned by glob.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GlobEntryType {
@@ -64,11 +63,6 @@ pub struct GlobRequest {
 }
 
 impl GlobRequest {
-    /// Validate scalar request constraints before traversal.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for empty/NUL values or a limit outside 1..=1,000.
     pub fn validate(&self) -> Result<(), GlobError> {
         self.pattern.validate().map_err(GlobError::Validation)?;
         if self.path.as_deref().is_some_and(|path| path.contains('\0')) {
@@ -120,11 +114,6 @@ pub enum GlobError {
     Io(#[from] io::Error),
 }
 
-/// Find logical-root-relative pattern matches with deterministic Top-K pagination.
-///
-/// # Errors
-///
-/// Returns validation, traversal, match-limit, memory, cancellation, or output errors.
 #[cfg(any(test, feature = "bench-internals"))]
 pub fn execute(
     access: &Arc<FileAccess>,
@@ -194,12 +183,6 @@ fn execute_inner(
 }
 
 #[cfg(any(test, feature = "bench-internals"))]
-/// Execute glob with an explicit traversal strategy for tests and benchmarks.
-///
-/// # Errors
-///
-/// Returns the same validation, path, traversal, cancellation, and formatting
-/// errors as the production glob path.
 pub fn execute_with_traversal(
     access: &Arc<FileAccess>,
     request: &GlobRequest,
@@ -223,12 +206,6 @@ pub fn execute_with_traversal(
 }
 
 #[cfg(any(test, feature = "bench-internals"))]
-/// Execute glob with an explicit traversal strategy and output budget for tests.
-///
-/// # Errors
-///
-/// Returns the same validation, path, traversal, cancellation, and formatting
-/// errors as [`execute_with_traversal`].
 pub fn execute_with_traversal_and_budget(
     access: &Arc<FileAccess>,
     request: &GlobRequest,
@@ -253,12 +230,6 @@ pub fn execute_with_traversal_and_budget(
 }
 
 #[cfg(feature = "bench-internals")]
-/// Execute one explicitly selected glob traversal and return stage timings.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, cancellation, and output errors as
-/// [`execute_with_traversal`].
 pub fn execute_profiled_with_traversal(
     access: &Arc<FileAccess>,
     request: &GlobRequest,

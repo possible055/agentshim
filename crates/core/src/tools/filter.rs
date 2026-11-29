@@ -9,9 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::path::ResolvedPath;
 
-/// Maximum number of scalar or negated glob rules accepted by one request.
 pub const MAX_GLOB_PATTERNS: usize = 32;
-/// Maximum Unicode scalar length of one glob rule.
+
 pub const MAX_GLOB_PATTERN_CHARS: usize = 1_024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -40,11 +39,6 @@ impl GlobPatterns {
         self.as_slice().first().map(String::as_str)
     }
 
-    /// Validate pattern syntax across single or multiple patterns.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if any pattern is empty, contains NUL, or is a bare `!`.
     pub fn validate(&self) -> Result<(), String> {
         let slice = self.as_slice();
         if slice.is_empty() {
@@ -106,11 +100,6 @@ pub struct CompiledGlobFilter {
 }
 
 impl CompiledGlobFilter {
-    /// Compile scalar or array glob patterns into a multi-rule filter.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if validation fails or any pattern syntax is invalid.
     pub fn compile(patterns: &GlobPatterns) -> Result<Self, String> {
         patterns.validate()?;
         let mut positive_rules = Vec::new();
@@ -234,11 +223,6 @@ pub fn literal_path_prefix(pattern: &str) -> Option<PathBuf> {
     (!prefix.as_os_str().is_empty()).then_some(prefix)
 }
 
-/// Compile an optional file type filter name (e.g. `rust`, `python`, `ts`).
-///
-/// # Errors
-///
-/// Returns an error if the type name is not recognized by the `ignore` type catalog.
 pub fn build_type_filter(file_type: Option<&str>) -> Result<Option<Types>, String> {
     let Some(file_type) = file_type else {
         return Ok(None);

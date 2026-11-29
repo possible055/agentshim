@@ -34,8 +34,6 @@ fn pdf_image_read_returns_an_image_content_block_over_real_stdio() {
     session.close();
 }
 
-/// `pdf_image_required` is not retryable with the same parameters, so the parameters that
-/// would work have to travel with the error rather than only in its message.
 #[test]
 fn pdf_image_required_carries_structured_retry_parameters_over_real_stdio() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -61,8 +59,6 @@ fn pdf_image_required_carries_structured_retry_parameters_over_real_stdio() {
     session.close();
 }
 
-/// Every successful PDF response reports the token a continuation must replay, not only
-/// the offset-based single-page resume.
 #[test]
 fn pdf_text_read_reports_its_source_id_over_real_stdio() {
     let fixture = tempfile::tempdir().expect("fixture");

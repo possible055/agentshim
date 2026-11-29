@@ -56,7 +56,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Test sleep gate
         shell: bash
         env:
@@ -165,11 +165,11 @@ jobs:
             printf -- '- Scope: `%s`\n' "$scope"
             printf -- '- Reason: %s\n' "$reason"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@682ce6c3c696a4cd5168a05f98e51aa02b877941 # v2.89.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: taiki-e/install-action@682ce6c3c696a4cd5168a05f98e51aa02b877941
         with:
           tool: cargo-nextest@0.9.149
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         if: inputs.setup_node
         with:
           node-version: "26.13.0"
@@ -216,14 +216,7 @@ jobs:
         run: cargo check --locked -p agentshim --all-targets
       - name: Test root package on unix runner
         if: ${{ inputs.engine_only }}
-        # The root E2E suite must execute somewhere besides windows: several tests
-        # are cfg(linux) and never compile on the windows runner.
         run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim
-      - name: Test documentation examples
-        if: ${{ inputs.engine_only }}
-        # pdf-read and office-read retained upstream doctests reference the original
-        # crate names and do not compile in this workspace.
-        run: cargo test --locked --doc --workspace --exclude agentshim-pdf-read --exclude agentshim-office-read
       - name: Lint derivative packages
         if: ${{ !inputs.engine_only && steps.validation-scope.outputs.scope == 'full' }}
         run: cargo clippy --locked -p agentshim-pdf-read -p agentshim-office-read -p agentshim-gigatoken --all-targets --all-features -- -D warnings

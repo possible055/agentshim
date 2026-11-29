@@ -33,9 +33,7 @@ pub(super) enum ToolAdmission {
     ReadOnlyFacade,
     AuxiliaryReadOnly,
     ForegroundProcess,
-    /// A detached `bash` call holds no foreground permit. Its capacity is the detached roster,
-    /// which limits living process trees rather than threads and output memory, and the two
-    /// must not be able to starve each other.
+
     Detached(DetachedAdmission),
     DetachedControl,
     None,
@@ -97,8 +95,6 @@ impl AgentShim {
         .await
     }
 
-    /// One pipeline for the three read-only tools: parse, run under the shared
-    /// operation context, reclassify a shutdown-time cancellation, and render.
     async fn run_read_only_tool<R, E, F>(
         &self,
         tool: &'static str,
@@ -308,9 +304,6 @@ impl AgentShim {
         if let Err(error) = bash_request.validate(timeout_ceiling_ms) {
             return classified_tool_error(output_budget, "validation", error.to_string());
         }
-        // The parsed request, not the pre-admission peek, decides which resource this call
-        // consumes. They can only disagree through a request that failed to parse as detached,
-        // and that case must still be capped rather than trusted.
         let detached_admission = match (admission, bash_request.detach) {
             (ToolAdmission::ForegroundProcess, false) => None,
             (ToolAdmission::ForegroundProcess, true) => match self.detached.admit() {

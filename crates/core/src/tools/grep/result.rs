@@ -404,11 +404,8 @@ pub fn render_with_budget(
         let shown_end = page.offset.saturating_add(cap);
         let next_offset =
             (!page.scan_complete || shown_end < page.seen_entries).then_some(shown_end);
-        // Only a finished scan can claim nothing matched. A truncated one already tells the
-        // caller to continue, and pointing at gitignore there would send them the wrong way.
         let nothing_matched =
             page.scan_complete && page.seen_entries == 0 && page.traversal.gitignore_filtered;
-        // Offering the argument the caller already supplied would just be noise.
         let offer_fallback_encoding = request.fallback_encoding.is_none();
         let tail = page_tail(
             &notes,

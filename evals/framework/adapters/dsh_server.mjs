@@ -20,9 +20,6 @@ const STAGED_NODE = join(STAGED_DIR, "agentshim_napi.node");
 const STAGED_META = join(STAGED_DIR, "agentshim_napi.node.meta.json");
 
 function gitCommit() {
-  // Read .git directly instead of spawning git: spawning through cmd.exe can
-  // fail on config discovery in embedded environments, and startup cost stays
-  // at two file reads.
   try {
     const head = readFileSync(join(projectRoot, ".git", "HEAD"), "utf8").trim();
     if (!head.startsWith("ref: ")) {
@@ -57,10 +54,6 @@ function readStagedMeta() {
   }
 }
 
-// The staged addon is pinned to the working tree's commit: refresh it whenever
-// a newer release build exists for a different commit, and refuse to measure a
-// stale binary silently. The sidecar metadata lands in the stderr banner so
-// reports can always attribute the engine build.
 function loadAddon() {
   mkdirSync(STAGED_DIR, { recursive: true });
   const commit = gitCommit();
@@ -110,14 +103,9 @@ if (Number.isInteger(configuredForegroundCalls)) {
   engineOptions.foregroundCalls = configuredForegroundCalls;
 }
 
-// NativeHostRuntime is the single capacity owner; engines are created through
-// it because the per-cwd Engine constructor is not on the public surface.
 const hostRuntime = new addon.NativeHostRuntime(engineOptions);
 const engine = hostRuntime.openEngine(rootDir);
 
-// Functional API probe: a binary predating the (callId, args) engine API fails
-// here on argument conversion (the lease call is missing or the first argument
-// is read as the args object), instead of silently measuring an old engine.
 try {
   const probeCallId = "api-probe";
   const begin = engine.beginCall(probeCallId);
@@ -270,9 +258,6 @@ async function runTool(callId, toolName, args) {
   throw new Error(`Unknown tool: ${toolName}`);
 }
 
-// One lease per tools/call, mirroring the production wrapper's begin/release
-// lifecycle. Calls run concurrently and responses are matched by JSON-RPC id,
-// matching the production host's isConcurrencySafe dispatch.
 async function handleToolCall(id, params) {
   const toolName = params?.name;
   const args = params?.arguments || {};
@@ -298,7 +283,6 @@ async function handleToolCall(id, params) {
       try {
         engine.cancelCall(callId);
       } catch {
-        // The call already settled; cancellation is best effort.
       }
     }
     send({
@@ -314,7 +298,6 @@ async function handleToolCall(id, params) {
       try {
         engine.releaseCall(callId);
       } catch {
-        // Lease cleanup must never mask the response above.
       }
     }
   }
@@ -346,7 +329,6 @@ for await (const line of lines) {
       },
     });
   } else if (method === "notifications/initialized" || method === "initialized") {
-    // Notification
   } else if (method === "tools/list") {
     send({
       jsonrpc: "2.0",

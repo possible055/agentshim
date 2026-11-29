@@ -1,14 +1,6 @@
 use super::*;
 
 impl PageRenderer {
-    /// Render an XObject (image or form).
-    /// Resolve the `/Subtype` name of the named XObject in the active
-    /// resources without rendering it. Returns `Some("Form")`,
-    /// `Some("Image")`, etc., or `None` when the lookup fails or the
-    /// XObject lacks a `/Subtype`. Used by the `Do` operator dispatcher
-    /// to pick the correct post-Do colour-lane modulators per ISO
-    /// 32000-1 §11.4.7 (Image XObjects paint with outer gs; Form
-    /// XObjects run their own operators with their own gs).
     pub(super) fn xobject_subtype(
         &self,
         name: &str,
@@ -41,14 +33,11 @@ impl PageRenderer {
         page_num: usize,
         clip_mask: Option<&tiny_skia::Mask>,
     ) -> Result<()> {
-        // Get XObject from resources
         if let Object::Dictionary(res_dict) = resources {
-            // PDF spec uses "XObject" (singular)
             if let Some(xobj_entry) = res_dict.get("XObject") {
                 let xobjects_obj = doc.resolve_object(xobj_entry)?;
                 if let Some(xobjects) = xobjects_obj.as_dict() {
                     if let Some(xobj_ref_obj) = xobjects.get(name) {
-                        // Resolve reference if needed
                         let xobj = doc.resolve_object(xobj_ref_obj)?;
                         let xobj_ref = xobj_ref_obj.as_reference();
                         log::debug!("Resolved XObject '{}' type: {:?}", name, xobj);
@@ -63,22 +52,9 @@ impl PageRenderer {
                             if let Some(imask) = dict.get("ImageMask") {
                                 log::debug!("Image is ImageMask: {:?}", imask);
                             }
-                            // Check subtype
                             if let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name()) {
                                 match subtype {
                                     "Image" => {
-                                        // ImageMask XObjects (1-bit stencil painted with
-                                        // the current fill colour) take their fill from
-                                        // graphics state, not from the pixel data. Route
-                                        // that fill through the resolution pipeline so a
-                                        // Type 4 Separation fill paints the mask with the
-                                        // function-evaluated tint rather than the legacy
-                                        // `1 - tint` fallback.
-                                        //
-                                        // Standard images (`/ImageMask` absent or false)
-                                        // carry their colour in the pixel data and do
-                                        // not interact with the pipeline; they pass
-                                        // straight through to `render_image`.
                                         let is_image_mask = dict
                                             .get("ImageMask")
                                             .map(|o| matches!(o, Object::Boolean(true)))
@@ -118,18 +94,15 @@ impl PageRenderer {
                                     }
                                     "Form" => {
                                         log::debug!("XObject '{}' is a Form", name);
-                                        // Decoded stream data
                                         let stream_data = if let Some(r) = xobj_ref {
                                             doc.decode_stream_with_encryption(&xobj, r)?
                                         } else {
                                             xobj.decode_stream_data()?
                                         };
 
-                                        // Form XObjects can have their own Resources dictionary.
                                         let form_resources =
                                             dict.get("Resources").unwrap_or(resources);
 
-                                        // Save current fonts and load form-specific fonts
                                         let old_fonts = self.fonts.clone();
                                         let old_cs = self.color_spaces.clone();
                                         self.load_resources(doc, form_resources)?;
@@ -150,7 +123,6 @@ impl PageRenderer {
                                             );
                                         }
 
-                                        // Restore caches
                                         self.fonts = old_fonts;
                                         self.color_spaces = old_cs;
                                     }

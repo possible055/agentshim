@@ -1,6 +1,3 @@
-//! Capture artifact serving: capability lookup, capture-path containment,
-//! and base64 paging over published artifacts.
-
 use std::{
     io::{Read as _, Seek as _, SeekFrom},
     sync::Arc,
@@ -13,8 +10,6 @@ use agentshim_core::output::CallBudget as _;
 use crate::{capture::ArtifactRecord, process::NativeFailure, state::EngineState};
 
 impl EngineState {
-    /// Resolve the file-access view a text tool runs under, granting an exact
-    /// capability when the target is a published capture artifact.
     pub(crate) fn granted_access(
         &self,
         record: Option<&ArtifactRecord>,

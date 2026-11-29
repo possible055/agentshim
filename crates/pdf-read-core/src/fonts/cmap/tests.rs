@@ -19,8 +19,6 @@ fn test_parse_bfchar_multiple() {
 
 #[test]
 fn test_large_bfrange_compresses_and_resolves() {
-    // A 513-code contiguous range collapses into `ranges`, leaving `chars`
-    // empty, and still resolves via computed range lookup.
     let data = b"beginbfrange\n<0100> <0300> <0500>\nendbfrange";
     let cmap = parse_tounicode_cmap(data).unwrap();
     assert!(
@@ -39,8 +37,6 @@ fn test_large_bfrange_compresses_and_resolves() {
 
 #[test]
 fn test_bfchar_override_survives_range_compression() {
-    // A bfchar after a bfrange wins for that code (§9.10.3); compression must
-    // not swallow it (it breaks contiguity and stays in `chars`).
     let data = b"beginbfrange\n<0100> <0300> <0500>\nendbfrange\n\
                      beginbfchar\n<0200> <0041>\nendbfchar";
     let cmap = parse_tounicode_cmap(data).unwrap();
@@ -55,7 +51,7 @@ fn test_bfchar_override_survives_range_compression() {
 
 #[test]
 fn test_parse_bfchar_non_ascii() {
-    let data = b"beginbfchar\n<00E9> <00E9>\nendbfchar"; // é
+    let data = b"beginbfchar\n<00E9> <00E9>\nendbfchar";
     let cmap = parse_tounicode_cmap(data).unwrap();
     assert_eq!(cmap.get(&0xE9).as_deref(), Some("é"));
 }
@@ -74,15 +70,10 @@ fn test_parse_bfrange_ascii_printable() {
     let data = b"beginbfrange\n<0020> <007E> <0020>\nendbfrange";
     let cmap = parse_tounicode_cmap(data).unwrap();
 
-    // Check space
     assert_eq!(cmap.get(&0x20).as_deref(), Some(" "));
-    // Check '0'
     assert_eq!(cmap.get(&0x30).as_deref(), Some("0"));
-    // Check 'A'
     assert_eq!(cmap.get(&0x41).as_deref(), Some("A"));
-    // Check 'z'
     assert_eq!(cmap.get(&0x7A).as_deref(), Some("z"));
-    // Check '~'
     assert_eq!(cmap.get(&0x7E).as_deref(), Some("~"));
 }
 
@@ -92,8 +83,8 @@ fn test_parse_mixed_bfchar_bfrange() {
         b"beginbfchar\n<0041> <0058>\nendbfchar\nbeginbfrange\n<0042> <0044> <0042>\nendbfrange";
     let cmap = parse_tounicode_cmap(data).unwrap();
 
-    assert_eq!(cmap.get(&0x41).as_deref(), Some("X")); // Custom mapping
-    assert_eq!(cmap.get(&0x42).as_deref(), Some("B")); // Range mapping
+    assert_eq!(cmap.get(&0x41).as_deref(), Some("X"));
+    assert_eq!(cmap.get(&0x42).as_deref(), Some("B"));
     assert_eq!(cmap.get(&0x43).as_deref(), Some("C"));
     assert_eq!(cmap.get(&0x44).as_deref(), Some("D"));
 }
@@ -198,41 +189,36 @@ fn test_parse_multiple_sections() {
 
 #[test]
 fn test_parse_bfchar_ligature() {
-    // Test single glyph to multiple characters (ligature expansion)
-    let data = b"beginbfchar\n<000C> <00660069>\nendbfchar"; // fi ligature
+    let data = b"beginbfchar\n<000C> <00660069>\nendbfchar";
     let cmap = parse_tounicode_cmap(data).unwrap();
     assert_eq!(cmap.get(&0x0C).as_deref(), Some("fi"));
 }
 
 #[test]
 fn test_parse_bfchar_multiple_ligatures() {
-    // Test multiple ligature mappings
     let data = b"beginbfchar\n<000B> <00660066>\n<000C> <00660069>\n<000D> <0066006C>\nendbfchar";
     let cmap = parse_tounicode_cmap(data).unwrap();
-    assert_eq!(cmap.get(&0x0B).as_deref(), Some("ff")); // ff
-    assert_eq!(cmap.get(&0x0C).as_deref(), Some("fi")); // fi
-    assert_eq!(cmap.get(&0x0D).as_deref(), Some("fl")); // fl
+    assert_eq!(cmap.get(&0x0B).as_deref(), Some("ff"));
+    assert_eq!(cmap.get(&0x0C).as_deref(), Some("fi"));
+    assert_eq!(cmap.get(&0x0D).as_deref(), Some("fl"));
 }
 
 #[test]
 fn test_parse_bfrange_array_ligatures() {
-    // Test bfrange with array format containing ligature mappings
-    // Example from PDF spec: <005F> <0061> [<00660066> <00660069> <00660066006C>]
     let data = b"beginbfrange\n<005F> <0061> [<00660066> <00660069> <00660066006C>]\nendbfrange";
     let cmap = parse_tounicode_cmap(data).unwrap();
-    assert_eq!(cmap.get(&0x5F).as_deref(), Some("ff")); // code 0x5F -> "ff"
-    assert_eq!(cmap.get(&0x60).as_deref(), Some("fi")); // code 0x60 -> "fi"
-    assert_eq!(cmap.get(&0x61).as_deref(), Some("ffl")); // code 0x61 -> "ffl"
+    assert_eq!(cmap.get(&0x5F).as_deref(), Some("ff"));
+    assert_eq!(cmap.get(&0x60).as_deref(), Some("fi"));
+    assert_eq!(cmap.get(&0x61).as_deref(), Some("ffl"));
 }
 
 #[test]
 fn test_parse_bfrange_array_mixed() {
-    // Test bfrange with array containing both single and multi-character mappings
     let data = b"beginbfrange\n<0010> <0012> [<0041> <00660069> <0043>]\nendbfrange";
     let cmap = parse_tounicode_cmap(data).unwrap();
-    assert_eq!(cmap.get(&0x10).as_deref(), Some("A")); // code 0x10 -> "A"
-    assert_eq!(cmap.get(&0x11).as_deref(), Some("fi")); // code 0x11 -> "fi"
-    assert_eq!(cmap.get(&0x12).as_deref(), Some("C")); // code 0x12 -> "C"
+    assert_eq!(cmap.get(&0x10).as_deref(), Some("A"));
+    assert_eq!(cmap.get(&0x11).as_deref(), Some("fi"));
+    assert_eq!(cmap.get(&0x12).as_deref(), Some("C"));
 }
 
 #[test]
@@ -306,17 +292,11 @@ end
 
     let cmap = parse_tounicode_cmap(cmap_data).expect("Failed to parse CMap");
 
-    // ZEKAT check
     assert_eq!(cmap.get(&0x3D).as_deref(), Some("Z"));
     assert_eq!(cmap.get(&0x24).as_deref(), Some("A"));
-    assert_eq!(cmap.get(&0xC6).as_deref(), Some("\u{00C2}")); // Â
+    assert_eq!(cmap.get(&0xC6).as_deref(), Some("\u{00C2}"));
 }
 
-/// `/WMode 1 def` on a CMap stream marks the font as vertical writing,
-/// even when the CMap name does not advertise a `-V` suffix. This is the
-/// authoritative signal per ISO 32000-1 §9.7.5.4 and is required for
-/// embedded CMap streams used by tategaki layouts where the writer keeps
-/// a horizontal-shaped CMap name but flips the writing mode internally.
 #[test]
 fn test_parse_wmode_vertical() {
     let data = b"\
@@ -343,14 +323,10 @@ end
         cmap.wmode, 1,
         "explicit /WMode 1 def must set vertical writing"
     );
-    // Sanity: rest of the CMap still parses correctly.
     assert_eq!(cmap.get(&0x41).as_deref(), Some("A"));
     assert_eq!(cmap.code_width, 2);
 }
 
-/// Default WMode is `0` (horizontal) when the directive is absent. Most
-/// ToUnicode CMaps for horizontal text omit `/WMode` entirely; this
-/// guards the dominant code path.
 #[test]
 fn test_parse_wmode_default_horizontal() {
     let data = b"beginbfchar\n<0041> <0041>\nendbfchar";
@@ -358,7 +334,6 @@ fn test_parse_wmode_default_horizontal() {
     assert_eq!(cmap.wmode, 0, "missing /WMode must default to horizontal");
 }
 
-/// `/WMode 0 def` is a no-op but must be parsed without warning.
 #[test]
 fn test_parse_wmode_explicit_horizontal() {
     let data = b"\
@@ -376,13 +351,8 @@ endcmap
     assert_eq!(cmap.wmode, 0);
 }
 
-/// M5: a `/WMode N def` directive that lives inside a PostScript
-/// comment (`%` to end-of-line, §3.3.1) must NOT flip the writing
-/// mode. Without comment-stripping, this commented-out producer
-/// debug line would silently switch a horizontal CMap to vertical.
 #[test]
 fn test_parse_wmode_ignored_inside_postscript_comment() {
-    // First-line commented-out directive — must be ignored.
     let data = b"\
 begincmap
 % /WMode 1 def
@@ -401,9 +371,6 @@ endcmap
     );
 }
 
-/// M5 corollary: a legitimate `/WMode 1 def` on a later line is
-/// still picked up even when an earlier line carries an unrelated
-/// comment.
 #[test]
 fn test_parse_wmode_after_comment_still_seen() {
     let data = b"\
@@ -422,10 +389,6 @@ endcmap
     assert_eq!(cmap.wmode, 1);
 }
 
-/// M6: a non-standard `/WMode 2 def` must NOT silently flip writing
-/// mode; the spec only defines 0 and 1 (§9.7.5.4). Parser returns
-/// None (callers fall back to horizontal default) and emits a warn
-/// log so producer bugs are diagnosable.
 #[test]
 fn test_parse_wmode_non_standard_value_falls_back() {
     let data = b"\

@@ -88,10 +88,6 @@ export interface BackgroundBashInput {
   readonly onArtifacts: (artifacts: readonly NativeArtifactPublished[]) => void
 }
 
-/**
- * Prepare and confine before entering the DSH jobs registry, but do not spawn
- * until the registry's synchronous `run()` hook executes after its preflight.
- */
 export async function startBackgroundBashNative(
   ctx: Context,
   engine: NativeEngine,
@@ -140,7 +136,6 @@ export async function startBackgroundBashNative(
             try {
               handle.cancel('background output collection failed')
             } catch {
-              // The native outcome still drives settlement and reports the read failure.
             }
           }
         }

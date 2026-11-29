@@ -79,7 +79,7 @@ export function validatePackageManifests(manifests, { version, nativeApi }) {
     invariant(manifest.version === version, `${name} version ${String(manifest.version)} does not match ${version}`)
     invariant(manifest.agentshimNativeApi === nativeApi, `${name} native API does not match ${nativeApi}`)
     invariant(manifest.main === 'agentshim_napi.node', `${name} main must be agentshim_napi.node`)
-    invariant(sameStrings(manifest.files, ['LICENSE', 'agentshim_napi.node']), `${name} files must contain only LICENSE and agentshim_napi.node`)
+    invariant(sameStrings(manifest.files, ['LICENSE', 'THIRD-PARTY-NOTICES', 'agentshim_napi.node']), `${name} files must contain the addon and license notices`)
     invariant(sameStrings(manifest.os, expected.os), `${name} os does not match its package name`)
     invariant(sameStrings(manifest.cpu, expected.cpu), `${name} cpu does not match its package name`)
     if (expected.libc === undefined) {
@@ -165,7 +165,7 @@ export async function verifyPackageDirectory({ directory, version, commit, nativ
   )
   for (const name of PLATFORM_NAMES) {
     invariant(
-      sameStrings(filesByPackage[name], ['package/LICENSE', 'package/agentshim_napi.node', 'package/package.json']),
+      sameStrings(filesByPackage[name], ['package/LICENSE', 'package/THIRD-PARTY-NOTICES', 'package/agentshim_napi.node', 'package/package.json']),
       `${name} tarball payload is not minimal`,
     )
   }

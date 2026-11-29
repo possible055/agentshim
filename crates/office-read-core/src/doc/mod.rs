@@ -1,14 +1,3 @@
-//! Pure Rust reader for legacy Word Binary (.doc) files.
-//!
-//! # Example
-//!
-//! ```ignore
-//! use office_oxide::doc::DocDocument;
-//!
-//! let doc = DocDocument::open("document.doc").unwrap();
-//! println!("{}", doc.plain_text());
-//! ```
-
 mod document;
 mod error;
 mod fib;

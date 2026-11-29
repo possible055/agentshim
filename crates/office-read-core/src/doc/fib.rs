@@ -1,8 +1,3 @@
-//! File Information Block (FIB) parsing.
-//!
-//! The FIB is at the start of the WordDocument stream. It contains metadata
-//! and pointers to other structures in the Table stream.
-
 use super::error::{DocError, Result};
 
 #[derive(Debug, Clone)]

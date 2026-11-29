@@ -22,11 +22,9 @@ fn test_reconstruct_simple_pdf() {
     assert!(result.is_ok());
     let (xref, trailer, _synthetic) = result.unwrap();
 
-    // Should find objects 1 and 2
     assert!(xref.contains(1));
     assert!(xref.contains(2));
 
-    // Trailer should have Root entry
     if let Some(dict) = trailer.as_dict() {
         assert!(dict.contains_key("Root"));
     } else {

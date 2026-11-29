@@ -48,7 +48,6 @@ pub fn run(
     capture_sink: Option<&Arc<dyn CaptureSink>>,
 ) -> Result<ExecOutcome, ExecFailure> {
     let started = Instant::now();
-    // UnixIo keeps the sink alive across the poll loop, so it owns an Arc clone.
     let mut lifecycle = spawn_lifecycle(plan, capture_sink.cloned())?;
 
     let mut primary_exit: Option<(String, Instant)> = None;
@@ -63,8 +62,6 @@ pub fn run(
             if !group_exists(lifecycle.process_group).map_err(ProcessError::Io)? {
                 break (code.clone(), false);
             }
-            // The primary is gone but the group is not. Descendants get the same grace the
-            // Windows job gives them, then the tree goes with the call that owns it.
             if detected_at.elapsed() >= DESCENDANT_EXIT_GRACE {
                 break (code.clone(), true);
             }
@@ -113,11 +110,15 @@ pub fn spawn_detached_capture(
         .stderr(Stdio::from(duplicate));
     apply_environment(&mut command, environment);
     #[cfg(target_os = "linux")]
-    // SAFETY: getpid is a side-effect-free query of this process's identity.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "getpid is a side-effect-free query of this process's identity."
+    )]
     let parent_pid = unsafe { libc::getpid() };
-    // Safety: `pre_exec` runs the closure between `fork` and `exec`, so it may
-    // only call async-signal-safe functions; `setsid`, `prctl`, and `getppid`
-    // are, and the closure performs no allocation.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pre_exec` runs the closure between `fork` and `exec`, so it may only call async-signal-safe functions; `setsid`, `prctl`, and `getppid` are, and the closure performs no allocation."
+    )]
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() == -1 {
@@ -163,11 +164,15 @@ fn spawn_lifecycle(
     let merged_reader = configure_output(&mut command, plan.streams)?;
     apply_environment(&mut command, plan.environment);
     #[cfg(target_os = "linux")]
-    // SAFETY: getpid is a side-effect-free query of this process's identity.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "getpid is a side-effect-free query of this process's identity."
+    )]
     let parent_pid = unsafe { libc::getpid() };
-    // Safety: `pre_exec` runs the closure between `fork` and `exec`, so it may
-    // only call async-signal-safe functions; `setsid`, `prctl`, and `getppid`
-    // are, and the closure performs no allocation.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pre_exec` runs the closure between `fork` and `exec`, so it may only call async-signal-safe functions; `setsid`, `prctl`, and `getppid` are, and the closure performs no allocation."
+    )]
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() == -1 {
@@ -221,7 +226,6 @@ fn spawn_lifecycle(
     Ok(lifecycle)
 }
 
-/// Returns the parent read end when the topology merges both child streams onto one pipe.
 fn configure_output(command: &mut Command, streams: Streams) -> Result<Option<File>, ProcessError> {
     match streams {
         Streams::Separate => {
@@ -241,15 +245,25 @@ fn configure_output(command: &mut Command, streams: Streams) -> Result<Option<Fi
 
 fn merged_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut descriptors = [0_i32; 2];
-    // SAFETY: both calls write exactly two descriptors into the provided array.
     #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "both calls write exactly two descriptors into the provided array."
+    )]
     let created = unsafe { libc::pipe2(descriptors.as_mut_ptr(), libc::O_CLOEXEC) };
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "both calls write exactly two descriptors into the provided array."
+    )]
     let created = unsafe { libc::pipe(descriptors.as_mut_ptr()) };
     if created == -1 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: both descriptors were just created and are owned from here on.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "both descriptors were just created and are owned from here on."
+    )]
     let (read, write) = unsafe {
         (
             OwnedFd::from_raw_fd(descriptors[0]),
@@ -266,13 +280,24 @@ fn merged_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn set_close_on_exec(file_descriptor: i32) -> io::Result<()> {
-    // SAFETY: fcntl only reads and writes flags for the owned pipe descriptor.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "fcntl only reads and writes flags for the owned pipe descriptor."
+    )]
     let flags = unsafe { libc::fcntl(file_descriptor, libc::F_GETFD) };
     if flags == -1 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: The descriptor remains owned and the existing flags are preserved.
-    if unsafe { libc::fcntl(file_descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) } == -1 {
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The descriptor remains owned and the existing flags are preserved."
+        )]
+        unsafe {
+            libc::fcntl(file_descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC)
+        }
+    } == -1
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -282,8 +307,7 @@ struct Lifecycle {
     child: Child,
     process_group: i32,
     io: Option<UnixIo>,
-    /// pidfd for the unreaped direct child; its `POLLIN` turns exit detection into an
-    /// event instead of a bounded wait. `None` means the polling fallback is active.
+
     exit_fd: Option<OwnedFd>,
     completed: bool,
 }
@@ -323,8 +347,6 @@ impl Lifecycle {
 
     fn wait_io(&mut self, timeout: Duration, reaped: bool) -> Result<(), ProcessError> {
         let io = self.io.as_mut().expect("I/O is installed before waiting");
-        // Once the primary is reaped its pidfd stays readable forever, so it must leave
-        // the poll set: the loop then waits only on remaining group I/O.
         let exit_fd = if reaped { None } else { self.exit_fd.as_ref() };
         io.wait_with_exit(timeout, exit_fd)
             .map_err(ProcessError::Io)
@@ -473,9 +495,6 @@ impl UnixIo {
         self.wait_with_exit(timeout, None)
     }
 
-    /// Wait for pipe readiness, and additionally for `exit_fd` to signal termination
-    /// when one is supplied. The timeout still bounds every call so the caller's loop
-    /// keeps checking cancellation and deadlines.
     fn wait_with_exit(&self, timeout: Duration, exit_fd: Option<&OwnedFd>) -> io::Result<()> {
         let mut descriptors =
             Vec::with_capacity(usize::from(self.stdin.is_some()) + self.readers.len() + 1);
@@ -503,8 +522,10 @@ impl UnixIo {
             });
         }
         let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-        // SAFETY: `descriptors` owns a contiguous array for the duration of this call. `poll`
-        // ignores the pointer when the descriptor count is zero and provides the bounded wait.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "`descriptors` owns a contiguous array for the duration of this call. `poll` ignores the pointer when the descriptor count is zero and provides the bounded wait."
+        )]
         let result = unsafe {
             libc::poll(
                 descriptors.as_mut_ptr(),
@@ -615,22 +636,29 @@ impl UnixIo {
 }
 
 fn set_nonblocking(file_descriptor: i32) -> io::Result<()> {
-    // SAFETY: fcntl only reads flags for the owned pipe descriptor.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "fcntl only reads flags for the owned pipe descriptor."
+    )]
     let flags = unsafe { libc::fcntl(file_descriptor, libc::F_GETFL) };
     if flags == -1 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: The descriptor remains owned and the existing flags are preserved.
-    if unsafe { libc::fcntl(file_descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The descriptor remains owned and the existing flags are preserved."
+        )]
+        unsafe {
+            libc::fcntl(file_descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK)
+        }
+    } == -1
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
-/// Poll until the process group is gone or the deadline passes; `Ok(false)`
-/// means the deadline expired with the group still alive. While the primary is
-/// unreaped, its pidfd is the wake source for each bounded step; once it is reaped
-/// only group members remain and the sleep keeps the bounded polling cadence.
 fn wait_group_exit(
     process_group: i32,
     child: &mut Child,
@@ -653,7 +681,6 @@ fn wait_group_exit(
     }
 }
 
-/// Block until the pidfd becomes readable (the child terminated) or `timeout` elapses.
 fn poll_exit_ready(exit_fd: &OwnedFd, timeout: Duration) -> io::Result<()> {
     let mut descriptor = libc::pollfd {
         fd: exit_fd.as_raw_fd(),
@@ -661,7 +688,10 @@ fn poll_exit_ready(exit_fd: &OwnedFd, timeout: Duration) -> io::Result<()> {
         revents: 0,
     };
     let timeout_ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: `descriptor` is a valid one-entry array for the duration of this call.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`descriptor` is a valid one-entry array for the duration of this call."
+    )]
     let result = unsafe { libc::poll(&raw mut descriptor, 1, timeout_ms) };
     if result >= 0 {
         return Ok(());
@@ -695,7 +725,10 @@ fn terminate(
 }
 
 pub fn signal_group(process_group: i32, signal: i32) -> io::Result<()> {
-    // SAFETY: A negative PID targets only the child-owned process group.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "A negative PID targets only the child-owned process group."
+    )]
     let result = unsafe { libc::kill(-process_group, signal) };
     if result == 0 {
         return Ok(());
@@ -709,7 +742,10 @@ pub fn signal_group(process_group: i32, signal: i32) -> io::Result<()> {
 }
 
 pub fn group_exists(process_group: i32) -> io::Result<bool> {
-    // SAFETY: Signal zero performs a read-only existence check for the process group.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "Signal zero performs a read-only existence check for the process group."
+    )]
     let result = unsafe { libc::kill(-process_group, 0) };
     if result == 0 {
         return Ok(true);
@@ -726,10 +762,6 @@ pub fn group_exists(process_group: i32) -> io::Result<bool> {
 fn open_child_pidfd(pid: i32) -> Option<OwnedFd> {
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    /// Process-wide capability probe result: unknown, available, or permanently
-    /// unavailable. `pidfd_open` failing with `ENOSYS` (kernel < 5.3), `EINVAL`, or a
-    /// seccomp `EPERM` is a property of the host, not of the child, so the first such
-    /// failure degrades every future spawn to the polling path as well.
     const UNKNOWN: u8 = 0;
     const AVAILABLE: u8 = 1;
     const UNAVAILABLE: u8 = 2;
@@ -766,31 +798,51 @@ fn open_child_pidfd(_pid: i32) -> Option<OwnedFd> {
 
 #[cfg(target_os = "linux")]
 fn pidfd_open(pid: i32) -> io::Result<OwnedFd> {
-    // SAFETY: `pidfd_open` takes the target pid and flags and returns a new descriptor
-    // or -1; no buffers are shared with the kernel.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pidfd_open` takes the target pid and flags and returns a new descriptor or -1; no buffers are shared with the kernel."
+    )]
     let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     if descriptor < 0 {
         return Err(io::Error::last_os_error());
     }
     let descriptor =
         i32::try_from(descriptor).map_err(|_| io::Error::other("pidfd descriptor out of range"))?;
-    // SAFETY: the kernel returned a descriptor this process owns from here on.
-    Ok(unsafe { OwnedFd::from_raw_fd(descriptor) })
+    Ok({
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the kernel returned a descriptor this process owns from here on."
+        )]
+        unsafe {
+            OwnedFd::from_raw_fd(descriptor)
+        }
+    })
 }
 
-/// Request `SIGKILL` for the primary child when its owning parent thread exits.
-/// That thread stays alive until tree cleanup, or abrupt process death. This does
-/// not independently kill descendants. The `getppid` re-check closes the race between fork
-/// and `prctl`: if reparenting already happened the pdeathsig would never fire, so the
-/// child must bail out before `exec`.
 #[cfg(target_os = "linux")]
 fn arm_parent_death_signal(parent_pid: libc::pid_t) -> io::Result<()> {
-    // SAFETY: PR_SET_PDEATHSIG with SIGKILL is a valid Linux prctl request.
-    if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } == -1 {
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "PR_SET_PDEATHSIG with SIGKILL is a valid Linux prctl request."
+        )]
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL)
+        }
+    } == -1
+    {
         return Err(io::Error::last_os_error());
     }
-    // Safety: `getppid` is a pure kernel query with no side effects.
-    if unsafe { libc::getppid() } != parent_pid {
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "`getppid` is a pure kernel query with no side effects."
+        )]
+        unsafe {
+            libc::getppid()
+        }
+    } != parent_pid
+    {
         return Err(io::Error::other(
             "parent died before parent-death signal was armed",
         ));
@@ -798,8 +850,6 @@ fn arm_parent_death_signal(parent_pid: libc::pid_t) -> io::Result<()> {
     Ok(())
 }
 
-/// Spawn a process tree whose lifetime outlives this call, writing both output streams
-/// directly to `log`. No pipe, drain thread, or capture is created.
 pub fn spawn_detached(
     plan: &ExecPlan<'_>,
     environment: &EnvironmentPlan,
@@ -816,11 +866,15 @@ pub fn spawn_detached(
         .stderr(Stdio::from(duplicate));
     apply_environment(&mut command, environment);
     #[cfg(target_os = "linux")]
-    // SAFETY: getpid is a side-effect-free query of this process's identity.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "getpid is a side-effect-free query of this process's identity."
+    )]
     let parent_pid = unsafe { libc::getpid() };
-    // Safety: `pre_exec` runs the closure between `fork` and `exec`, so it may
-    // only call async-signal-safe functions; `setsid`, `prctl`, and `getppid`
-    // are, and the closure performs no allocation.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pre_exec` runs the closure between `fork` and `exec`, so it may only call async-signal-safe functions; `setsid`, `prctl`, and `getppid` are, and the closure performs no allocation."
+    )]
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() == -1 {
@@ -837,14 +891,11 @@ pub fn spawn_detached(
 fn spawn_detached_owned(command: Command) -> Result<DetachedTree, ProcessError> {
     #[cfg(target_os = "linux")]
     {
-        // PDEATHSIG follows the spawning thread, so a blocking-pool worker cannot
-        // own it. Keep a joinable thread alive for exactly this tree's lifetime.
         let (result_tx, result_rx) = std::sync::mpsc::sync_channel(1);
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let thread = thread::Builder::new()
             .name("agentshim-spawn-owner".to_owned())
             .spawn(move || {
-                // An undelivered tree is dropped here and cleans up its process group.
                 let _ = result_tx.send(spawn_detached_direct(command));
                 let _ = release_rx.recv();
             })?;
@@ -914,8 +965,6 @@ impl DetachedTree {
         self.pid
     }
 
-    /// Fallible on purpose: a failed `kill(-pgroup, 0)` probe says nothing about the tree,
-    /// and callers must keep the owner rather than treat the tree as reaped.
     pub fn observe(&mut self) -> io::Result<super::DetachedObservation> {
         if self.primary_exit.is_none()
             && let Some(status) = self.child.try_wait()?
@@ -932,8 +981,6 @@ impl DetachedTree {
         })
     }
 
-    /// Terminate the process group and confirm it died before `deadline`, sharing one
-    /// deadline across every tree a shutdown owns instead of budgeting five seconds each.
     pub fn terminate_and_wait(&mut self, deadline: Instant) -> Result<(), ProcessError> {
         let outcome = terminate(self.process_group, &mut self.child, deadline, None);
         if outcome.is_err() {
@@ -945,8 +992,6 @@ impl DetachedTree {
     }
 }
 
-/// Mirrors the Windows job's `KILL_ON_JOB_CLOSE`: losing ownership of the tree must not leave
-/// it running, including on paths that never reach the orderly shutdown.
 impl Drop for DetachedTree {
     fn drop(&mut self) {
         let _ = signal_group(self.process_group, libc::SIGKILL);
@@ -1023,9 +1068,6 @@ mod readiness_tests {
     }
 }
 
-/// Behavior coverage for the pidfd-driven exit path and its permanent polling
-/// fallback. Latency claims are deliberately absent: they belong to the stdio
-/// benchmark's paired samples, not to clock-sensitive CI assertions.
 #[cfg(all(test, target_os = "linux"))]
 mod pidfd_exit_tests {
     use super::*;
@@ -1088,8 +1130,6 @@ mod pidfd_exit_tests {
         let capture = &outcome.captures[0];
         let rendered = capture.render(capture.retained());
         assert!(rendered.text.contains("spawned"), "captured {rendered:?}");
-        // The 30-second `sleep` must die with its process group, not outlive the call
-        // or hold the call open; the descendant grace is the only expected delay.
         assert!(elapsed >= DESCENDANT_EXIT_GRACE.saturating_sub(Duration::from_millis(50)));
         assert!(elapsed < Duration::from_secs(5), "cleanup took {elapsed:?}");
         let group = take_spawned_process_group_for_tests().expect("spawned group");
@@ -1130,9 +1170,6 @@ mod pidfd_exit_tests {
         for _ in 0..6 {
             run_shell(fixture.path(), "true", Duration::from_secs(10)).expect("run");
         }
-        // Every pidfd is owned by its `Lifecycle` and must close with it. Other tests
-        // run concurrently and hold transient pidfds, so settle briefly instead of
-        // asserting an instant count.
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             if pidfd_descriptor_count() <= baseline {

@@ -8,8 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 
-# Injected by the release workflow from the release tag; empty in source.
-$DefaultVersion = "" # @agentshim:default-version
+$DefaultVersion = ""
 
 function Get-ReplacementFailureMessage {
     param(

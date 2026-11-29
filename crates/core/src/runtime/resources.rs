@@ -138,25 +138,15 @@ impl RuntimeResources {
         self.shutdown.clone()
     }
 
-    /// Cancel this engine's shutdown token: the single irreversible
-    /// `Accepting -> Stopping` linearization point for process ownership.
     pub fn cancel_shutdown(&self) {
         self.shutdown.cancel();
     }
 
-    /// Non-blocking probe for the idle watchdog: true while any foreground permit is held.
-    /// Work queued but not yet admitted is invisible by design —
-    /// admission re-checks the shutdown token, so such callers fail fast instead of being
-    /// killed mid-call.
     #[must_use]
     pub fn has_in_flight_calls(&self) -> bool {
         self.capacity.foreground_calls.available_permits() < self.config().foreground_calls
     }
 
-    /// Blocking quiescence barrier for foreground call owners: returns once every
-    /// configured permit is free, or `false` at `deadline`. The wait deliberately ignores
-    /// the shutdown token — cancelling it is what started the shutdown — and acquires
-    /// rather than closes the semaphore, so admission keeps working while it drains.
     pub fn wait_for_foreground_quiescence(&self, deadline: std::time::Instant) -> bool {
         wait_for_permits(
             &self.capacity.foreground_calls,
@@ -179,8 +169,6 @@ impl RuntimeResources {
         Arc::clone(&self.capacity.file_work)
     }
 
-    /// Admission is fail-fast and double-checked around the permit: after the engine
-    /// shutdown token fires, no caller may hold — or newly acquire — a foreground slot.
     pub(crate) fn try_admit_foreground(&self) -> Option<OwnedSemaphorePermit> {
         if self.shutdown.is_cancelled() {
             return None;
@@ -197,7 +185,6 @@ impl RuntimeResources {
         Some(permit)
     }
 
-    /// Acquire one host-wide background-process slot without queueing.
     #[must_use]
     pub fn try_admit_background(&self) -> Option<OwnedSemaphorePermit> {
         if self.shutdown.is_cancelled() {
@@ -220,11 +207,6 @@ impl RuntimeResources {
         self.try_admit_foreground()
     }
 
-    /// Acquire one shared blocking/search lane.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AcquireError::Cancelled`] when either cancellation token fires.
     pub(crate) async fn acquire_worker(
         &self,
         request: &CancellationToken,
@@ -238,11 +220,6 @@ impl RuntimeResources {
         self.capacity.worker_lanes.clone().try_acquire_owned().ok()
     }
 
-    /// Acquire one open-file slot.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AcquireError::Cancelled`] when either cancellation token fires.
     pub(crate) async fn acquire_open_file(
         &self,
         request: &CancellationToken,
@@ -255,12 +232,6 @@ impl RuntimeResources {
         self.capacity.open_files.clone().try_acquire_owned().ok()
     }
 
-    /// Reserve best-effort in-memory working space, rounded up to KiB permits.
-    ///
-    /// # Errors
-    ///
-    /// Requests above the configured target reserve at most the target and continue; callers
-    /// choose an equivalent fallback when a try-only reservation is unavailable.
     pub(crate) async fn reserve_memory(
         &self,
         bytes: usize,
@@ -273,14 +244,6 @@ impl RuntimeResources {
         acquire(&self.capacity.memory, request, &self.shutdown, permits).await
     }
 
-    /// Acquire the single structured-document work slot, waiting at most [`PDF_GATE_WAIT`].
-    ///
-    /// A bounded wait rather than an immediate failure: plain text reads never touch this
-    /// gate, so a PDF pausing here cannot delay them, while two ordinary back-to-back PDF
-    /// reads would otherwise turn into an error the caller is expected to retry
-    /// immediately — which is just a spin.
-    ///
-    /// Returns `None` on timeout, cancellation, or shutdown.
     pub(crate) async fn acquire_pdf_gate(
         &self,
         request: &CancellationToken,
@@ -304,7 +267,6 @@ impl RuntimeResources {
         self.capacity.pdf_calls.clone().try_acquire_owned().ok()
     }
 
-    /// Free slots on the PDF gate. Used to assert that no path leaks the permit.
     #[must_use]
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn available_pdf_slots(&self) -> usize {

@@ -86,7 +86,6 @@ fn config_with_headings() -> TextPipelineConfig {
     config
 }
 
-/// Helper to create a span with a specific width (for gap-detection tests).
 fn make_span_with_width(
     text: &str,
     x: f32,

@@ -1,98 +1,18 @@
 use super::*;
 
 impl FontInfo {
-    /// Map a character code to a Unicode string.
-    ///
-    /// Priority:
-    /// 1. ToUnicode CMap (most accurate)
-    /// 2. Built-in encoding
-    /// 3. Symbol font encoding (for Symbol/ZapfDingbats fonts)
-    /// 4. Ligature expansion (for ligature characters)
-    /// 5. Identity mapping (as fallback)
-    ///
-    /// # Arguments
-    ///
-    /// * `char_code` - The character code from the PDF content stream
-    ///
-    /// # Returns
-    ///
-    /// The Unicode string for this character, or None if no mapping exists.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # use pdf_oxide::fonts::FontInfo;
-    /// # fn example(font: &FontInfo) {
-    /// if let Some(unicode) = font.char_to_unicode(0x41) {
-    ///     println!("Character: {}", unicode); // Should print "A"
-    /// }
-    /// # }
-    /// ```
-    /// Convert a character code to Unicode string.
-    ///
-    /// Per PDF Spec ISO 32000-1:2008, Section 9.10.2 "Mapping Character Codes to Unicode Values":
-    ///
-    /// Priority order (STRICTLY FOLLOWED):
-    /// 1. ToUnicode CMap (if present) - highest priority, NO EXCEPTIONS
-    /// 2. Predefined encodings for simple fonts with standard glyphs
-    /// 3. Font descriptor's symbolic flag + built-in encoding (e.g., Symbol, ZapfDingbats)
-    /// 4. Font's /Encoding + /Differences
-    ///
-    /// IMPORTANT: We do NOT apply heuristics to override ToUnicode. If the PDF has
-    /// a buggy ToUnicode CMap, that is a PDF authoring error, not our responsibility
-    /// to "fix" by guessing what the author meant.
-    /// Get glyph width for a character code.
-    ///
-    /// Returns width in 1000ths of em (PDF units) per PDF Spec ISO 32000-1:2008, Section 9.7.4.
-    /// Must be multiplied by (font_size / 1000) to get actual width in user space units.
-    ///
-    /// # Arguments
-    ///
-    /// * `char_code` - Character code from PDF content stream (e.g., byte value from Tj/TJ operator)
-    ///
-    /// # Returns
-    ///
-    /// Width in 1000ths of em. Returns `default_width` if the character code is not
-    /// in the widths array or if widths are not available for this font.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use pdf_oxide::fonts::FontInfo;
-    ///
-    /// # fn example(font: &FontInfo) {
-    /// // Get width for character 'A' (code 65)
-    /// let width = font.get_glyph_width(65);
-    /// let font_size = 12.0;
-    /// let actual_width = width * font_size / 1000.0;
-    /// println!("Width of 'A' at 12pt: {:.2}pt", actual_width);
-    /// # }
-    /// ```
     pub fn get_glyph_width(&self, char_code: u16) -> f32 {
-        // For Type0 (CID) fonts, use /W array then fall back to /DW (cid_default_width).
-        // F15 fix: when /DW was NOT explicitly set (has_explicit_dw=false) and the char
-        // code has no entry in /W, fall through to default_width instead of returning
-        // the spec-default 1000.
-        // NOTE: ISO 32000-1 §9.7.4 Table 117 specifies the default for a missing /DW
-        // as 1000 units. This implementation intentionally deviates from that default
-        // because many non-fullwidth CID fonts omit /DW; returning 1000 for their glyphs
-        // over-estimates widths and disables the gap-correction heuristic. Purely
-        // fullwidth CJK fonts that omit /DW may have glyph widths under-estimated as
-        // a consequence — an acceptable trade-off for the common mixed-script case.
         if self.subtype == "Type0" {
             if let Some(cid_widths) = &self.cid_widths {
                 if let Some(&width) = cid_widths.get(&char_code) {
                     return width;
                 }
             }
-            // Only use cid_default_width if /DW was explicitly present in the font dict.
             if self.has_explicit_dw {
                 return self.cid_default_width;
             }
-            // Fall through to default_width — same path as simple fonts without /Widths.
         }
 
-        // For simple fonts, use the widths array
         if let Some(widths) = &self.widths {
             if let Some(first_char) = self.first_char {
                 let index = char_code as i32 - first_char as i32;
@@ -101,49 +21,34 @@ impl FontInfo {
                 }
             }
         }
-        // For standard 14 fonts without /Widths, use built-in metrics
         if let Some(w) = self.get_standard_font_width(char_code) {
             return w;
         }
         self.default_width
     }
 
-    /// Look up width from standard 14 font metrics when /Widths array is absent
-    /// or the char code falls outside the [FirstChar, LastChar] range.
     pub(super) fn get_standard_font_width(&self, char_code: u16) -> Option<f32> {
-        // If a /Widths array covers this specific char code, trust it — don't override
-        // with standard metrics. For chars OUTSIDE the range (including the common case
-        // where space U+0020 = 32 is below a FirstChar like 66) we prefer named-font
-        // metrics over the generic default_width (500), which is often too wide.
         if let Some(widths) = &self.widths {
             if let Some(first_char) = self.first_char {
                 let index = char_code as i32 - first_char as i32;
                 if index >= 0 && (index as usize) < widths.len() {
-                    return None; // within explicit widths range – use actual width
+                    return None;
                 }
             }
         }
-        // The name classification below is a pure function of `base_font`, but
-        // this runs once per glyph — so it is resolved once and memoized.
         let std14 = (*self.std14_memo.get_or_init(|| self.classify_std14()))?;
         let is_bold = std14.is_bold;
         if std14.is_courier {
-            return Some(600.0); // Monospace
+            return Some(600.0);
         }
         let is_times = std14.is_times;
         let code = char_code as u8;
         self.std14_width(std14, is_times, is_bold, code)
     }
 
-    /// Classify `base_font` against the Standard-14 set (ISO 32000-1 Annex D).
-    /// `None` when the font is not one of the width-bearing standard families.
     pub(super) fn classify_std14(&self) -> Option<Std14Flags> {
-        // F13 fix: use exact match against the canonical 14 standard PDF font names
-        // after stripping any SUBSET+ prefix (e.g. "ABCDEF+Helvetica" → "Helvetica").
-        // `contains` would incorrectly match "HelveticaCorp-Custom" as Helvetica.
         let raw_name = &self.base_font;
         let name: &str = if let Some(idx) = raw_name.find('+') {
-            // Strip subset prefix: the part after '+' is the actual font name
             let suffix = &raw_name[idx + 1..];
             if suffix.is_empty() {
                 raw_name
@@ -153,10 +58,6 @@ impl FontInfo {
         } else {
             raw_name
         };
-        // Canonical Standard-14 font names per ISO 32000-1 Annex D.
-        // "Helvetica-Oblique" is the name used by virtually all real-world PDFs;
-        // the spec's canonical PostScript name is "HelveticaOblique" (no hyphen).
-        // Both are accepted.
         const STANDARD_14: &[&str] = &[
             "Courier",
             "Courier-Bold",
@@ -195,7 +96,6 @@ impl FontInfo {
         })
     }
 
-    /// Standard-14 width tables, keyed off the memoized classification.
     pub(super) fn std14_width(
         &self,
         std14: Std14Flags,
@@ -203,10 +103,8 @@ impl FontInfo {
         is_bold: bool,
         code: u8,
     ) -> Option<f32> {
-        // Times-Roman / Times-Bold / Times-BoldItalic standard widths (Adobe AFM metrics)
         if is_times {
             if std14.is_bold_italic {
-                // Times-BoldItalic widths (Adobe Core 14 Fonts AFM).
                 return Some(match code {
                     32 => 250.0,
                     33 => 389.0,
@@ -293,7 +191,6 @@ impl FontInfo {
                 });
             }
             if is_bold {
-                // Times-Bold widths (Adobe Core 14 Fonts AFM).
                 return Some(match code {
                     32 => 250.0,
                     33 => 333.0,
@@ -380,7 +277,6 @@ impl FontInfo {
                 });
             }
             if std14.is_italic {
-                // Times-Italic widths (Adobe Core 14 Fonts AFM).
                 return Some(match code {
                     32 => 250.0,
                     33 => 333.0,
@@ -559,10 +455,8 @@ impl FontInfo {
             });
         }
 
-        // Helvetica / Helvetica-Bold standard widths (Adobe AFM metrics)
         if std14.is_helvetica {
             if is_bold {
-                // Helvetica-Bold / Helvetica-BoldOblique widths (Adobe Core 14 Fonts AFM).
                 return Some(match code {
                     32 => 278.0,
                     33 => 333.0,
@@ -637,7 +531,7 @@ impl FontInfo {
                 45 => 333.0,
                 46 => 278.0,
                 47 => 278.0,
-                48..=57 => 556.0, // digits
+                48..=57 => 556.0,
                 58 => 278.0,
                 59 => 278.0,
                 65 => 667.0,
@@ -698,59 +592,17 @@ impl FontInfo {
         None
     }
 
-    /// Get the width of the space glyph (U+0020) in font units.
-    ///
-    /// Returns the width in 1000ths of em per PDF spec Section 9.7.4.
-    /// Used for font-aware spacing threshold calculations.
-    ///
-    /// Per PDF Spec Section 9.4.4, word spacing should be based on actual font metrics
-    /// rather than fixed ratios. This method returns the actual space glyph width,
-    /// which is used to compute adaptive TJ offset thresholds that account for
-    /// different font sizes and families.
-    ///
-    /// # Returns
-    ///
-    /// The width of the space character (code 0x20) in 1000ths of em. When no
-    /// real space glyph is defined — a simple font with a near-zero 0x20, or a
-    /// CID font with no explicit /W entry for 0x20 — returns the 0.25 em (250)
-    /// typographic default rather than the font's (often much wider) /DW.
     pub fn get_space_glyph_width(&self) -> f32 {
-        // The space advance feeds the caller's geometric word-gap threshold
-        // (threshold = space_width × ratio); a value that is not actually the
-        // space glyph's advance skews that threshold and mis-detects word
-        // boundaries.
-        //
-        // Type0 (CID-keyed) fonts under Identity-H/V — the encoding of nearly
-        // every embedded subset — map character code 0x20 to CID 32, an
-        // arbitrary font-internal glyph, NOT the space. The space glyph, if
-        // present, lives at a CID reached through the font's CMap / ToUnicode,
-        // never at code 0x20 (ISO 32000-2 §9.7.5.2, §9.10.2). So `cid_widths`
-        // keyed by 0x20 is the advance of whatever glyph sits at CID 32 —
-        // frequently ~0.5 em+ (TimesNewRomanPSMT reports 563) — and feeding it
-        // into the threshold makes it so wide that real justified word gaps
-        // fall below it and adjacent words glue together ("All rights reserved"
-        // -> "Allrightsreserved", #803). For Identity-encoded Type0 fonts,
-        // ignore code 0x20 entirely and use the 0.25 em typographic default.
         if self.subtype == "Type0" {
             if matches!(self.encoding, Encoding::Identity) {
                 return 250.0;
             }
-            // Non-Identity predefined CMap (e.g. 90ms-RKSJ-H): code 0x20 can map
-            // to a real space CID, so an explicit /W entry is meaningful.
             return match self.cid_widths.as_ref().and_then(|w| w.get(&0x20)) {
                 Some(&w) if w >= 50.0 => w,
                 _ => 250.0,
             };
         }
-        // Space character is always code 0x20 (32) in a simple font.
         let w = self.get_glyph_width(0x20);
-        // Many simple subset fonts (notably shaped Arabic from Chrome /
-        // browser print) omit a glyph for code 0x20 entirely, so this returns
-        // ~0. A zero width collapses the threshold to 0, so *every* inter-glyph
-        // kerning gap is read as a word boundary and cursive Arabic words
-        // shatter into single letters. Fall back to a typographic
-        // default of 0.25 em (250 font units) — the same value
-        // `should_insert_space` uses when the font is absent.
         if w < 50.0 {
             250.0
         } else {

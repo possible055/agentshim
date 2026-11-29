@@ -1,14 +1,5 @@
 use super::*;
 
-/// An optional bound on structure-tree parsing.
-///
-/// A parsing library returns the *complete* tree by default, so the unbounded
-/// guard (`ParseBudget::unbounded`) applies no time limit and no element cap.
-/// Callers that deliberately want to bound the work — e.g. the extraction
-/// reading-order strategy, which can fall back to content-stream order — build a
-/// bounded guard from a wall-clock `Duration`, which also caps the element count
-/// at [`MAX_STRUCT_ELEMENTS`]. On `wasm32-unknown-unknown` `std::time::Instant`
-/// panics, so the time limit is a no-op there and only the element cap applies.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ParseBudget {
     #[cfg(not(target_arch = "wasm32"))]
@@ -17,13 +8,10 @@ pub(super) struct ParseBudget {
 }
 
 impl ParseBudget {
-    /// No limit — parse the entire tree (the default for a general-purpose API).
     pub(super) fn unbounded() -> Self {
         Self::default()
     }
 
-    /// Bound parsing by `budget` wall-clock time, and cap the element count at
-    /// [`MAX_STRUCT_ELEMENTS`] as a companion guard against pathological trees.
     pub(super) fn from_option(budget: Option<Duration>) -> Self {
         match budget {
             None => Self::unbounded(),
@@ -35,8 +23,6 @@ impl ParseBudget {
         }
     }
 
-    /// Whether either bound has been exceeded at the current element count.
-    /// Always `false` for an unbounded guard.
     #[inline]
     pub(super) fn exceeded(&self, element_count: usize) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +35,6 @@ impl ParseBudget {
     }
 }
 
-/// A timer for measuring elapsed time, WASM-safe.
 #[derive(Clone, Copy)]
 pub(super) struct Timer {
     #[cfg(not(target_arch = "wasm32"))]
@@ -82,8 +67,4 @@ impl Timer {
     }
 }
 
-/// Maximum number of structure elements to parse.
-/// Trees larger than this cause expensive traversal (seconds for 50K+ elements).
-/// 10K elements is sufficient for any normal document; larger trees indicate
-/// deeply structured books where content-stream order works equally well.
 pub(super) const MAX_STRUCT_ELEMENTS: usize = 10_000;

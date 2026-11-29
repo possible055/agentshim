@@ -79,12 +79,8 @@ impl LineCollector {
         if self.current_number < self.start || self.current.len() >= LINE_PREFIX_BYTES {
             return;
         }
-        let remaining = LINE_PREFIX_BYTES.saturating_sub(self.current.len());
-        let bytes = text.as_bytes();
-        let mut end = bytes.len().min(remaining);
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let remaining = LINE_PREFIX_BYTES - self.current.len();
+        let end = text.floor_char_boundary(remaining);
         self.current.push_str(&text[..end]);
     }
 

@@ -11,8 +11,8 @@ export function canonicalOrUndefined(path: string): string | undefined {
 }
 
 interface EnginePoolEntry {
-  readonly engine: NativeEngine
-  readonly root: string
+  readonly acquired: AcquiredEngine
+  references: number
 }
 
 export interface AcquiredEngine {
@@ -28,7 +28,6 @@ export interface EngineCloseFailure {
 
 export class EnginePool {
   private readonly entries = new Map<string, EnginePoolEntry>()
-  private readonly refCounts = new Map<string, number>()
   private readonly pendingCloses = new Set<Promise<void>>()
   private disposed = false
 
@@ -51,55 +50,47 @@ export class EnginePool {
     let entry = this.entries.get(canonical)
     if (entry === undefined) {
       const engine = this.host.openEngine(canonical)
+      const acquired = { engine, root: canonical }
       try {
         engine.verifyBash()
       } catch (error) {
-        this.trackClose({ engine, root: canonical }, 'preflight')
+        this.trackClose(acquired, 'preflight')
         throw error
       }
-      entry = { engine, root: canonical }
+      entry = { acquired, references: 0 }
       this.entries.set(canonical, entry)
-      this.refCounts.set(canonical, 0)
     }
-    this.refCounts.set(canonical, (this.refCounts.get(canonical) ?? 0) + 1)
-    return entry
+    entry.references += 1
+    return entry.acquired
   }
 
   release(root: string): void {
-    const count = this.refCounts.get(root) ?? 0
-    if (count <= 1) {
-      this.refCounts.delete(root)
-      const entry = this.entries.get(root)
-      if (entry !== undefined) {
-        this.entries.delete(root)
-        this.trackClose(entry, 'release')
-      }
-    } else {
-      this.refCounts.set(root, count - 1)
+    const entry = this.entries.get(root)
+    if (entry === undefined) return
+
+    entry.references -= 1
+    if (entry.references === 0) {
+      this.entries.delete(root)
+      this.trackClose(entry.acquired, 'release')
     }
   }
 
   async dispose(): Promise<void> {
-    if (this.disposed) {
-      await Promise.allSettled(this.pendingCloses)
-      return
+    if (!this.disposed) {
+      this.disposed = true
+      const entries = [...this.entries.values()]
+      this.entries.clear()
+      for (const { acquired } of entries) this.trackClose(acquired, 'dispose')
     }
-    this.disposed = true
-    const entries = [...this.entries.values()]
-    this.entries.clear()
-    this.refCounts.clear()
-    for (const entry of entries) this.trackClose(entry, 'dispose')
     await Promise.allSettled(this.pendingCloses)
   }
 
-  private trackClose(entry: EnginePoolEntry, phase: EngineCloseFailure['phase']): void {
-    let tracked!: Promise<void>
-    tracked = entry.engine.close()
+  private trackClose(entry: AcquiredEngine, phase: EngineCloseFailure['phase']): void {
+    const tracked: Promise<void> = entry.engine.close()
       .catch((error: unknown) => {
         try {
           this.reportCloseFailure({ root: entry.root, phase, error })
         } catch {
-          // A diagnostic sink must not turn one close failure into an unhandled rejection.
         }
       })
       .finally(() => this.pendingCloses.delete(tracked))

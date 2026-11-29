@@ -54,11 +54,6 @@ pub struct ProcessRequest {
 }
 
 impl ProcessRequest {
-    /// Validate all scalar and environment constraints before foreground admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for malformed, conflicting, or oversized input.
     pub fn validate(&self, timeout_ceiling_ms: u64) -> Result<(), ProcessError> {
         if self.program.is_empty() {
             return Err(invalid("program must not be empty"));
@@ -196,8 +191,10 @@ fn environment_keys_equal(left: &str, right: &str) -> bool {
     let right = right.encode_utf16().collect::<Vec<_>>();
     let left_length = i32::try_from(left.len()).unwrap_or(i32::MAX);
     let right_length = i32::try_from(right.len()).unwrap_or(i32::MAX);
-    // Safety: both buffers outlive the call and the lengths match their slices;
-    // `CompareStringOrdinal` only reads them and is otherwise side-effect free.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "both buffers outlive the call and the lengths match their slices; `CompareStringOrdinal` only reads them and is otherwise side-effect free."
+    )]
     unsafe {
         CompareStringOrdinal(left.as_ptr(), left_length, right.as_ptr(), right_length, 1)
             == CSTR_EQUAL
@@ -209,11 +206,6 @@ fn environment_keys_equal(left: &str, right: &str) -> bool {
     left == right
 }
 
-/// Resolve and execute one structured process request.
-///
-/// # Errors
-///
-/// Returns validation, resolution, spawn, I/O, cancellation, timeout, cleanup, or output errors.
 #[cfg(any(test, feature = "bench-internals"))]
 pub fn execute(
     root: &Arc<RepositoryRoot>,
@@ -268,9 +260,6 @@ pub fn execute_output_with_budget(
     clippy::too_many_arguments,
     reason = "the execution entry mirrors the bash entry: bounds, budget, and optional capture"
 )]
-/// One resolved foreground `run_program` launch: final executable, argv, working
-/// directory, environment plan, and timeout, ready to spawn directly or through a
-/// sandbox-wrapped argv.
 #[derive(Debug)]
 pub(crate) struct PreparedRunProgram {
     pub(crate) resolved: ResolvedProgram,
@@ -309,9 +298,6 @@ pub(crate) fn prepare_run_program(
     })
 }
 
-/// Spawn one prepared foreground launch. `wrapped_argv` replaces the resolved argv
-/// wholesale when a sandbox wrapped it; the engine keeps tree ownership, pipes,
-/// timeout, capture ceiling, and cancellation either way.
 pub(crate) fn execute_prepared_run_program(
     prepared: PreparedRunProgram,
     wrapped_argv: Option<&[String]>,

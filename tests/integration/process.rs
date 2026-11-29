@@ -6,10 +6,6 @@ use std::path::PathBuf;
 #[cfg(unix)]
 use std::{os::unix::process::CommandExt, process::Stdio};
 
-/// Releases a fixture child when the owning test ends. The stop file must only
-/// appear after the child-liveness assertions, so the guard — not an explicit
-/// write — owns the release; a panicking test still releases its child instead
-/// of leaving a 30-second orphan behind.
 pub struct FixtureStopFile(pub PathBuf);
 
 impl Drop for FixtureStopFile {
@@ -18,17 +14,12 @@ impl Drop for FixtureStopFile {
     }
 }
 
-/// Runs the fixture child until the server kills it, the test releases the stop
-/// file, or the 30 s ceiling — matching the spawn timeout — passes. Polling for
-/// release replaces the old unconditional 30-second sleep, which turned every
-/// crashed run into a lingering orphan.
 fn hold_until_released(stop_env: &str) {
     let stop_file =
         std::env::var_os(stop_env).unwrap_or_else(|| panic!("fixture stop file {stop_env}"));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !std::path::Path::new(&stop_file).exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(50)); // sleep-allow: fixture child polls for its release signal
-    }
+    poll_until_within(Duration::from_secs(30), "the fixture stop signal", || {
+        std::path::Path::new(&stop_file).exists().then_some(())
+    });
 }
 
 #[test]
@@ -127,9 +118,10 @@ fn unix_outcome_uncertain_parent_fixture() {
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
-    // Safety: `pre_exec` runs the closure between `fork` and `exec`, so it may
-    // only call async-signal-safe functions; `setsid` is, and the closure
-    // performs no allocation.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`pre_exec` runs the closure between `fork` and `exec`, so it may only call async-signal-safe functions; `setsid` is, and the closure performs no allocation."
+    )]
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -249,8 +241,13 @@ impl EscapedHelper {
             return;
         };
         let pid_i32 = i32::try_from(pid).expect("helper PID fits pid_t");
-        // SAFETY: The PID belongs to the fixture-created escaped helper.
-        unsafe { libc::kill(pid_i32, libc::SIGKILL) };
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The PID belongs to the fixture-created escaped helper."
+        )]
+        unsafe {
+            libc::kill(pid_i32, libc::SIGKILL)
+        };
         let deadline = Instant::now() + Duration::from_secs(2);
         while process_is_running(pid) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
@@ -270,8 +267,13 @@ pub fn process_is_running(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
-    // SAFETY: Signal zero performs a read-only existence check for the numeric PID.
-    unsafe { libc::kill(pid, 0) == 0 }
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "Signal zero performs a read-only existence check for the numeric PID."
+    )]
+    unsafe {
+        libc::kill(pid, 0) == 0
+    }
 }
 
 #[cfg(windows)]
@@ -282,15 +284,26 @@ pub fn process_is_running(pid: u32) -> bool {
     };
 
     const STILL_ACTIVE_EXIT_CODE: u32 = 259;
-    // SAFETY: OpenProcess receives a numeric PID and the returned handle is checked and closed.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "OpenProcess receives a numeric PID and the returned handle is checked and closed."
+    )]
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
         return false;
     }
     let mut exit_code = 0_u32;
-    // SAFETY: process is valid and exit_code points to writable memory.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "process is valid and exit_code points to writable memory."
+    )]
     let succeeded = unsafe { GetExitCodeProcess(process, &raw mut exit_code) } != 0;
-    // SAFETY: process is an owned handle returned by OpenProcess.
-    unsafe { CloseHandle(process) };
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "process is an owned handle returned by OpenProcess."
+    )]
+    unsafe {
+        CloseHandle(process)
+    };
     succeeded && exit_code == STILL_ACTIVE_EXIT_CODE
 }

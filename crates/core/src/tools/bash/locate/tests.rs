@@ -7,8 +7,6 @@ fn available_bash() -> Option<Arc<BashRuntime>> {
         .ok()
 }
 
-/// Flavor-matching argv for driving the probe execution helpers against any discovered
-/// runtime, including a busybox dispatcher reached through `AGENTSHIM_BASH`.
 fn probe_invocation<'a>(runtime: &BashRuntime, script: &'a str) -> Vec<&'a str> {
     if runtime.busybox_dispatch {
         vec!["sh", "-c", script]

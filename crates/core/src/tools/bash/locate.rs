@@ -22,16 +22,14 @@ const PROBE_BUDGET: Duration = Duration::from_secs(15);
 const PROBE_OUTPUT_BYTES: usize = 64 * 1024;
 const WAIT_SLICE: Duration = Duration::from_millis(10);
 const PROBE_MARKER: &str = "AGENTSHIM_BASH_PROBE_V1:";
-/// GNU bash sets `$BASH_VERSION`; busybox-w32 ash and its applet aliases never do, so the
-/// universal probe prints this sentinel for them and the flavor follows from the output.
+
 const ASH_FLAVOR_VERSION: &str = "busybox-ash";
 const PROBE_SCRIPT: &str = "printf 'AGENTSHIM_BASH_PROBE_V1:%s\\n' \"${BASH_VERSION:-busybox-ash}\"\ncommand locale -a 2>/dev/null || true";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellFlavor {
-    /// GNU Bash (Git Bash / MSYS2 / native Unix), which sets `$BASH_VERSION`.
     Bash,
-    /// POSIX shell without `$BASH_VERSION`: busybox-w32 ash and its applet aliases.
+
     Ash,
 }
 
@@ -39,13 +37,10 @@ pub enum ShellFlavor {
 pub struct BashRuntime {
     pub executable: PathBuf,
     pub locale: String,
-    /// `PATH` the shell runs with, or `None` to inherit the server's unchanged. See
-    /// [`toolchain_path`].
+
     pub path: Option<String>,
     pub flavor: ShellFlavor,
-    /// A busybox-w32 dispatcher routes a non-flag `argv[1]` to an applet, so shell
-    /// invocations carry the `sh` applet as an argv prefix. Only meaningful when
-    /// [`BashRuntime::flavor`] is [`ShellFlavor::Ash`].
+
     pub busybox_dispatch: bool,
 }
 
@@ -102,12 +97,6 @@ impl BashLocator {
         Self::capture_with_override(None)
     }
 
-    /// Like [`capture`], but an explicit caller-supplied override wins over the
-    /// ambient `AGENTSHIM_BASH`. Passing `None` falls back to the ambient value,
-    /// keeping [`capture`] behavior identical; a caller that already merged its
-    /// own environment separately from the host process environment passes its
-    /// resolved override here so instance configuration is honored even when
-    /// the host process never saw it.
     #[must_use]
     pub fn capture_with_override(override_path: Option<OsString>) -> Self {
         let inherited_path = std::env::var_os("PATH").unwrap_or_default();
@@ -133,8 +122,6 @@ impl BashLocator {
         }
     }
 
-    /// Probe once for this server instance. Clones share the result, while another
-    /// [`BashLocator`] captures and probes its own environment.
     pub fn resolve(
         &self,
         cancellation: &CancellationToken,
@@ -377,8 +364,6 @@ fn validate_override(
             path.display()
         )));
     }
-    // The raw form first, so a WSL launcher or Store alias is rejected without executing
-    // anything; the canonical form also catches a link that resolves into an excluded tree.
     if is_excluded(path) {
         return Err(ProbeError::Unavailable(excluded_override_message(path)));
     }
@@ -419,10 +404,6 @@ fn candidates(inherited_path: &OsStr) -> Vec<PathBuf> {
     )
 }
 
-/// A `bash.exe` on `PATH` is a deliberate full-bash install and must win over busybox,
-/// which often arrives as a side effect of another tool; busybox is strictly a last
-/// fallback. The Unicode u-build leads the busybox names because the ANSI builds ignore
-/// `LANG`/`LC_ALL` and mangle non-ASCII paths on non-UTF-8 system code pages.
 #[cfg(windows)]
 fn candidates_with(
     program_files: &[Option<OsString>],
@@ -482,8 +463,6 @@ fn candidates(inherited_path: &OsStr) -> Vec<PathBuf> {
     candidates
 }
 
-/// Every `PATH` hit in order: an earlier hit that discovery excludes must not hide a
-/// later Git Bash.
 fn search_path(name: &str, inherited_path: &OsStr) -> Vec<PathBuf> {
     std::env::split_paths(inherited_path)
         .filter(|entry| !entry.as_os_str().is_empty())
@@ -500,9 +479,6 @@ fn toolchain_path(
 ) -> Option<String> {
     let own = executable.parent()?;
     if busybox_dispatch {
-        // A busybox dispatcher is its own toolchain: applets resolve through ash's builtin
-        // table, and the own directory ahead of `PATH` only serves explicit
-        // `busybox <applet>` invocations inside a command line.
         return join_ahead_of_inherited(vec![own.to_owned()], inherited_path);
     }
     if !own
@@ -565,8 +541,6 @@ fn is_excluded(candidate: &Path) -> bool {
     is_excluded_with(candidate, system_root.as_deref())
 }
 
-/// Slash forms must agree (`/` and `\` are the same path to Win32), and `SystemRoot` must
-/// match on a component boundary so sibling directories like `C:\Windows-Tools` survive.
 #[cfg(windows)]
 fn is_excluded_with(candidate: &Path, system_root: Option<&OsStr>) -> bool {
     let rendered = normalized_windows_path(candidate);
@@ -597,9 +571,6 @@ fn is_excluded(_candidate: &Path) -> bool {
     false
 }
 
-/// Mirrors the busybox-w32 dispatcher's own `argv[0]` rule: lowercase the basename, strip
-/// `.exe`, and match the `busybox` prefix. Prefixed lookalikes (`busybox-helper.exe`) are
-/// accepted on purpose — a probe failure is the safe fallback for a non-busybox namesake.
 fn busybox_dispatch(executable: &Path) -> bool {
     executable.file_stem().is_some_and(|stem| {
         stem.to_string_lossy()
@@ -611,9 +582,6 @@ fn busybox_dispatch(executable: &Path) -> bool {
 const DISPATCH_PROBE_ARGS: &[&str] = &["sh", "-c", PROBE_SCRIPT];
 const APPLET_PROBE_ARGS: &[&str] = &["-c", PROBE_SCRIPT];
 
-/// `sh -c <script>` for a busybox dispatcher, whose `argv[1]` must be an applet name, and
-/// plain `-c <script>` otherwise. Long options are deliberately absent: ash rejects them
-/// since FRP-5579, and a non-interactive `-c` bash runs no profile or rc anyway.
 fn probe_args(busybox_dispatch: bool) -> &'static [&'static str] {
     if busybox_dispatch {
         DISPATCH_PROBE_ARGS
@@ -773,9 +741,6 @@ fn probe_environment(path: Option<&str>) -> EnvironmentPlan {
     environment
         .removed
         .extend(super::STRIPPED_INHERITED_ENV.map(str::to_owned));
-    // The universal probe reads `$BASH_VERSION` to tell GNU Bash from ash: an exported
-    // host value would make an ash runtime look like Bash, and only a shell that sets the
-    // variable itself may.
     environment.removed.push("BASH_VERSION".to_owned());
     environment
         .overrides

@@ -1,14 +1,3 @@
-//! Pure Rust reader for legacy PowerPoint Binary (.ppt) files.
-//!
-//! # Example
-//!
-//! ```ignore
-//! use office_oxide::ppt::PptDocument;
-//!
-//! let doc = PptDocument::open("presentation.ppt").unwrap();
-//! println!("{}", doc.plain_text());
-//! ```
-
 mod document;
 mod error;
 mod persist;

@@ -1,20 +1,10 @@
-//! Shared String Table (SST) parsing for BIFF8.
-//!
-//! The SST record contains all unique strings referenced by cells.
-//! Strings can be compressed (Latin-1) or uncompressed (UTF-16LE).
-
 use super::error::{Result, XlsError};
 
-/// Parse the SST record data (already merged with CONTINUE records).
-///
-/// Returns a vector of strings.
 pub fn parse_sst(data: &[u8]) -> Result<Vec<String>> {
     if data.len() < 8 {
         return Err(XlsError::Corrupted("SST too short".into()));
     }
 
-    // Total string count (appearances) at offset 0 (u32).
-    // Unique string count at offset 4 (u32).
     let unique_count = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
     check_budget("office_xls_shared_strings", unique_count)?;
     let mut strings = Vec::with_capacity(unique_count);
@@ -39,11 +29,6 @@ pub fn parse_sst(data: &[u8]) -> Result<Vec<String>> {
     Ok(strings)
 }
 
-/// Read a BIFF8 Unicode string from the data at the given position.
-///
-/// BIFF8 strings: [char_count: u16][flags: u8][optional rt_count: u16][optional ext_size: u32][chars][rich text runs][ext data]
-///
-/// Returns (string, new_position).
 pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
     if pos + 3 > data.len() {
         return Err(XlsError::Corrupted(format!(
@@ -55,17 +40,16 @@ pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
     let flags = data[pos + 2];
     let mut offset = pos + 3;
 
-    // Sanity check: char_count shouldn't exceed remaining data.
-    let max_possible = (data.len() - offset) * 2; // generous upper bound
+    let max_possible = (data.len() - offset) * 2;
     if char_count > max_possible {
         return Err(XlsError::Corrupted(format!(
             "string char_count {char_count} exceeds data at {pos}"
         )));
     }
 
-    let is_wide = (flags & 0x01) != 0; // 16-bit characters
-    let has_rich = (flags & 0x08) != 0; // rich text runs follow
-    let has_ext = (flags & 0x04) != 0; // extended (Far East) data follows
+    let is_wide = (flags & 0x01) != 0;
+    let has_rich = (flags & 0x08) != 0;
+    let has_ext = (flags & 0x04) != 0;
 
     let rt_count = if has_rich {
         if offset + 2 > data.len() {
@@ -94,7 +78,6 @@ pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
         0
     };
 
-    // Read the character data.
     let s = if is_wide {
         let byte_len = char_count
             .checked_mul(2)
@@ -117,7 +100,6 @@ pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
         offset += byte_len;
         String::from_utf16_lossy(&chars)
     } else {
-        // Compressed: 1 byte per char, Latin-1.
         if offset
             .checked_add(char_count)
             .is_none_or(|end| end > data.len())
@@ -134,7 +116,6 @@ pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
         s
     };
 
-    // Skip rich text formatting runs (4 bytes each).
     offset = offset
         .checked_add(
             rt_count
@@ -143,7 +124,6 @@ pub fn read_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
         )
         .ok_or_else(|| XlsError::Corrupted("rich text offset overflow".into()))?;
 
-    // Skip extended data.
     offset = offset
         .checked_add(ext_size)
         .ok_or_else(|| XlsError::Corrupted("extended string offset overflow".into()))?;
@@ -162,7 +142,6 @@ fn check_budget(resource: &'static str, observed: usize) -> Result<()> {
         .map_err(XlsError::from)
 }
 
-/// Read a short Unicode string (1-byte char count, used in BOUNDSHEET etc.)
 pub fn read_short_unicode_string(data: &[u8], pos: usize) -> Result<(String, usize)> {
     if pos + 2 > data.len() {
         return Err(XlsError::Corrupted("short string truncated".into()));
@@ -209,16 +188,13 @@ mod tests {
 
     #[test]
     fn parse_compressed_sst() {
-        // SST: total=2, unique=2, then two compressed strings "AB" and "CD".
         let mut data = Vec::new();
-        data.extend_from_slice(&2u32.to_le_bytes()); // total
-        data.extend_from_slice(&2u32.to_le_bytes()); // unique
-        // String "AB": char_count=2, flags=0 (compressed, no rich, no ext)
+        data.extend_from_slice(&2u32.to_le_bytes());
+        data.extend_from_slice(&2u32.to_le_bytes());
         data.extend_from_slice(&2u16.to_le_bytes());
-        data.push(0x00); // flags
+        data.push(0x00);
         data.push(b'A');
         data.push(b'B');
-        // String "CD"
         data.extend_from_slice(&2u16.to_le_bytes());
         data.push(0x00);
         data.push(b'C');
@@ -233,10 +209,9 @@ mod tests {
         let mut data = Vec::new();
         data.extend_from_slice(&1u32.to_le_bytes());
         data.extend_from_slice(&1u32.to_le_bytes());
-        // Wide string "Hi" (UTF-16LE)
-        data.extend_from_slice(&2u16.to_le_bytes()); // 2 chars
-        data.push(0x01); // flags = wide
-        data.extend_from_slice(&b'H'.to_le_bytes()); // 'H' as u16 LE
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.push(0x01);
+        data.extend_from_slice(&b'H'.to_le_bytes());
         data.push(0x00);
         data.extend_from_slice(&b'i'.to_le_bytes());
         data.push(0x00);
@@ -250,13 +225,11 @@ mod tests {
         let mut data = Vec::new();
         data.extend_from_slice(&1u32.to_le_bytes());
         data.extend_from_slice(&1u32.to_le_bytes());
-        // String with rich text: "AB"
-        data.extend_from_slice(&2u16.to_le_bytes()); // 2 chars
-        data.push(0x08); // flags = has_rich (compressed)
-        data.extend_from_slice(&1u16.to_le_bytes()); // 1 rich text run
+        data.extend_from_slice(&2u16.to_le_bytes());
+        data.push(0x08);
+        data.extend_from_slice(&1u16.to_le_bytes());
         data.push(b'A');
         data.push(b'B');
-        // Rich text run (4 bytes, we skip it)
         data.extend_from_slice(&[0x00, 0x00, 0x01, 0x00]);
 
         let strings = parse_sst(&data).unwrap();
@@ -265,7 +238,6 @@ mod tests {
 
     #[test]
     fn read_short_compressed() {
-        // "Test" as short string: len=4, flags=0, "Test"
         let data = [4, 0x00, b'T', b'e', b's', b't'];
         let (s, pos) = read_short_unicode_string(&data, 0).unwrap();
         assert_eq!(s, "Test");
@@ -274,7 +246,7 @@ mod tests {
 
     #[test]
     fn read_short_wide() {
-        let mut data = vec![2u8, 0x01]; // 2 chars, wide
+        let mut data = vec![2u8, 0x01];
         data.extend_from_slice(&(b'O' as u16).to_le_bytes());
         data.extend_from_slice(&(b'K' as u16).to_le_bytes());
         let (s, pos) = read_short_unicode_string(&data, 0).unwrap();

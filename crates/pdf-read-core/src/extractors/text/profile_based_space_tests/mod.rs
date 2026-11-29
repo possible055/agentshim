@@ -3,7 +3,6 @@ use super::*;
 mod adaptive_thresholds;
 mod profiles;
 
-/// Compact TextSpan builder for the intervening-ink decimal tests.
 fn digit_test_span(text: &str, bbox: Rect, font_size: f32) -> TextSpan {
     TextSpan {
         provenance: None,

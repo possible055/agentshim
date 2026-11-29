@@ -31,11 +31,6 @@ import {
   visibleNames,
 } from './helpers/composition.ts'
 
-// Plugin assembly without native engine execution paths: catalog topology, prompt
-// shadowing, install/rollback lifecycle, and multi-workspace pooling. Activation
-// still stages the native addon (see helpers/composition.ts); the specs that drive
-// the native engine, background jobs, sandbox, and attachments live in
-// composition.spec.ts.
 
 const sharedConstraints = JSON.parse(await readFile(
   fileURLToPath(new URL('../../../evals/host-constraints.json', import.meta.url)),
@@ -86,8 +81,6 @@ describe('agent scope replacement', () => {
     const replaced = await runTool(ctx, agent, 'bash', { command: 'true', description: 'Run successful command' })
     expect(replaced).toContain('Exit code: 0')
     const read = ctx.tools.schemas(agent).find(schema => schema.name === 'read')
-    // The description is served by the engine catalog; only machine-readable
-    // invariants are pinned here, never wording (see contract tests in the engine).
     expect(read?.description).toBeDefined()
     expect(read?.description).not.toBe('inherited read')
     expect(read?.description).not.toContain('AGENTSHIM_')

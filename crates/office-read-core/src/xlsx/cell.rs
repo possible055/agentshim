@@ -1,19 +1,15 @@
 use std::fmt;
 
-/// Zero-based column/row indices for a cell reference like "A1".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CellRef {
-    /// 0-based column index (A=0, B=1, ..., XFD=16383).
     pub col: u32,
-    /// 0-based row index (displayed as 1-based in Excel).
+
     pub row: u32,
 }
 
 impl CellRef {
-    /// Parse a cell reference string like "A1" into zero-based indices.
     pub fn parse(reference: &str) -> Option<Self> {
         let bytes = reference.as_bytes();
-        // Find where letters end and digits begin
         let col_end = bytes
             .iter()
             .position(|b| b.is_ascii_digit())
@@ -31,7 +27,6 @@ impl CellRef {
         Some(CellRef { col, row: row - 1 })
     }
 
-    /// Convert a column letter string to a 0-based index: "A" -> 0, "Z" -> 25, "AA" -> 26.
     pub fn parse_col(col_str: &str) -> Option<u32> {
         if col_str.is_empty() {
             return None;
@@ -47,10 +42,9 @@ impl CellRef {
         Some(result - 1)
     }
 
-    /// Convert a 0-based column index to a column letter string: 0 -> "A", 25 -> "Z", 26 -> "AA".
     pub fn col_name(col: u32) -> String {
         let mut result = Vec::new();
-        let mut n = col + 1; // 1-based for the math
+        let mut n = col + 1;
         while n > 0 {
             n -= 1;
             result.push(b'A' + (n % 26) as u8);
@@ -67,31 +61,27 @@ impl fmt::Display for CellRef {
     }
 }
 
-/// Parsed cell value (after shared string dereferencing).
 #[derive(Debug, Clone)]
 pub enum CellValue {
-    /// Cell is empty.
     Empty,
-    /// Numeric value.
+
     Number(f64),
-    /// Inline or resolved string.
+
     String(String),
-    /// Index into the shared string table (resolved after SST is loaded).
+
     SharedString(u32),
-    /// Boolean value.
+
     Boolean(bool),
-    /// Error value like `#DIV/0!`, `#REF!`, etc.
+
     Error(String),
 }
 
-/// A raw cell as parsed from worksheet XML.
 #[derive(Debug, Clone)]
 pub struct Cell {
-    /// Parsed cell reference (column, row).
     pub reference: CellRef,
-    /// The cell's value.
+
     pub value: CellValue,
-    /// Style index (`s` attribute) referencing the cellXfs array.
+
     pub style_index: Option<u32>,
 }
 

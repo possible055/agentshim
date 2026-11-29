@@ -1,48 +1,40 @@
-//! PDF object types.
-
 use crate::error::{Error, Result};
 
-/// PDF object representation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Object {
-    /// Null object
     Null,
-    /// Boolean value
+
     Boolean(bool),
-    /// Integer value
+
     Integer(i64),
-    /// Real (floating-point) value
+
     Real(f64),
-    /// String (byte array)
+
     String(Vec<u8>),
-    /// Name (starting with /)
+
     Name(String),
-    /// Array of objects
+
     Array(Vec<Object>),
-    /// Dictionary (key-value pairs)
+
     Dictionary(std::collections::HashMap<String, Object>),
-    /// Stream (dictionary + data)
+
     Stream {
-        /// Stream dictionary
         dict: std::collections::HashMap<String, Object>,
-        /// Stream data
+
         data: bytes::Bytes,
     },
-    /// Indirect object reference
+
     Reference(ObjectRef),
 }
 
-/// Reference to an indirect object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct ObjectRef {
-    /// Object number
     pub id: u32,
-    /// Generation number
+
     pub gen: u16,
 }
 
 impl ObjectRef {
-    /// Create a new object reference.
     pub fn new(id: u32, gen: u16) -> Self {
         Self { id, gen }
     }
@@ -54,15 +46,6 @@ impl std::fmt::Display for ObjectRef {
     }
 }
 
-/// Encode a Rust `&str` as a PDF text string byte sequence.
-///
-/// Uses PDFDocEncoding (direct code-point byte) for strings whose characters
-/// all fall within U+0000–U+00FF.  Falls back to UTF-16BE with leading BOM
-/// (`0xFE 0xFF`) for any string that contains a code point above U+00FF.
-///
-/// This is the encoding required by ISO 32000-2 §7.9.2 for all PDF text
-/// strings (metadata fields, annotation text, bookmark titles, form field
-/// values, page-label prefixes, etc.).
 pub fn encode_pdf_text_string(s: &str) -> Vec<u8> {
     if s.chars().all(|c| (c as u32) <= 0x00FF) {
         s.chars().map(|c| c as u8).collect()
@@ -77,19 +60,10 @@ pub fn encode_pdf_text_string(s: &str) -> Vec<u8> {
 }
 
 impl Object {
-    /// Create a PDF text string object from a Rust string.
-    ///
-    /// Accepts `&str`, `String`, or any type that implements `AsRef<str>`.
-    /// Encodes using PDFDocEncoding for characters within U+0000–U+00FF,
-    /// or UTF-16BE with BOM for strings that contain characters above U+00FF.
     pub fn text_string(s: impl AsRef<str>) -> Self {
         Object::String(encode_pdf_text_string(s.as_ref()))
     }
 
-    /// Get the type name of this object (without data).
-    ///
-    /// Returns a human-readable type name like "String", "Array", "Dictionary", etc.
-    /// without including the actual data content.
     pub fn type_name(&self) -> &'static str {
         match self {
             Object::Null => "Null",
@@ -105,7 +79,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to integer.
     pub fn as_integer(&self) -> Option<i64> {
         match self {
             Object::Integer(i) => Some(*i),
@@ -113,7 +86,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to name.
     pub fn as_name(&self) -> Option<&str> {
         match self {
             Object::Name(s) => Some(s),
@@ -121,7 +93,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to dictionary. Works for both Dictionary and Stream objects.
     pub fn as_dict(&self) -> Option<&std::collections::HashMap<String, Object>> {
         match self {
             Object::Dictionary(d) => Some(d),
@@ -130,7 +101,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to array.
     pub fn as_array(&self) -> Option<&Vec<Object>> {
         match self {
             Object::Array(arr) => Some(arr),
@@ -138,7 +108,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to reference.
     pub fn as_reference(&self) -> Option<ObjectRef> {
         match self {
             Object::Reference(r) => Some(*r),
@@ -146,7 +115,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to boolean.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Object::Boolean(b) => Some(*b),
@@ -154,7 +122,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to real number.
     pub fn as_real(&self) -> Option<f64> {
         match self {
             Object::Real(r) => Some(*r),
@@ -162,7 +129,6 @@ impl Object {
         }
     }
 
-    /// Try to cast to string (bytes).
     pub fn as_string(&self) -> Option<&[u8]> {
         match self {
             Object::String(s) => Some(s),
@@ -170,49 +136,14 @@ impl Object {
         }
     }
 
-    /// Check if object is null.
     pub fn is_null(&self) -> bool {
         matches!(self, Object::Null)
     }
 
-    /// Decode stream data using filters specified in the stream dictionary.
-    ///
-    /// This is a convenience method that calls `decode_stream_data_with_decryption`
-    /// with no encryption parameters.
-    ///
-    /// # Returns
-    ///
-    /// The decoded stream data, or an error if this is not a stream object
-    /// or if decoding fails.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// use pdf_oxide::object::Object;
-    ///
-    /// # fn example(stream_obj: Object) -> Result<(), Box<dyn std::error::Error>> {
-    /// let decoded_data = stream_obj.decode_stream_data()?;
-    /// # Ok(())
-    /// # }
-    /// ```
     pub fn decode_stream_data(&self) -> Result<Vec<u8>> {
         self.decode_stream_data_with_decryption(None, 0, 0)
     }
 
-    /// Decode stream data with optional decryption.
-    ///
-    /// PDF Spec: Section 7.6.2 - General Encryption Algorithm states that streams
-    /// must be decrypted BEFORE applying filters (decompression).
-    ///
-    /// # Arguments
-    ///
-    /// * `decryption_fn` - Optional decryption function (from EncryptionHandler)
-    /// * `obj_num` - Object number (for encryption key derivation)
-    /// * `gen_num` - Generation number (for encryption key derivation)
-    ///
-    /// # Returns
-    ///
-    /// The decoded stream data, or an error if decoding/decryption fails.
     pub fn decode_stream_data_with_decryption(
         &self,
         decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
@@ -221,12 +152,6 @@ impl Object {
     ) -> Result<Vec<u8>> {
         match self {
             Object::Stream { dict, data } => {
-                // Step 1: Decrypt stream data BEFORE applying filters
-                // PDF Spec: Section 7.6.2 - Encryption must be applied before compression
-                //
-                // IMPORTANT: For encrypted streams, we must NOT trim whitespace before decryption
-                // because encrypted data is binary and trimming might corrupt it (especially for AES
-                // where the first 16 bytes are the IV). We only trim for unencrypted streams.
                 let decrypted_data = if let Some(decrypt) = decryption_fn {
                     log::debug!(
                         "Decrypting stream for object {} {} (length: {} bytes)",
@@ -234,7 +159,6 @@ impl Object {
                         gen_num,
                         data.len()
                     );
-                    // For encrypted streams, pass raw data without trimming
                     match decrypt(data) {
                         Ok(data) => {
                             log::debug!("Decryption successful: {} bytes", data.len());
@@ -251,32 +175,19 @@ impl Object {
                         }
                     }
                 } else {
-                    // `parse_stream_data` in the parser already consumes
-                    // exactly one EOL after the `stream` keyword per
-                    // ISO 32000-1:2008 §7.3.8.1, so `data` begins with the
-                    // first byte of actual stream content. Re-trimming
-                    // CR/LF here would corrupt binary streams that
-                    // legitimately start with 0x0A or 0x0D — e.g. an
-                    // Indexed palette whose first CMYK byte is 0x0D.
                     data.to_vec()
                 };
 
-                // Step 2: Apply filters (decompression)
-                // PDF Spec: ISO 32000-1:2008, Section 7.3.8.2 - Stream Objects
                 let filters = dict
                     .get("Filter")
                     .map(extract_filter_names)
                     .unwrap_or_default();
 
                 if filters.is_empty() {
-                    // No filters, return decrypted data
                     Ok(decrypted_data)
                 } else {
-                    // Get decode parameters if present
-                    // PDF Spec: ISO 32000-1:2008, Section 7.4.2 - DecodeParms
                     let decode_params = extract_decode_params(dict.get("DecodeParms"));
 
-                    // Decode using filter pipeline with parameters
                     crate::decoders::decode_stream_with_params(
                         &decrypted_data,
                         &filters,
@@ -285,9 +196,6 @@ impl Object {
                 }
             }
             Object::Dictionary(dict) => {
-                // Per ISO 32000, every stream is a dictionary. Some PDFs (e.g.,
-                // SafeDocs Dialect-StreamIsDict.pdf) store objects as plain
-                // dictionaries where a stream is expected. Treat as empty stream.
                 log::warn!("Dictionary used where Stream expected, treating as empty stream");
                 let filters = dict
                     .get("Filter")
@@ -312,11 +220,6 @@ impl Object {
     }
 }
 
-/// Extract filter names from a Filter object.
-///
-/// The Filter entry can be either:
-/// - A single Name (e.g., /FlateDecode)
-/// - An Array of Names (e.g., [/ASCII85Decode /FlateDecode])
 fn extract_filter_names(filter_obj: &Object) -> Vec<String> {
     match filter_obj {
         Object::Name(name) => vec![name.clone()],
@@ -328,31 +231,17 @@ fn extract_filter_names(filter_obj: &Object) -> Vec<String> {
     }
 }
 
-/// Extract decode parameters from a DecodeParms object.
-///
-/// PDF Spec: ISO 32000-1:2008, Section 7.4.2 - LZWDecode and FlateDecode Parameters
-///
-/// The DecodeParms entry can be:
-/// - A dictionary (for single filter)
-/// - An array of dictionaries (for multiple filters)
-/// - Null or absent (no parameters)
-///
-/// This function extracts predictor parameters used for PNG/TIFF encoding.
 fn extract_decode_params(params_obj: Option<&Object>) -> Option<crate::decoders::DecodeParams> {
     let dict = match params_obj? {
         Object::Dictionary(d) => d,
-        Object::Array(arr) => {
-            // For array, take the first non-null dictionary
-            arr.iter().filter_map(|obj| obj.as_dict()).next()?
-        }
+        Object::Array(arr) => arr.iter().filter_map(|obj| obj.as_dict()).next()?,
         _ => return None,
     };
 
-    // Extract predictor parameters per PDF Spec Table 3.7
     let predictor = dict
         .get("Predictor")
         .and_then(|obj| obj.as_integer())
-        .unwrap_or(1); // Default: no prediction
+        .unwrap_or(1);
 
     let columns = dict
         .get("Columns")
@@ -377,54 +266,21 @@ fn extract_decode_params(params_obj: Option<&Object>) -> Option<crate::decoders:
     })
 }
 
-/// Extract CCITT-specific decode parameters from a DecodeParms object.
-///
-/// PDF Spec: ISO 32000-1:2008, Section 7.4.6 - CCITTFaxDecode Filter Parameters
-///
-/// The DecodeParms entry can be:
-/// - A dictionary (for single filter)
-/// - An array of dictionaries (for multiple filters)
-/// - Null or absent (no parameters, use defaults)
-///
-/// CCITT parameters:
-/// - /K: Group indicator (-1=Group 4, 0=Group 3 1-D, >0=Group 3 2-D)
-/// - /Columns: Image width in pixels
-/// - /Rows: Image height in pixels (optional)
-/// - /BlackIs1: Pixel interpretation (false=white is 0, true=white is 1)
-/// - /EndOfLine: Include EOL code (default false)
-/// - /EncodedByteAlign: Byte-aligned encoding (default false)
-/// - /EndOfBlock: Include RTC code (default true)
 pub fn extract_ccitt_params(params_obj: Option<&Object>) -> Option<crate::decoders::CcittParams> {
     extract_ccitt_params_with_width(params_obj, None)
 }
 
-/// Extract CCITT decompression parameters from a PDF object with optional width override.
-///
-/// This function extracts CCITT Group 3 or Group 4 decompression parameters from a PDF
-/// /DecodeParms dictionary. If image_width is provided, it will be used as the /Columns
-/// parameter, overriding any value in the dictionary.
-///
-/// # Arguments
-/// * `params_obj` - Optional PDF object containing CCITT parameters (Dictionary or Array)
-/// * `image_width` - Optional width override to use as /Columns parameter
-///
-/// # Returns
-/// Some(CcittParams) if valid parameters are found, None otherwise
 pub fn extract_ccitt_params_with_width(
     params_obj: Option<&Object>,
     image_width: Option<u32>,
 ) -> Option<crate::decoders::CcittParams> {
     let dict = match params_obj? {
         Object::Dictionary(d) => d,
-        Object::Array(arr) => {
-            // For array, take the first non-null dictionary
-            arr.iter().filter_map(|obj| obj.as_dict()).next()?
-        }
+        Object::Array(arr) => arr.iter().filter_map(|obj| obj.as_dict()).next()?,
         _ => return None,
     };
 
-    // Extract CCITT parameters with PDF defaults
-    let k = dict.get("K").and_then(|obj| obj.as_integer()).unwrap_or(-1); // Default: Group 4
+    let k = dict.get("K").and_then(|obj| obj.as_integer()).unwrap_or(-1);
 
     let columns = dict
         .get("Columns")
@@ -441,22 +297,22 @@ pub fn extract_ccitt_params_with_width(
     let black_is_1 = dict
         .get("BlackIs1")
         .and_then(|obj| obj.as_bool())
-        .unwrap_or(false); // PDF default: white=0, black=1
+        .unwrap_or(false);
 
     let end_of_line = dict
         .get("EndOfLine")
         .and_then(|obj| obj.as_bool())
-        .unwrap_or(false); // PDF default: no EOL
+        .unwrap_or(false);
 
     let encoded_byte_align = dict
         .get("EncodedByteAlign")
         .and_then(|obj| obj.as_bool())
-        .unwrap_or(false); // PDF default: no alignment
+        .unwrap_or(false);
 
     let end_of_block = dict
         .get("EndOfBlock")
         .and_then(|obj| obj.as_bool())
-        .unwrap_or(true); // PDF default: RTC code present
+        .unwrap_or(true);
 
     Some(crate::decoders::CcittParams {
         k,

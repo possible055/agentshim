@@ -1,19 +1,5 @@
-//! DBSCAN clustering for text layout analysis.
-//!
-//! This module implements DBSCAN (Density-Based Spatial Clustering of Applications
-//! with Noise) for grouping characters into words and words into lines.
-//!
-//! Note: This module is currently feature-gated but linfa-clustering API has changed.
-//! For Phase 8 MVP, we use simplified distance-based clustering instead.
-
 use crate::layout::text_block::{TextBlock, TextChar};
 
-/// Cluster characters into words using spatial DBSCAN (fallback).
-///
-/// This is the fallback implementation used when the `ml` feature is not enabled.
-/// It uses true spatial DBSCAN that checks ALL characters within epsilon distance,
-/// not just consecutive ones. This fixes word segmentation issues where characters
-/// may be out of order in the input array.
 pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usize>> {
     if chars.is_empty() {
         return vec![];
@@ -23,11 +9,6 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
         return vec![vec![0]];
     }
 
-    // Optimized spatial clustering using sort-based approach: O(n log n)
-    // Instead of O(n²) brute-force DBSCAN, sort characters by Y then X,
-    // and scan linearly to find connected components.
-
-    // Create indices sorted by Y (line grouping), then X (reading order)
     let mut indices: Vec<usize> = (0..chars.len()).collect();
     indices.sort_by(|&a, &b| {
         let y_cmp =
@@ -38,7 +19,6 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
         crate::utils::safe_float_cmp(chars[a].bbox.center().x, chars[b].bbox.center().x)
     });
 
-    // Group into lines first (chars within font_size * 0.5 vertically)
     let mut lines: Vec<Vec<usize>> = vec![];
     let mut current_line: Vec<usize> = vec![indices[0]];
     let mut line_y = chars[indices[0]].bbox.center().y;
@@ -58,11 +38,9 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
         lines.push(current_line);
     }
 
-    // Within each line, cluster by X-proximity (gap <= epsilon)
     let mut clusters: Vec<Vec<usize>> = vec![];
 
     for line in &lines {
-        // Line is already sorted by X from the initial sort
         let mut cluster = vec![line[0]];
 
         for &idx in &line[1..] {
@@ -74,7 +52,6 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
             if x_gap <= epsilon {
                 cluster.push(idx);
             } else {
-                // Sort cluster by X position (left-to-right)
                 cluster.sort_by(|&a, &b| {
                     crate::utils::safe_float_cmp(chars[a].bbox.x, chars[b].bbox.x)
                 });
@@ -83,7 +60,6 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
             }
         }
 
-        // Don't forget the last cluster
         cluster.sort_by(|&a, &b| crate::utils::safe_float_cmp(chars[a].bbox.x, chars[b].bbox.x));
         clusters.push(cluster);
     }
@@ -91,21 +67,11 @@ pub fn cluster_chars_into_words(chars: &[TextChar], epsilon: f32) -> Vec<Vec<usi
     clusters
 }
 
-/// Cluster words into lines using column-aware Y-coordinate grouping (fallback).
-///
-/// This is a simplified implementation used when the `ml` feature is not enabled.
-/// It groups words that have similar Y coordinates AND are horizontally connected,
-/// avoiding mixing words from different columns.
 pub fn cluster_words_into_lines(words: &[TextBlock], epsilon_y: f32) -> Vec<Vec<usize>> {
     if words.is_empty() {
         return vec![];
     }
 
-    // Optimized clustering using sort-based approach: O(n log n)
-    // Sort words by Y coordinate, then group consecutive words within epsilon_y.
-    // Within each Y-group, split by column gaps, font-size-relative.
-
-    // Sort indices by Y coordinate
     let mut indices: Vec<usize> = (0..words.len()).collect();
     indices.sort_by(|&a, &b| {
         let y_cmp = crate::utils::safe_float_cmp(words[b].bbox.y, words[a].bbox.y);
@@ -115,7 +81,6 @@ pub fn cluster_words_into_lines(words: &[TextBlock], epsilon_y: f32) -> Vec<Vec<
         crate::utils::safe_float_cmp(words[a].bbox.x, words[b].bbox.x)
     });
 
-    // Group into Y-bands (words within epsilon_y vertically)
     let mut y_bands: Vec<Vec<usize>> = vec![];
     let mut current_band: Vec<usize> = vec![indices[0]];
     let mut band_y = words[indices[0]].bbox.y;
@@ -133,11 +98,9 @@ pub fn cluster_words_into_lines(words: &[TextBlock], epsilon_y: f32) -> Vec<Vec<
         y_bands.push(current_band);
     }
 
-    // Within each Y-band, sort by X and split by column gaps
     let mut clusters: Vec<Vec<usize>> = vec![];
 
     for band in &mut y_bands {
-        // Sort by X within band
         band.sort_by(|&a, &b| crate::utils::safe_float_cmp(words[a].bbox.x, words[b].bbox.x));
 
         let mut cluster = vec![band[0]];
@@ -148,15 +111,6 @@ pub fn cluster_words_into_lines(words: &[TextBlock], epsilon_y: f32) -> Vec<Vec<
                 .abs()
                 .min((words[prev_idx].bbox.left() - words[idx].bbox.right()).abs());
 
-            // Font-size-relative column-gap threshold (mirrors
-            // `is_column_gap` in the markdown converter): a flat 50pt
-            // split made the gap-between-cells decision depend only on
-            // how wide a row's words happened to be — a header row of
-            // short words ("CEP"/"Cidade"/"UF") cleared 50pt and split
-            // into one line per cell, while the value row directly below
-            // it ("73751-452"/"PLANALTINA"/"GO") ate into the same column
-            // width and stayed under 50pt, merging into one line — even
-            // though both rows share the same column gutters.
             let font_size_ref = words[idx].avg_font_size.max(words[prev_idx].avg_font_size);
             let column_gap_threshold = (font_size_ref * 3.0).max(30.0);
 
@@ -220,14 +174,12 @@ mod tests {
 
     #[test]
     fn test_cluster_chars_into_words() {
-        // "Hello World" - two words
         let chars = vec![
             mock_char('H', 0.0, 0.0),
             mock_char('e', 11.0, 0.0),
             mock_char('l', 22.0, 0.0),
             mock_char('l', 33.0, 0.0),
             mock_char('o', 44.0, 0.0),
-            // Big gap
             mock_char('W', 100.0, 0.0),
             mock_char('o', 111.0, 0.0),
             mock_char('r', 122.0, 0.0),
@@ -237,17 +189,14 @@ mod tests {
 
         let clusters = cluster_chars_into_words(&chars, 20.0);
 
-        // Should have 2 clusters
         assert_eq!(clusters.len(), 2);
 
-        // First cluster: "Hello" (indices 0-4)
         assert!(clusters[0].contains(&0));
         assert!(clusters[0].contains(&1));
         assert!(clusters[0].contains(&2));
         assert!(clusters[0].contains(&3));
         assert!(clusters[0].contains(&4));
 
-        // Second cluster: "World" (indices 5-9)
         assert!(clusters[1].contains(&5));
         assert!(clusters[1].contains(&6));
         assert!(clusters[1].contains(&7));
@@ -255,14 +204,6 @@ mod tests {
         assert!(clusters[1].contains(&9));
     }
 
-    // PDX-2 (liteparse report): char clustering was O(n²) (BFS scanning all
-    // unvisited chars per frontier member), making dense pages quadratic. The
-    // sort-then-group rewrite is O(n log n). This guard clusters a large input
-    // (50 words × 5 chars across 50 lines = 2500 chars); pre-fix this was
-    // millions of inner-loop iterations, post-fix it returns promptly and with
-    // the correct cluster count. A plain wall-clock assert would be flaky on a
-    // shared CI box, so we pin correctness on a large input — a quadratic
-    // regression would manifest as a hang well inside the test timeout.
     #[test]
     fn test_pdx2_clustering_scales_on_large_input() {
         let mut chars = Vec::new();
@@ -271,7 +212,6 @@ mod tests {
         for line in 0..lines {
             let y = line as f32 * 20.0;
             for w in 0..words {
-                // Each word: 5 glyphs at ~11pt pitch, words separated by a big gap.
                 let word_x0 = w as f32 * 80.0;
                 for g in 0..5 {
                     chars.push(mock_char('a', word_x0 + g as f32 * 11.0, y));
@@ -282,7 +222,6 @@ mod tests {
 
         let clusters = cluster_chars_into_words(&chars, 20.0);
 
-        // Exactly one cluster per word per line — no cross-word or cross-line merges.
         assert_eq!(
             clusters.len(),
             words * lines,
@@ -316,54 +255,35 @@ mod tests {
 
     #[test]
     fn test_cluster_words_into_lines() {
-        // Two lines: "Hello World" on line 1, "Foo Bar" on line 2.
-        // Gap kept under the font-relative column threshold
-        // ((12pt * 3.0).max(30.0) = 36pt) so these read as ordinary
-        // same-line word spacing rather than a column boundary.
         let word1 = TextBlock::from_chars(vec![mock_char('H', 0.0, 0.0)]);
-        let word2 = TextBlock::from_chars(vec![mock_char('W', 20.0, 1.0)]); // Same line
-        let word3 = TextBlock::from_chars(vec![mock_char('F', 0.0, 30.0)]); // Different line
-        let word4 = TextBlock::from_chars(vec![mock_char('B', 20.0, 31.0)]); // Same as word3
+        let word2 = TextBlock::from_chars(vec![mock_char('W', 20.0, 1.0)]);
+        let word3 = TextBlock::from_chars(vec![mock_char('F', 0.0, 30.0)]);
+        let word4 = TextBlock::from_chars(vec![mock_char('B', 20.0, 31.0)]);
 
         let words = vec![word1, word2, word3, word4];
         let lines = cluster_words_into_lines(&words, 5.0);
 
-        // Should have 2 lines
         assert_eq!(lines.len(), 2);
 
-        // Verify clustering - Y-descending order
-        // Line 1: words 2 and 3 (y=30)
         assert!(lines[0].contains(&2));
         assert!(lines[0].contains(&3));
 
-        // Line 2: words 0 and 1 (y=0)
         assert!(lines[1].contains(&0));
         assert!(lines[1].contains(&1));
     }
 
     #[test]
     fn test_words_sorted_by_x_in_line() {
-        // Create words in reverse order (right to left) on same line
-        // Using realistic word spacing (< 36pt font-relative column gap threshold)
-        let word1 = TextBlock::from_chars(vec![mock_char('W', 40.0, 0.0)]); // "World" at x=40
-        let word2 = TextBlock::from_chars(vec![mock_char('H', 0.0, 1.0)]); // "Hello" at x=0
+        let word1 = TextBlock::from_chars(vec![mock_char('W', 40.0, 0.0)]);
+        let word2 = TextBlock::from_chars(vec![mock_char('H', 0.0, 1.0)]);
 
         let words = vec![word1, word2];
         let lines = cluster_words_into_lines(&words, 5.0);
 
         assert_eq!(lines.len(), 1);
-        // Should be sorted: index 1 (x=0) before index 0 (x=40)
         assert_eq!(lines[0], vec![1, 0]);
     }
 
-    /// A 3-column row whose words are wide enough that the inter-column
-    /// gap shrinks to 40pt (under the old flat 50pt split threshold, so it
-    /// wrongly merged into one line-cluster) must still split into 3
-    /// separate clusters — same as a header row above it with shorter
-    /// words and a 70pt gap, which always split correctly. Mirrors the
-    /// `form_row_line_split.pdf` repro: a label row splits per-cell while
-    /// the value row directly below it (same columns, narrower gap) was
-    /// wrongly merged into a single line.
     #[test]
     fn test_column_gap_threshold_is_font_relative_not_flat() {
         fn word_spanning(start_x: f32, width: f32, y: f32) -> TextBlock {
@@ -374,7 +294,6 @@ mod tests {
             TextBlock::from_chars(chars)
         }
 
-        // Header row: narrow words, 90pt column step -> 70pt gap.
         let header = vec![
             word_spanning(0.0, 20.0, 700.0),
             word_spanning(90.0, 20.0, 700.0),
@@ -387,8 +306,6 @@ mod tests {
             "narrow-word header row should split into 3 cells"
         );
 
-        // Value row: wide words, same 90pt column step -> 40pt gap (under
-        // the old flat 50pt threshold but over the new font-relative one).
         let value = vec![
             word_spanning(0.0, 50.0, 600.0),
             word_spanning(90.0, 50.0, 600.0),

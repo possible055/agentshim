@@ -21,16 +21,13 @@ fn charge_model_text(resource: &'static str, bytes: usize) -> CoreResult<()> {
 
 type RunProps = (Option<bool>, Option<bool>, bool, Option<HyperlinkInfo>);
 
-/// A parsed PPTX slide.
 #[derive(Debug, Clone)]
 pub struct Slide {
-    /// All top-level shapes on this slide.
     pub shapes: Vec<Shape>,
-    /// Speaker notes text, if a notes slide is present.
+
     pub notes: Option<String>,
 }
 
-/// Create a fast reader that does NOT trim text content.
 fn make_content_reader(xml_data: &[u8]) -> quick_xml::Reader<&[u8]> {
     let mut reader = quick_xml::Reader::from_reader(xml_data);
     reader.config_mut().check_end_names = false;
@@ -39,7 +36,6 @@ fn make_content_reader(xml_data: &[u8]) -> quick_xml::Reader<&[u8]> {
 }
 
 impl Slide {
-    /// Parse a slide from its XML data.
     pub(crate) fn parse(xml_data: &[u8], rels: &Relationships) -> CoreResult<Self> {
         let mut reader = make_content_reader(xml_data);
         let mut shapes = Vec::new();
@@ -61,10 +57,6 @@ impl Slide {
         })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Shape tree parsing
-// ---------------------------------------------------------------------------
 
 fn parse_shape_tree(
     reader: &mut quick_xml::Reader<&[u8]>,
@@ -111,10 +103,6 @@ fn parse_shape_tree(
     Ok(shapes)
 }
 
-// ---------------------------------------------------------------------------
-// AutoShape (p:sp)
-// ---------------------------------------------------------------------------
-
 fn parse_auto_shape(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -154,10 +142,6 @@ fn parse_auto_shape(
     }))
 }
 
-// ---------------------------------------------------------------------------
-// PictureShape (p:pic)
-// ---------------------------------------------------------------------------
-
 fn parse_picture(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Shape> {
     let mut alt_text = None;
     let mut position = None;
@@ -191,10 +175,6 @@ fn parse_picture(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Shape> {
 
     Ok(Shape::Picture(PictureShape { alt_text, position }))
 }
-
-// ---------------------------------------------------------------------------
-// GroupShape (p:grpSp)
-// ---------------------------------------------------------------------------
 
 fn parse_group_shape(
     reader: &mut quick_xml::Reader<&[u8]>,
@@ -246,10 +226,6 @@ fn parse_group_shape(
     Ok(Shape::Group(GroupShape { children }))
 }
 
-// ---------------------------------------------------------------------------
-// GraphicFrame (p:graphicFrame)
-// ---------------------------------------------------------------------------
-
 fn parse_graphic_frame(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -259,31 +235,28 @@ fn parse_graphic_frame(
 
     loop {
         match reader.read_event()? {
-            Event::Start(ref e) => {
-                match e.local_name().as_ref() {
-                    b"nvGraphicFramePr" => {
-                        xml::skip_element_fast(reader)?;
-                    }
-                    b"xfrm" => {
-                        position = parse_xfrm(reader)?;
-                    }
-                    // <a:graphic> is a wrapper — keep parsing to find <a:graphicData>
-                    b"graphic" => {}
-                    b"graphicData" => {
-                        let uri = xml::optional_attr_str(e, b"uri")?;
-                        if uri.as_deref()
-                            == Some("http://schemas.openxmlformats.org/drawingml/2006/table")
-                        {
-                            content = parse_graphic_data_table(reader, rels)?;
-                        } else {
-                            xml::skip_element_fast(reader)?;
-                        }
-                    }
-                    _ => {
+            Event::Start(ref e) => match e.local_name().as_ref() {
+                b"nvGraphicFramePr" => {
+                    xml::skip_element_fast(reader)?;
+                }
+                b"xfrm" => {
+                    position = parse_xfrm(reader)?;
+                }
+                b"graphic" => {}
+                b"graphicData" => {
+                    let uri = xml::optional_attr_str(e, b"uri")?;
+                    if uri.as_deref()
+                        == Some("http://schemas.openxmlformats.org/drawingml/2006/table")
+                    {
+                        content = parse_graphic_data_table(reader, rels)?;
+                    } else {
                         xml::skip_element_fast(reader)?;
                     }
                 }
-            }
+                _ => {
+                    xml::skip_element_fast(reader)?;
+                }
+            },
             Event::End(ref e) if e.local_name().as_ref() == b"graphicFrame" => {
                 break;
             }
@@ -303,7 +276,6 @@ fn parse_graphic_data_table(
         match reader.read_event()? {
             Event::Start(ref e) if e.local_name().as_ref() == b"tbl" => {
                 let table = parse_table(reader, rels)?;
-                // Skip to end of graphicData
                 skip_to_end_of(reader, b"graphicData")?;
                 return Ok(GraphicContent::Table(table));
             }
@@ -318,7 +290,6 @@ fn parse_graphic_data_table(
     Ok(GraphicContent::Unknown)
 }
 
-/// Skip remaining events until the end tag for the given element.
 fn skip_to_end_of(reader: &mut quick_xml::Reader<&[u8]>, local: &[u8]) -> CoreResult<()> {
     let mut depth = 1u32;
     loop {
@@ -336,29 +307,11 @@ fn skip_to_end_of(reader: &mut quick_xml::Reader<&[u8]>, local: &[u8]) -> CoreRe
     }
 }
 
-// ---------------------------------------------------------------------------
-// ConnectorShape (p:cxnSp)
-// ---------------------------------------------------------------------------
-
 fn parse_connector(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Shape> {
     xml::skip_element_fast(reader)?;
     Ok(Shape::Connector)
 }
 
-// ---------------------------------------------------------------------------
-// Non-visual property parsing helpers
-// ---------------------------------------------------------------------------
-
-/// Parse `p:nvSpPr` → (id, name, alt_text, placeholder)
-///
-/// Structure:
-/// ```xml
-/// <p:nvSpPr>
-///   <p:cNvPr id="4" name="Title 1" descr="Alt text"/>
-///   <p:cNvSpPr/>
-///   <p:nvPr><p:ph type="title"/></p:nvPr>
-/// </p:nvSpPr>
-/// ```
 fn parse_nv_common_props(
     reader: &mut quick_xml::Reader<&[u8]>,
 ) -> CoreResult<Option<PlaceholderInfo>> {
@@ -366,20 +319,15 @@ fn parse_nv_common_props(
 
     loop {
         match reader.read_event()? {
-            Event::Start(ref e) => {
-                {
-                    match e.local_name().as_ref() {
-                        b"cNvPr" => {
-                            xml::skip_element_fast(reader)?;
-                        }
-                        // p:nvPr contains p:ph — don't skip, keep parsing
-                        b"nvPr" => {}
-                        _ => {
-                            xml::skip_element_fast(reader)?;
-                        }
-                    }
+            Event::Start(ref e) => match e.local_name().as_ref() {
+                b"cNvPr" => {
+                    xml::skip_element_fast(reader)?;
                 }
-            }
+                b"nvPr" => {}
+                _ => {
+                    xml::skip_element_fast(reader)?;
+                }
+            },
             Event::Empty(ref e) => match e.local_name().as_ref() {
                 b"cNvPr" => {}
                 b"ph" => {
@@ -402,7 +350,6 @@ fn parse_nv_common_props(
     Ok(placeholder)
 }
 
-/// Parse `p:nvPicPr` → (id, name, alt_text)
 fn parse_nv_pic_props(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Option<String>> {
     let mut alt_text = None;
 
@@ -422,11 +369,6 @@ fn parse_nv_pic_props(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Optio
     Ok(alt_text)
 }
 
-// ---------------------------------------------------------------------------
-// Shape properties (a:xfrm within p:spPr or p:grpSpPr)
-// ---------------------------------------------------------------------------
-
-/// Parse `p:spPr` → extract position from `a:xfrm`.
 fn parse_shape_properties(
     reader: &mut quick_xml::Reader<&[u8]>,
 ) -> CoreResult<Option<ShapePosition>> {
@@ -448,12 +390,10 @@ fn parse_shape_properties(
     Ok(position)
 }
 
-/// Parse `p:xfrm` (used in graphicFrame) → extract position.
 fn parse_xfrm(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Option<ShapePosition>> {
     Ok(Some(parse_xfrm_contents(reader)?))
 }
 
-/// Parse the contents of an `a:xfrm` or `p:xfrm` element: `<a:off x y/>`, `<a:ext cx cy/>`.
 fn parse_xfrm_contents(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<ShapePosition> {
     let mut x = 0i64;
     let mut y = 0i64;
@@ -473,7 +413,6 @@ fn parse_xfrm_contents(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Shap
                 }
             }
             Event::End(_) => {
-                // End of xfrm
                 break;
             }
             Event::Eof => break,
@@ -484,11 +423,6 @@ fn parse_xfrm_contents(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Shap
     Ok(ShapePosition { x, y })
 }
 
-// ---------------------------------------------------------------------------
-// Text body parsing (DrawingML a: namespace)
-// ---------------------------------------------------------------------------
-
-/// Parse `<p:txBody>` or `<a:txBody>`.
 fn parse_text_body(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -508,7 +442,6 @@ fn parse_text_body(
                 }
             },
             Event::End(_) => {
-                // End of txBody
                 break;
             }
             Event::Eof => break,
@@ -519,7 +452,6 @@ fn parse_text_body(
     Ok(TextBody { paragraphs })
 }
 
-/// Parse `<a:p>`.
 fn parse_text_paragraph(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -579,7 +511,6 @@ fn parse_text_paragraph(
     Ok(TextParagraph { level, content })
 }
 
-/// Parse `<a:r>` text run.
 fn parse_text_run(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -633,7 +564,6 @@ fn parse_text_run(
     })
 }
 
-/// Parse run properties from an `<a:rPr>` Start element (has children like hlinkClick).
 fn parse_run_properties(
     reader: &mut quick_xml::Reader<&[u8]>,
     start: &quick_xml::events::BytesStart,
@@ -670,9 +600,6 @@ fn parse_run_properties(
     Ok((bold, italic, strikethrough, hyperlink))
 }
 
-/// Parse run properties from an `<a:rPr/>` Empty element. Empty
-/// elements cannot carry a `<a:solidFill>` child so `color_rgb`
-/// is always `None` on this path.
 fn parse_run_properties_empty(
     e: &quick_xml::events::BytesStart,
     _rels: &Relationships,
@@ -684,12 +611,10 @@ fn parse_run_properties_empty(
     Ok((bold, italic, strikethrough, None))
 }
 
-/// Parse a DrawingML boolean attribute: `b="1"` → Some(true), `b="0"` → Some(false), absent → None.
 fn parse_bool_attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> CoreResult<Option<bool>> {
     Ok(xml::optional_attr_str(e, key)?.map(|v| v.as_ref() != "0"))
 }
 
-/// Parse `<a:hlinkClick r:id="rId1" tooltip="..."/>` into a HyperlinkInfo.
 fn parse_hlink_click(
     e: &quick_xml::events::BytesStart,
     rels: &Relationships,
@@ -710,7 +635,6 @@ fn parse_hlink_click(
             return Err(crate::core::Error::RelationshipNotFound(r_id.to_string()));
         }
     } else if let Some(ref action) = action {
-        // Internal action like ppaction://hlinksldjump
         charge_model_text("office_pptx_text_bytes", action.len())?;
         HyperlinkTarget::Internal(action.to_string())
     } else {
@@ -720,7 +644,6 @@ fn parse_hlink_click(
     Ok(Some(HyperlinkInfo { target }))
 }
 
-/// Parse `<a:fld type="..." ...>` field element.
 fn parse_text_field(
     reader: &mut quick_xml::Reader<&[u8]>,
     _start: &quick_xml::events::BytesStart,
@@ -744,11 +667,6 @@ fn parse_text_field(
     Ok(TextField { text })
 }
 
-// ---------------------------------------------------------------------------
-// Table parsing (DrawingML a: namespace)
-// ---------------------------------------------------------------------------
-
-/// Parse `<a:tbl>`.
 fn parse_table(reader: &mut quick_xml::Reader<&[u8]>, rels: &Relationships) -> CoreResult<Table> {
     let mut rows = Vec::new();
 
@@ -775,7 +693,6 @@ fn parse_table(reader: &mut quick_xml::Reader<&[u8]>, rels: &Relationships) -> C
     Ok(Table { rows })
 }
 
-/// Parse `<a:tr>`.
 fn parse_table_row(
     reader: &mut quick_xml::Reader<&[u8]>,
     rels: &Relationships,
@@ -800,7 +717,6 @@ fn parse_table_row(
     Ok(TableRow { cells })
 }
 
-/// Parse `<a:tc>`.
 fn parse_table_cell(
     reader: &mut quick_xml::Reader<&[u8]>,
     start: &quick_xml::events::BytesStart,
@@ -834,18 +750,11 @@ fn parse_table_cell(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Notes text extraction (used by lib.rs)
-// ---------------------------------------------------------------------------
-
-/// Extract speaker notes plain text from a notes slide XML.
-/// Finds the body placeholder (type="body") and extracts its text.
 pub(crate) fn extract_notes_text(xml_data: &[u8]) -> CoreResult<Option<String>> {
     let rels = Relationships::empty();
     let mut reader = make_content_reader(xml_data);
     let mut shapes = Vec::new();
 
-    // Parse the notes slide's shape tree
     loop {
         match reader.read_event()? {
             Event::Start(ref e) if e.local_name().as_ref() == b"spTree" => {
@@ -856,7 +765,6 @@ pub(crate) fn extract_notes_text(xml_data: &[u8]) -> CoreResult<Option<String>> 
         }
     }
 
-    // Find the body placeholder and extract text
     for shape in &shapes {
         if let Shape::Auto(auto) = shape
             && let Some(ref ph) = auto.placeholder
@@ -873,7 +781,6 @@ pub(crate) fn extract_notes_text(xml_data: &[u8]) -> CoreResult<Option<String>> 
     Ok(None)
 }
 
-/// Extract plain text from a TextBody.
 fn extract_plain_text_from_body(body: &TextBody) -> String {
     let mut parts = Vec::new();
     for para in &body.paragraphs {
@@ -889,7 +796,3 @@ fn extract_plain_text_from_body(body: &TextBody) -> String {
     }
     parts.join("\n")
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------

@@ -2,20 +2,15 @@ use super::*;
 
 #[test]
 fn parse_budget_unbounded_never_exceeds() {
-    // The default (general-purpose) guard imposes no cap: a huge element
-    // count must not trip it, so `parse_structure_tree` returns the whole tree.
     let guard = ParseBudget::unbounded();
     assert!(!guard.exceeded(0));
     assert!(!guard.exceeded(MAX_STRUCT_ELEMENTS + 1));
     assert!(!guard.exceeded(usize::MAX));
-    // `None` budget is the unbounded guard.
     assert!(!ParseBudget::from_option(None).exceeded(usize::MAX));
 }
 
 #[test]
 fn parse_budget_bounded_caps_element_count() {
-    // A bounded guard (Some(duration)) still applies the companion element
-    // cap, deterministically, independent of wall-clock timing.
     let guard = ParseBudget::from_option(Some(Duration::from_secs(3600)));
     assert!(!guard.exceeded(MAX_STRUCT_ELEMENTS));
     assert!(guard.exceeded(MAX_STRUCT_ELEMENTS + 1));
@@ -44,29 +39,25 @@ fn test_decode_pdf_text_string_utf8() {
 
 #[test]
 fn test_decode_pdf_text_string_utf16be() {
-    // UTF-16BE BOM + "AB"
     let bytes = vec![0xFE, 0xFF, 0x00, 0x41, 0x00, 0x42];
     assert_eq!(decode_pdf_text_string(&bytes), "AB");
 }
 
 #[test]
 fn test_decode_pdf_text_string_utf16le() {
-    // UTF-16LE BOM + "AB"
     let bytes = vec![0xFF, 0xFE, 0x41, 0x00, 0x42, 0x00];
     assert_eq!(decode_pdf_text_string(&bytes), "AB");
 }
 
 #[test]
 fn test_decode_pdf_text_string_pdfdoc_encoding() {
-    // ASCII subset works as PDFDocEncoding
-    let bytes = vec![0x48, 0x65, 0x6C, 0x6C, 0x6F]; // "Hello"
+    let bytes = vec![0x48, 0x65, 0x6C, 0x6C, 0x6F];
     let result = decode_pdf_text_string(&bytes);
     assert_eq!(result, "Hello");
 }
 
 #[test]
 fn test_resolve_object_direct() {
-    // Direct object should be returned as-is
     let obj = Object::Integer(42);
     let doc = {
         let pdf = build_test_pdf();
@@ -125,7 +116,7 @@ fn test_parse_marked_content_ref_valid() {
     assert!(result.is_some());
     if let Some(StructChild::MarkedContentRef { mcid, page, scope }) = result {
         assert_eq!(mcid, 7);
-        assert_eq!(page, 0); // default
+        assert_eq!(page, 0);
         assert_eq!(scope, crate::structure::McidScope::Page(0));
     }
 }
@@ -134,7 +125,7 @@ fn test_parse_marked_content_ref_valid() {
 fn test_parse_marked_content_ref_with_page() {
     let doc = minimal_test_doc();
     let mut page_map = HashMap::new();
-    page_map.insert(10, 2u32); // object 10 -> page 2
+    page_map.insert(10, 2u32);
 
     let mut dict = HashMap::new();
     dict.insert("Type".to_string(), Object::Name("MCR".to_string()));
@@ -159,10 +150,9 @@ fn test_parse_structure_tree_untagged_pdf() {
     let pdf = build_test_pdf();
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     let result = parse_structure_tree(&doc).unwrap();
-    assert!(result.is_none()); // No StructTreeRoot in minimal PDF
+    assert!(result.is_none());
 }
 
-/// Build a minimal PDF for testing
 fn build_test_pdf() -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let off1 = pdf.len();

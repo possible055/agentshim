@@ -175,13 +175,6 @@ function processStream(stream: NativeProcessStream) {
   }
 }
 
-/**
- * In-process foreground execution: prepare the final argv, wrap it through the
- * standing sandbox policy (escalation stays one-call), spawn through the
- * Engine's durable capture, and let the engine classify the settled outcome
- * against the backend's denial dialect and runner-failure rules — the adapter
- * only consumes the returned flags.
- */
 async function executeProcessNative(
   deps: ToolDependencies,
   policy: ProcessPolicy,

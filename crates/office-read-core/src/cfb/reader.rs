@@ -4,34 +4,27 @@ use super::directory::{DirEntry, EntryType, parse_directory};
 use super::error::{CfbError, Result};
 use super::header::{CfbHeader, MAX_REG_SECT};
 
-/// A reader for Compound Binary File (OLE2/CFBF) containers.
-///
-/// Provides random access to streams within the file.
 pub struct CfbReader<R> {
     reader: R,
     header: CfbHeader,
-    /// The full FAT: maps each sector → next sector in chain.
+
     fat: Vec<u32>,
-    /// The mini-FAT: maps each mini-sector → next mini-sector.
+
     mini_fat: Vec<u32>,
-    /// Directory entries.
+
     entries: Vec<DirEntry>,
-    /// The mini-stream data (read from the root entry's stream chain).
+
     mini_stream: Vec<u8>,
 }
 
 impl<R: Read + Seek> CfbReader<R> {
-    /// Open and parse a CFB file.
     pub fn new(mut reader: R) -> Result<Self> {
-        // Read header.
         let mut header_buf = [0u8; 512];
         reader.read_exact(&mut header_buf)?;
         let header = CfbHeader::parse(&header_buf)?;
 
-        // Build the FAT.
         let fat = Self::read_fat(&mut reader, &header)?;
 
-        // Read directory entries.
         let dir_data = Self::read_chain(&mut reader, &header, &fat, header.first_dir_sector, None)?;
         crate::budget::charge_cfb_internal(dir_data.len() as u64).map_err(map_budget_error)?;
         if !dir_data.len().is_multiple_of(128) {
@@ -48,7 +41,6 @@ impl<R: Read + Seek> CfbReader<R> {
         }
         validate_directory_tree(&entries)?;
 
-        // Read mini-FAT.
         let mini_fat = if header.first_mini_fat_sector <= MAX_REG_SECT {
             let mini_fat_bytes = (header.mini_fat_sector_count as usize)
                 .checked_mul(header.sector_size)
@@ -74,7 +66,6 @@ impl<R: Read + Seek> CfbReader<R> {
             Vec::new()
         };
 
-        // Read mini-stream (data from root entry's stream chain).
         let mini_stream = if !entries.is_empty()
             && entries[0].entry_type == EntryType::RootStorage
             && entries[0].start_sector <= MAX_REG_SECT
@@ -104,7 +95,6 @@ impl<R: Read + Seek> CfbReader<R> {
         })
     }
 
-    /// Find a stream entry by name (case-insensitive).
     pub fn find_entry(&self, name: &str) -> Option<usize> {
         let lower = name.to_ascii_lowercase();
         let mut stack = vec![self.entries.first()?.child];
@@ -123,7 +113,6 @@ impl<R: Read + Seek> CfbReader<R> {
         None
     }
 
-    /// Read a stream by directory entry index.
     pub fn read_stream_by_index(&mut self, index: usize) -> Result<Vec<u8>> {
         let entry = self
             .entries
@@ -139,8 +128,6 @@ impl<R: Read + Seek> CfbReader<R> {
             return Ok(Vec::new());
         }
 
-        // Decide: regular stream or mini-stream?
-        // Use mini-stream only if: size < cutoff, not root, and mini-stream exists.
         if size < self.header.mini_stream_cutoff as usize
             && entry.entry_type != EntryType::RootStorage
             && !self.mini_stream.is_empty()
@@ -151,7 +138,6 @@ impl<R: Read + Seek> CfbReader<R> {
         }
     }
 
-    /// Open a stream by name (case-insensitive).
     pub fn open_stream(&mut self, name: &str) -> Result<Vec<u8>> {
         let idx = self
             .find_entry(name)
@@ -159,16 +145,11 @@ impl<R: Read + Seek> CfbReader<R> {
         self.read_stream_by_index(idx)
     }
 
-    /// Check if a stream with the given name exists.
     pub fn has_stream(&self, name: &str) -> bool {
         self.find_entry(name).is_some()
     }
 
-    // ── Internal helpers ──
-
-    /// Build the complete FAT from DIFAT entries (header + DIFAT chain).
     fn read_fat(reader: &mut R, header: &CfbHeader) -> Result<Vec<u32>> {
-        // Collect all FAT sector locations from DIFAT.
         let mut fat_sectors: Vec<u32> = header
             .header_difat
             .iter()
@@ -180,11 +161,10 @@ impl<R: Read + Seek> CfbReader<R> {
         crate::budget::check_cfb_entries(header.difat_sector_count as usize)
             .map_err(map_budget_error)?;
 
-        // Follow the DIFAT chain for large files.
         let mut difat_sector = header.first_difat_sector;
         let mut visited_difat = std::collections::HashSet::new();
         let mut difat_count = 0_u32;
-        let entries_per_difat = header.sector_size / 4 - 1; // last u32 is next DIFAT sector
+        let entries_per_difat = header.sector_size / 4 - 1;
         while difat_sector <= MAX_REG_SECT {
             crate::budget::check_cancelled().map_err(map_budget_error)?;
             if !visited_difat.insert(difat_sector) {
@@ -216,7 +196,6 @@ impl<R: Read + Seek> CfbReader<R> {
                 }
             }
 
-            // Next DIFAT sector.
             let next_off = entries_per_difat * 4;
             difat_sector = u32::from_le_bytes([
                 sector_buf[next_off],
@@ -243,7 +222,6 @@ impl<R: Read + Seek> CfbReader<R> {
             ));
         }
 
-        // Read each FAT sector and concatenate entries.
         let entries_per_fat_sector = header.sector_size / 4;
         let fat_entries = fat_sectors
             .len()
@@ -278,7 +256,6 @@ impl<R: Read + Seek> CfbReader<R> {
         Ok(fat)
     }
 
-    /// Read a chain of sectors starting at `start` and return the concatenated data.
     fn read_chain(
         reader: &mut R,
         header: &CfbHeader,
@@ -321,7 +298,6 @@ impl<R: Read + Seek> CfbReader<R> {
             crate::budget::charge_cfb_growth(projected as u64).map_err(map_budget_error)?;
             data.extend_from_slice(&buf[..take]);
 
-            // Follow chain.
             sector = fat[sector as usize];
         }
 
@@ -339,7 +315,6 @@ impl<R: Read + Seek> CfbReader<R> {
         Ok(data)
     }
 
-    /// Read from the mini-stream using mini-FAT chain.
     fn read_mini_stream(&self, start: u32, size: usize) -> Result<Vec<u8>> {
         let mut data = Vec::with_capacity(size);
         let mut sector = start;
@@ -442,7 +417,6 @@ fn validate_directory_tree(entries: &[DirEntry]) -> Result<()> {
     Ok(())
 }
 
-/// Read into `buf` while retaining cooperative cancellation checkpoints.
 fn read_fully<R: Read>(reader: &mut R, buf: &mut [u8]) -> super::error::Result<usize> {
     let mut total = 0;
     while total < buf.len() {

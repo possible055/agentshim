@@ -1,11 +1,3 @@
-//! Image extraction from PDF XObject resources.
-//!
-//! This module provides functionality to extract images from PDF documents,
-//! including JPEG pass-through for DCT-encoded images and raw pixel decoding
-//! for other image types.
-//!
-//! Phase 5
-
 use crate::error::{Error, Result};
 use crate::extractors::ccitt_bilevel;
 use crate::geometry::Rect;

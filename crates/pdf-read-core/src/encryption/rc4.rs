@@ -1,17 +1,4 @@
-//! RC4 encryption/decryption for PDF.
-//!
-//! RC4 is a stream cipher used in PDF 1.4 and 1.5 for encryption.
-//! While cryptographically weak by modern standards, it's still widely used
-//! in legacy PDFs.
-//!
-//! PDF Spec: Section 7.6.2 - General Encryption Algorithm
-//!
-//! This is a simple, straightforward implementation of RC4 for PDF decryption.
-
 #[cfg(feature = "legacy-crypto")]
-/// Simple RC4 cipher implementation.
-///
-/// RC4 is a stream cipher that generates a pseudorandom keystream based on the key.
 struct Rc4Cipher {
     s: [u8; 256],
     i: u8,
@@ -20,9 +7,6 @@ struct Rc4Cipher {
 
 #[cfg(feature = "legacy-crypto")]
 impl Rc4Cipher {
-    /// Initialize RC4 cipher with a key.
-    ///
-    /// PDF Spec: RC4 key length is 5-16 bytes (40-128 bits)
     fn new(key: &[u8]) -> Self {
         let mut s = [0u8; 256];
         for (i, val) in s.iter_mut().enumerate() {
@@ -38,7 +22,6 @@ impl Rc4Cipher {
         Self { s, i: 0, j: 0 }
     }
 
-    /// Generate the next byte of keystream.
     fn next_byte(&mut self) -> u8 {
         self.i = self.i.wrapping_add(1);
         self.j = self.j.wrapping_add(self.s[self.i as usize]);
@@ -47,7 +30,6 @@ impl Rc4Cipher {
         self.s[k as usize]
     }
 
-    /// Apply keystream to data (XOR operation).
     fn apply_keystream(&mut self, data: &mut [u8]) {
         for byte in data.iter_mut() {
             *byte ^= self.next_byte();
@@ -55,14 +37,6 @@ impl Rc4Cipher {
     }
 }
 
-/// Pure RC4 cipher entry point.
-///
-/// `pub(crate)` — only the [`crate::crypto::RustCryptoProvider`]
-/// implementation calls this directly, to avoid the
-/// `provider.rc4() → rc4_crypt → provider.rc4()` cycle that would
-/// arise if both went through the trait. PDF callers go through
-/// [`rc4_crypt`] (which routes through the active provider so a
-/// FIPS provider can reject it).
 #[cfg(feature = "legacy-crypto")]
 pub(crate) fn rc4_crypt_impl(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut cipher = Rc4Cipher::new(key);
@@ -71,23 +45,6 @@ pub(crate) fn rc4_crypt_impl(key: &[u8], data: &[u8]) -> Vec<u8> {
     result
 }
 
-/// Encrypt or decrypt data using RC4 via the active
-/// [`CryptoProvider`].
-///
-/// RC4 is symmetric, so encryption and decryption are the same operation.
-///
-/// Required by PDF Standard Security Handler R≤4 (ISO 32000-1
-/// §7.6.3 Algorithm 1). Under the default
-/// [`crate::crypto::RustCryptoProvider`] this succeeds; under the
-/// FIPS-validated `AwsLcProvider` (or any other non-legacy provider)
-/// it returns [`crate::Error::InvalidPdf`] preserving the underlying
-/// `crypto::Error` cause so debugging stays actionable for *all*
-/// failure modes — wrong key length (`InvalidInput`), backend failure
-/// (`Backend`), and the FIPS-policy `AlgorithmNotPermitted`. Only the
-/// last one carries the "rebuild without fips" remediation
-/// hint.
-///
-/// [`CryptoProvider`]: crate::crypto::CryptoProvider
 pub fn rc4_crypt(key: &[u8], data: &[u8]) -> crate::Result<Vec<u8>> {
     crate::crypto::active()
         .symmetric()

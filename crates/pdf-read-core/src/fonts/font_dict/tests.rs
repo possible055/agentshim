@@ -1,8 +1,5 @@
 use super::*;
 
-// =========================================================================
-// Helper: create a minimal FontInfo for testing (reduces boilerplate)
-// =========================================================================
 fn make_font(overrides: impl FnOnce(&mut FontInfo)) -> FontInfo {
     let mut f = FontInfo {
         base_font: "TestFont".to_string(),

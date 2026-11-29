@@ -77,8 +77,7 @@ fn inbound_pings_keep_the_server_alive_until_they_stop() {
     session.handshake();
 
     for id in 2..=9 {
-        // sleep-allow: scenario pacing — the ping cadence is the behavior under test
-        thread::sleep(Duration::from_millis(250));
+        session.assert_alive_for(Duration::from_millis(250));
         session.send(&modern_request(id, "ping", empty_params()));
         assert_eq!(session.receive()["id"], id);
     }

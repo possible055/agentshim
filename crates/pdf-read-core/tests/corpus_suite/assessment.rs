@@ -26,8 +26,6 @@ fn born_digital_text_is_ready_and_draws_nothing_else() {
     assert!(!visual.has_image_xobjects);
 }
 
-/// Text quality is doubtful, but the text is still there. `text` mode must be able to
-/// return it rather than being told the page has nothing.
 #[test]
 fn a_garbled_layer_is_uncertain_rather_than_absent() {
     let document = open(&corpus::garbled_text_layer());
@@ -37,7 +35,6 @@ fn a_garbled_layer_is_uncertain_rather_than_absent() {
     assert!(text.extracted_characters > 0);
 }
 
-/// The routing distinction the old single class could not express.
 #[test]
 fn vector_pages_and_blank_pages_differ_in_the_visual_assessment() {
     let vector = open(&corpus::vector_graphics());
@@ -51,7 +48,6 @@ fn vector_pages_and_blank_pages_differ_in_the_visual_assessment() {
     assert_eq!(vector_text.status, PageTextStatus::Absent);
     assert_eq!(blank_text.status, PageTextStatus::Absent);
 
-    // No text either way, so only the visual answer separates them.
     assert!(vector_visual.has_visible_content());
     assert!(!vector_visual.has_image_xobjects);
     assert!(!blank_visual.has_visible_content());
@@ -68,8 +64,6 @@ fn a_full_page_raster_has_no_text_and_an_image_xobject() {
     assert!(visual.has_visible_content());
 }
 
-/// Invisible `Tr 3` text over a raster: text is extractable, and the page also draws.
-/// Both facts are true at once, which is exactly why they are separate assessments.
 #[test]
 fn a_hidden_text_layer_reports_text_and_an_image() {
     let document = open(&corpus::hidden_text_layer());
@@ -107,8 +101,6 @@ fn the_mixed_document_reports_a_distinct_shape_per_page() {
     );
 }
 
-/// The whole point of the split: deciding a page needs rendering must not itself decode
-/// any pixels. `classify_page` called `extract_images()`, which did.
 #[test]
 fn assessment_decodes_no_pixels_and_starts_no_renderer() {
     for (name, bytes) in [
@@ -131,8 +123,6 @@ fn assessment_decodes_no_pixels_and_starts_no_renderer() {
     }
 }
 
-/// `full_page_image` stores its raster unfiltered, so any decoder invocation at all
-/// during assessment would mean the pixel data was read.
 #[test]
 fn assessing_a_raster_page_never_touches_its_stream() {
     let bytes = corpus::flate_bomb_image();

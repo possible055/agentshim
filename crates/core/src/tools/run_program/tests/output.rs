@@ -37,15 +37,25 @@ fn stdin_child_fixture() {
     let mode = std::env::var("AGENTSHIM_STDIN_FIXTURE");
     if mode.as_deref() == Ok("close") {
         #[cfg(unix)]
-        // SAFETY: This fixture owns stdin and closes it before any read.
-        unsafe {
-            libc::close(libc::STDIN_FILENO);
+        {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "This fixture owns stdin and closes it before any read."
+            )]
+            unsafe {
+                libc::close(libc::STDIN_FILENO);
+            }
         }
         #[cfg(windows)]
-        // SAFETY: This fixture owns the inherited stdin handle.
-        unsafe {
-            use std::os::windows::io::AsRawHandle;
-            windows_sys::Win32::Foundation::CloseHandle(std::io::stdin().as_raw_handle());
+        {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "This fixture owns the inherited stdin handle."
+            )]
+            unsafe {
+                use std::os::windows::io::AsRawHandle;
+                windows_sys::Win32::Foundation::CloseHandle(std::io::stdin().as_raw_handle());
+            }
         }
         println!("early-close-output");
         std::process::exit(7);
@@ -261,9 +271,6 @@ fn before_spawn_timeout_does_not_claim_process_diagnostics() {
     }
 }
 
-/// `render_completed` appends the header and the byte-statistics tail after projection, and
-/// `diagnostic_path` allows each path up to 2 KiB. A production `output_invariant` failure on
-/// 2026-08-08 traced to this path, so the near-limit header case stays covered.
 #[test]
 fn a_header_near_the_diagnostic_path_limit_still_fits_the_result_budget() {
     for (program, cwd) in [
@@ -468,8 +475,6 @@ fn interleaved_output_child_fixture() {
     }
 }
 
-/// The counterpart to the bash merged-pipe test: the same interleaved writer must still be
-/// reported as two separate sections here.
 #[cfg(any(unix, windows))]
 #[test]
 fn interleaved_child_output_stays_split_into_two_sections() {

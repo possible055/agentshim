@@ -1,7 +1,5 @@
 use super::*;
 
-/// A page that will not fit whole is resumed by byte offset rather than truncated
-/// into something the caller cannot continue from.
 #[test]
 fn an_oversized_first_page_becomes_an_offset_continuation() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -20,9 +18,7 @@ fn an_oversized_first_page_becomes_an_offset_continuation() {
         resume_offset_of(&text).is_some(),
         "an unfinished page must offer a resume offset, got {text}"
     );
-    // The old behaviour ended the body with an unrecoverable marker.
     assert!(!text.contains("[page truncated]"));
-    assert!(text.is_char_boundary(text.len()));
 }
 
 #[test]
@@ -77,8 +73,6 @@ fn pdf_returns_burst_limit_when_even_the_envelope_cannot_fit() {
     ));
 }
 
-/// The next range is as wide as what was actually delivered, not as wide as what was
-/// asked for: after six of twenty pages the caller must be sent to 7-12, not 7-26.
 #[test]
 fn continuation_width_follows_delivered_pages() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -132,8 +126,6 @@ fn source_id_of(text: &str) -> String {
         .to_owned()
 }
 
-/// A continuation naming a different source version must fail rather than stitch two
-/// documents together.
 #[test]
 fn continuation_rejects_a_source_id_from_another_version() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -173,14 +165,11 @@ fn text_modes_deliver_a_first_batch_instead_of_refusing_long_documents() {
     over_cap.pages = Some("1-14".to_owned());
     execute(&access, &over_cap, &cancellation).expect("14 pages is inside the 20-page cap");
 
-    // Wider than the document but not wider than the cap once clamped: the caller does
-    // not know the page count yet, so this is how a whole document gets asked for.
     let mut past_the_end = request("long.pdf");
     past_the_end.pages = Some("1-21".to_owned());
     let text = execute(&access, &past_the_end, &cancellation).expect("clamped to the last page");
     assert!(text.contains("/14 mode=auto"));
 
-    // The cap still bounds a selection the document can actually satisfy.
     fs::write(fixture.path().join("longer.pdf"), pdf_with_pages(25)).expect("pdf");
     let mut too_many = request("longer.pdf");
     too_many.pages = Some("1-21".to_owned());
@@ -190,8 +179,6 @@ fn text_modes_deliver_a_first_batch_instead_of_refusing_long_documents() {
     ));
 }
 
-/// A range running past the last page is clamped; one starting past it is not, because
-/// it selects nothing at all.
 #[test]
 fn page_ranges_are_clamped_to_the_document_but_must_start_inside_it() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -234,7 +221,6 @@ fn page_ranges_are_clamped_to_the_document_but_must_start_inside_it() {
         );
     }
 
-    // Image mode clamps on the same rule, then applies its own smaller ceiling.
     let mut image = request("short.pdf");
     image.pdf_mode = Some(PdfMode::Image);
     image.pages = Some("2-9".to_owned());
@@ -273,8 +259,6 @@ pub fn delivered_pages(text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The plan's rule is "stop parsing when it no longer fits", not "extract everything
-/// and drop the tail". Pages past the cut must never be touched.
 #[test]
 fn pages_past_the_output_budget_are_never_extracted() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -302,10 +286,6 @@ fn pages_past_the_output_budget_are_never_extracted() {
         "missing continuation in {text}"
     );
 
-    // Compare against the cost of extracting the whole selection. One page beyond
-    // the last delivered one is expected — that is the page whose arrival proved the
-    // budget was full — so the ceiling is (delivered + 1) pages' worth. Anything at
-    // or near the all-20 figure means the tail was parsed and then discarded.
     let path = fixture.path().join("bulky.pdf");
     let ((), whole) = agentshim_pdf_read::measure(|| {
         let document = agentshim_pdf_read::PdfReadDocument::from_file(
@@ -334,7 +314,6 @@ fn pages_past_the_output_budget_are_never_extracted() {
     );
 }
 
-/// Every round must be replayable and the rounds must reassemble the page exactly.
 #[test]
 fn a_single_page_reassembles_losslessly_across_rounds() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -386,7 +365,6 @@ fn whole_page_markdown(path: &std::path::Path) -> String {
         .expect("page markdown")
 }
 
-/// The body between the page heading and the trailing metadata.
 fn page_body_of(text: &str) -> &str {
     let start = text.find("## Page ").expect("page heading");
     let body_start = start + text[start..].find('\n').expect("heading newline") + 1;
@@ -403,8 +381,6 @@ fn resume_offset_of(text: &str) -> Option<usize> {
         .text_offset
 }
 
-/// Replays the continuation exactly as a caller would: whatever the `Partial:` line
-/// printed, sent back verbatim.
 fn next_cursor_of(text: &str) -> Option<String> {
     let partial = text.lines().find(|line| line.starts_with("Partial: "))?;
     let marker = "pdf_cursor=\"";
@@ -442,8 +418,6 @@ fn offset_continuation_rejects_out_of_range_and_reports_completion() {
     assert!(complete.contains("No remaining text at this offset."));
 }
 
-/// Whatever the budget does to the response, the envelope itself must never exceed
-/// it — including the continuation metadata appended after the content.
 #[test]
 fn no_delivered_envelope_exceeds_the_output_budget() {
     let fixture = tempfile::tempdir().expect("fixture");

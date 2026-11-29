@@ -59,13 +59,6 @@ fn create_test_font() -> FontInfo {
     }
 }
 
-// #575: snap_superscript_baselines was O(n²) (every span scanned against
-// every other), hanging >30 s on archive.org/Google-Books pages whose
-// invisible hOCR layer emits tens of thousands of spans. The Y-windowed
-// rewrite must (a) still snap a superscript onto its base and (b) scale —
-// 50k spans take ~10-20 s under the old double loop but milliseconds now,
-// so a generous wall-clock bound catches a quadratic regression without
-// being flaky.
 fn snap_span(text: &str, x: f32, y: f32, w: f32, fs: f32, seq: usize) -> TextSpan {
     TextSpan {
         provenance: None,

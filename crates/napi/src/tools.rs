@@ -1,5 +1,3 @@
-//! The three text tools' argument shapes and their engine-side execution.
-
 use std::sync::Arc;
 
 use napi::{Env, Error, Result, Unknown};
@@ -23,8 +21,6 @@ impl Engine {
         }
     }
 
-    /// Shared entry for the three text tools: resolve the engine state, and for a
-    /// dead engine still return a promise carrying the failure rather than throwing.
     pub(crate) fn tool_text_promise<F, Fut>(
         &self,
         env: Env,

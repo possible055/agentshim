@@ -28,17 +28,9 @@ pub fn run_after_read_hook() {
 #[cfg(not(test))]
 pub fn run_after_read_hook() {}
 
-/// Forces the next N `execute_prepared` calls to report `file_changed`.
-///
-/// The existing read hooks are thread-locals, so they cannot reach work the server runs
-/// on a blocking pool. Proving that the PDF gate survives a retry needs the retry to
-/// happen on that path, deterministically, so this seam is global. Tests that use it hold
-/// [`global_read_state_guard`].
 #[cfg(any(test, feature = "test-hooks"))]
 pub static FORCED_CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Shortens the PDF mode runtime ceiling to the configured milliseconds so timeout
-/// paths can be exercised without waiting for the production limit.
 #[cfg(any(test, feature = "test-hooks"))]
 pub static FORCED_PDF_RUNTIME_LIMIT: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -70,9 +62,6 @@ pub fn forced_runtime_limit() -> Option<std::time::Duration> {
     None
 }
 
-/// Sets both forced PDF timings for the guard's lifetime and restores the previous
-/// values on drop, so a panicking test cannot leak a forced block into tests running
-/// concurrently on other threads. Pair it with [`global_read_state_guard`].
 #[cfg(any(test, feature = "test-hooks"))]
 pub struct ForcedPdfTimingsGuard {
     prev_block_ms: u64,
@@ -101,9 +90,6 @@ impl Drop for ForcedPdfTimingsGuard {
     }
 }
 
-/// Serialises tests that read or write process-global read state: the forced-change seam,
-/// the forced runtime ceiling, and the PDF gate acquisition counter. All are global, so
-/// concurrent PDF tests would otherwise see each other's writes.
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn global_read_state_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

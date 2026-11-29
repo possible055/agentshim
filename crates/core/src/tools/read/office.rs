@@ -91,7 +91,6 @@ pub fn format_hint(path: &str) -> Option<agentshim_office_read::OfficeFormat> {
     format_from_code(&extension.to_ascii_lowercase())
 }
 
-/// The one extension/cursor-code table for the six Office formats.
 pub(crate) fn format_from_code(code: &str) -> Option<agentshim_office_read::OfficeFormat> {
     match code {
         "docx" => Some(agentshim_office_read::OfficeFormat::Docx),

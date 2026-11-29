@@ -138,10 +138,6 @@ fn test_operator_other() {
 fn test_operator_enum_size() {
     let size = std::mem::size_of::<Operator>();
     eprintln!("Operator enum size: {} bytes", size);
-    // After boxing BeginMarkedContentDict.properties, InlineImage.dict,
-    // Other.operands, SetFillColorN/SetStrokeColorN.name:
-    // largest variant is now SetFillColorN/SetStrokeColorN at Vec<f32>(24) + Option<Box<String>>(8) = 32 bytes
-    // Enum: 32 (payload) + 8 (discriminant + alignment) = 40 bytes (was 112)
     assert!(
         size <= 40,
         "Operator enum too large: {} bytes (expected <= 40)",
@@ -159,10 +155,6 @@ fn test_text_element_eq() {
     let elem4 = TextElement::Offset(10.0);
     assert_eq!(elem3, elem4);
 }
-
-// =========================================================================
-// validate_operands_for_raw_operator tests
-// =========================================================================
 
 #[test]
 fn test_validate_moveto_valid() {
@@ -623,7 +615,6 @@ fn test_validate_do_wrong_count() {
 
 #[test]
 fn test_validate_unknown_operator_passes() {
-    // Unknown operators should not produce errors (lenient behavior)
     let operands = vec![Object::Integer(1), Object::Integer(2), Object::Integer(3)];
     assert!(Operator::validate_operands_for_raw_operator("xyz_unknown", &operands).is_ok());
 }
@@ -633,7 +624,3 @@ fn test_validate_unknown_operator_empty_operands() {
     let operands: Vec<Object> = vec![];
     assert!(Operator::validate_operands_for_raw_operator("BMC", &operands).is_ok());
 }
-
-// =========================================================================
-// Additional Operator variant construction tests
-// =========================================================================

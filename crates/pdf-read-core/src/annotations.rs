@@ -1,213 +1,114 @@
-//! PDF annotations support.
-//!
-//! Provides access to PDF annotations including text notes, highlights,
-//! comments, and other markup per PDF spec ISO 32000-1:2008, Section 12.5.
-//!
-//! # Supported Annotation Types
-//!
-//! - Text (sticky notes)
-//! - Link (hyperlinks)
-//! - Text Markup (Highlight, Underline, StrikeOut, Squiggly)
-//! - FreeText (text boxes)
-//! - Shape (Line, Square, Circle, Polygon, PolyLine)
-//! - Stamp, Ink, FileAttachment, Popup, Caret, Redact, Widget
-
 use crate::annotation_types::{AnnotationFlags, AnnotationSubtype, WidgetFieldType};
 use crate::document::PdfDocument;
 use crate::error::Result;
 use crate::object::Object;
 
-/// A PDF annotation.
-///
-/// Represents all PDF annotation types per ISO 32000-1:2008, Section 12.5.
 #[derive(Debug, Clone)]
 pub struct Annotation {
-    /// Type of annotation (always "Annot" for annotations)
     pub annotation_type: String,
 
-    /// Annotation subtype (Text, Highlight, Link, etc.)
     pub subtype: Option<String>,
 
-    /// Parsed annotation subtype enum
     pub subtype_enum: AnnotationSubtype,
 
-    /// Text contents of the annotation
     pub contents: Option<String>,
 
-    /// Rectangle bounds [x1, y1, x2, y2]
     pub rect: Option<[f64; 4]>,
 
-    /// Author/creator of the annotation (T entry)
     pub author: Option<String>,
 
-    /// Creation date
     pub creation_date: Option<String>,
 
-    /// Modification date (M entry)
     pub modification_date: Option<String>,
 
-    /// Subject of the annotation
     pub subject: Option<String>,
 
-    /// Link destination (for Link annotations)
-    /// PDF Spec: ISO 32000-1:2008, Section 12.3.2 - Destinations
     pub destination: Option<LinkDestination>,
 
-    /// Link action (for Link annotations)
-    /// PDF Spec: ISO 32000-1:2008, Section 12.6 - Actions
     pub action: Option<LinkAction>,
 
-    /// QuadPoints for text markup annotations (Highlight, Underline, StrikeOut, Squiggly)
-    /// Each quad is 8 values: x1,y1, x2,y2, x3,y3, x4,y4
-    /// PDF Spec: ISO 32000-1:2008, Section 12.5.6.10
     pub quad_points: Option<Vec<[f64; 8]>>,
 
-    /// Color array (C entry) - RGB or other color space
     pub color: Option<Vec<f64>>,
 
-    /// Opacity (CA entry) - 0.0 to 1.0
     pub opacity: Option<f64>,
 
-    /// Annotation flags (F entry)
     pub flags: AnnotationFlags,
 
-    /// Border style array (Border entry)
     pub border: Option<[f64; 3]>,
 
-    /// Interior color for closed shapes (IC entry)
     pub interior_color: Option<Vec<f64>>,
 
-    // ===== Widget annotation fields (form fields) =====
-    /// Field type for Widget annotations (FT entry: Btn, Tx, Ch, Sig)
     pub field_type: Option<WidgetFieldType>,
 
-    /// Field name for Widget annotations (T entry)
-    /// Note: This is different from author (also T entry) for other annotation types
     pub field_name: Option<String>,
 
-    /// Field value for Widget annotations (V entry)
     pub field_value: Option<String>,
 
-    /// Default value for Widget annotations (DV entry)
     pub default_value: Option<String>,
 
-    /// Field flags for Widget annotations (Ff entry)
     pub field_flags: Option<u32>,
 
-    /// Options for choice fields (Opt entry)
     pub options: Option<Vec<String>>,
 
-    /// Appearance state for checkboxes/radios (AS entry)
     pub appearance_state: Option<String>,
 
-    // ===== Round-trip preservation =====
-    /// Raw annotation dictionary for preserving unknown properties during round-trip.
-    ///
-    /// This contains the complete original PDF dictionary, enabling faithful
-    /// preservation of properties that aren't explicitly parsed (appearance streams,
-    /// popup references, vendor-specific extensions, etc.).
     pub raw_dict: Option<std::collections::HashMap<String, crate::object::Object>>,
 }
 
-/// Link destination within a PDF document.
-///
-/// Specifies a location within the PDF to navigate to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkDestination {
-    /// Named destination (string reference to destination dictionary)
     Named(String),
-    /// Explicit destination: [page fit_type params...]
+
     Explicit {
-        /// Target page number (0-indexed)
         page: u32,
-        /// Fit type (XYZ, Fit, FitH, FitV, FitR, FitB, FitBH, FitBV)
+
         fit_type: String,
-        /// Additional parameters (coordinates, zoom factor, etc.)
+
         params: Vec<f32>,
     },
 }
 
-/// Link action associated with an annotation.
-///
-/// Specifies what happens when the annotation is activated.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkAction {
-    /// URI action - navigate to a web URL
     Uri(String),
-    /// GoTo action - navigate to a destination within the document
+
     GoTo(LinkDestination),
-    /// GoToR action - navigate to a destination in another document
+
     GoToRemote {
-        /// File specification
         file: String,
-        /// Destination in remote file
+
         destination: Option<LinkDestination>,
     },
-    /// Other action types (Launch, Named, etc.)
+
     Other {
-        /// Action type (/S field)
         action_type: String,
     },
 }
 
 impl PdfDocument {
-    /// Get all annotations for a specific page.
-    ///
-    /// Returns a list of annotations (comments, highlights, notes, etc.)
-    /// present on the specified page.
-    ///
-    /// # Arguments
-    ///
-    /// * `page_index` - Zero-based page index
-    ///
-    /// # Returns
-    ///
-    /// - `Ok(Vec<Annotation>)` - List of annotations (may be empty)
-    /// - `Err` - Error accessing page or annotations
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// use pdf_oxide::PdfDocument;
-    ///
-    /// let mut doc = PdfDocument::open("sample.pdf")?;
-    /// let annotations = doc.get_annotations(0)?;
-    ///
-    /// for annot in annotations {
-    ///     if let Some(contents) = annot.contents {
-    ///         println!("Comment: {}", contents);
-    ///     }
-    /// }
-    /// # Ok::<(), pdf_oxide::error::Error>(())
-    /// ```
     pub fn get_annotations(&self, page_index: usize) -> Result<Vec<Annotation>> {
-        // Get the page reference
         let page_ref = self.get_page_ref(page_index)?;
         let page_obj = self.load_object(page_ref)?;
 
-        // Get annotations array
         let annots = match page_obj.as_dict() {
             Some(dict) => match dict.get("Annots") {
                 Some(Object::Array(arr)) => arr.clone(),
-                Some(Object::Reference(annot_ref)) => {
-                    // Annotations can be indirect
-                    match self.load_object(*annot_ref)? {
-                        Object::Array(arr) => arr,
-                        _ => return Ok(Vec::new()),
-                    }
-                }
-                _ => return Ok(Vec::new()), // No annotations
+                Some(Object::Reference(annot_ref)) => match self.load_object(*annot_ref)? {
+                    Object::Array(arr) => arr,
+                    _ => return Ok(Vec::new()),
+                },
+                _ => return Ok(Vec::new()),
             },
             None => return Ok(Vec::new()),
         };
 
         let mut result = Vec::new();
 
-        // Parse each annotation
         for annot_obj in annots {
             let annot_ref = match annot_obj {
                 Object::Reference(r) => r,
-                _ => continue, // Skip non-references
+                _ => continue,
             };
 
             if let Ok(annotation) = self.parse_annotation(annot_ref) {
@@ -218,7 +119,6 @@ impl PdfDocument {
         Ok(result)
     }
 
-    /// Parse a single annotation object.
     fn parse_annotation(&self, annot_ref: crate::object::ObjectRef) -> Result<Annotation> {
         let annot_obj = self.load_object(annot_ref)?;
 
@@ -226,7 +126,6 @@ impl PdfDocument {
             crate::error::Error::InvalidPdf("Annotation is not a dictionary".to_string())
         })?;
 
-        // Get annotation type and subtype
         let annotation_type = dict
             .get("Type")
             .and_then(|t| t.as_name())
@@ -238,19 +137,16 @@ impl PdfDocument {
             .and_then(|s| s.as_name())
             .map(|s| s.to_string());
 
-        // Parse subtype to enum
         let subtype_enum = subtype
             .as_deref()
             .map(AnnotationSubtype::from_pdf_name)
             .unwrap_or(AnnotationSubtype::Unknown);
 
-        // Get contents (text)
         let contents = dict.get("Contents").and_then(|c| match c {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get rectangle
         let rect = dict.get("Rect").and_then(|r| match r {
             Object::Array(arr) if arr.len() == 4 => {
                 let mut rect_arr = [0.0; 4];
@@ -266,31 +162,26 @@ impl PdfDocument {
             _ => None,
         });
 
-        // Get author/title (T field)
         let author = dict.get("T").and_then(|t| match t {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get creation date
         let creation_date = dict.get("CreationDate").and_then(|d| match d {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get modification date (M entry)
         let modification_date = dict.get("M").and_then(|d| match d {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get subject
         let subject = dict.get("Subj").and_then(|s| match s {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get annotation flags (F entry)
         let flags = dict
             .get("F")
             .and_then(|f| match f {
@@ -299,17 +190,14 @@ impl PdfDocument {
             })
             .unwrap_or_default();
 
-        // Get color (C entry)
         let color = Self::parse_number_array(dict.get("C"));
 
-        // Get opacity (CA entry)
         let opacity = dict.get("CA").and_then(|o| match o {
             Object::Real(f) => Some(*f),
             Object::Integer(n) => Some(*n as f64),
             _ => None,
         });
 
-        // Get border (Border entry)
         let border = dict.get("Border").and_then(|b| match b {
             Object::Array(arr) if arr.len() >= 3 => {
                 let mut border_arr = [0.0; 3];
@@ -325,17 +213,14 @@ impl PdfDocument {
             _ => None,
         });
 
-        // Get interior color (IC entry) for closed shapes
         let interior_color = Self::parse_number_array(dict.get("IC"));
 
-        // Parse QuadPoints for text markup annotations
         let quad_points = if subtype_enum.is_text_markup() {
             Self::parse_quad_points(dict.get("QuadPoints"))
         } else {
             None
         };
 
-        // Parse link-specific fields if this is a Link annotation
         let (destination, action) = if subtype_enum == AnnotationSubtype::Link {
             let dest = dict
                 .get("Dest")
@@ -346,7 +231,6 @@ impl PdfDocument {
             (None, None)
         };
 
-        // Parse Widget-specific fields if this is a Widget annotation
         let (
             field_type,
             field_name,
@@ -390,9 +274,6 @@ impl PdfDocument {
         })
     }
 
-    /// Parse Widget annotation fields (form fields).
-    ///
-    /// PDF Spec: ISO 32000-1:2008, Section 12.7 (Interactive Forms)
     fn parse_widget_fields(
         &self,
         dict: &std::collections::HashMap<String, Object>,
@@ -405,25 +286,20 @@ impl PdfDocument {
         Option<Vec<String>>,
         Option<String>,
     ) {
-        // Get field type (FT entry)
         let mut ft = dict
             .get("FT")
             .and_then(|f| f.as_name())
             .map(|s| s.to_string());
 
-        // Get field flags (Ff entry)
         let mut field_flags = dict.get("Ff").and_then(|f| match f {
             Object::Integer(n) => Some(*n as u32),
             _ => None,
         });
 
-        // Get field value (V entry)
         let mut field_value = Self::parse_string_value(dict.get("V"));
 
-        // Get default value (DV entry)
         let mut default_value = Self::parse_string_value(dict.get("DV"));
 
-        // Walk up /Parent chain to inherit missing fields (PDF spec 12.7.3.1)
         if ft.is_none() || field_flags.is_none() || field_value.is_none() || default_value.is_none()
         {
             let mut parent_ref = dict.get("Parent").and_then(|p| {
@@ -475,39 +351,29 @@ impl PdfDocument {
             }
         }
 
-        // Get field name (T entry)
         let field_name = dict.get("T").and_then(|t| match t {
             Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
             _ => None,
         });
 
-        // Get appearance state (AS entry) for checkboxes/radios
         let appearance_state = dict
             .get("AS")
             .and_then(|a| a.as_name())
             .map(|s| s.to_string());
 
-        // Get options (Opt entry) for choice fields
         let options = Self::parse_options_array(dict.get("Opt"));
 
-        // Determine field type
         let field_type = match ft.as_deref() {
             Some("Tx") => Some(WidgetFieldType::Text),
             Some("Btn") => {
-                // Button field - determine if checkbox, radio, or push button
                 let ff = field_flags.unwrap_or(0);
-                // Bit 17 (0x10000): Radio buttons
-                // Bit 16 (0x8000): Push buttons
                 if ff & 0x10000 != 0 {
-                    // Radio button
                     Some(WidgetFieldType::Radio {
                         selected: appearance_state.clone(),
                     })
                 } else if ff & 0x8000 != 0 {
-                    // Push button
                     Some(WidgetFieldType::Button)
                 } else {
-                    // Checkbox
                     let checked = appearance_state
                         .as_deref()
                         .map(|s| s != "Off" && !s.is_empty())
@@ -515,13 +381,10 @@ impl PdfDocument {
                     Some(WidgetFieldType::Checkbox { checked })
                 }
             }
-            Some("Ch") => {
-                // Choice field
-                Some(WidgetFieldType::Choice {
-                    options: options.clone().unwrap_or_default(),
-                    selected: field_value.clone(),
-                })
-            }
+            Some("Ch") => Some(WidgetFieldType::Choice {
+                options: options.clone().unwrap_or_default(),
+                selected: field_value.clone(),
+            }),
             Some("Sig") => Some(WidgetFieldType::Signature),
             _ => None,
         };
@@ -537,7 +400,6 @@ impl PdfDocument {
         )
     }
 
-    /// Parse a string value from various PDF object types.
     fn parse_string_value(obj: Option<&Object>) -> Option<String> {
         match obj {
             Some(Object::String(s)) => Some(String::from_utf8_lossy(s).to_string()),
@@ -548,7 +410,6 @@ impl PdfDocument {
         }
     }
 
-    /// Parse options array for choice fields.
     fn parse_options_array(obj: Option<&Object>) -> Option<Vec<String>> {
         match obj {
             Some(Object::Array(arr)) if !arr.is_empty() => {
@@ -558,7 +419,6 @@ impl PdfDocument {
                         Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
                         Object::Name(n) => Some(n.clone()),
                         Object::Array(inner) if !inner.is_empty() => {
-                            // Option can be [export_value, display_value]
                             inner.first().and_then(|first| match first {
                                 Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
                                 _ => None,
@@ -577,7 +437,6 @@ impl PdfDocument {
         }
     }
 
-    /// Parse an array of numbers (for color, etc.)
     fn parse_number_array(obj: Option<&Object>) -> Option<Vec<f64>> {
         match obj {
             Some(Object::Array(arr)) if !arr.is_empty() => {
@@ -599,9 +458,6 @@ impl PdfDocument {
         }
     }
 
-    /// Parse QuadPoints array into groups of 8 values.
-    ///
-    /// QuadPoints are 8 values per quad: x1,y1, x2,y2, x3,y3, x4,y4
     fn parse_quad_points(obj: Option<&Object>) -> Option<Vec<[f64; 8]>> {
         match obj {
             Some(Object::Array(arr)) if arr.len() >= 8 => {
@@ -614,7 +470,6 @@ impl PdfDocument {
                     })
                     .collect();
 
-                // Group into 8-value quads
                 let quads: Vec<[f64; 8]> = nums
                     .chunks_exact(8)
                     .map(|chunk| {
@@ -634,37 +489,25 @@ impl PdfDocument {
         }
     }
 
-    /// Parse a destination object.
-    ///
-    /// PDF Spec: ISO 32000-1:2008, Section 12.3.2 - Destinations
     fn parse_destination(&self, dest_obj: &Object) -> Result<LinkDestination> {
         match dest_obj {
-            // Named destination (string or name)
             Object::String(s) => Ok(LinkDestination::Named(
                 String::from_utf8_lossy(s).to_string(),
             )),
             Object::Name(n) => Ok(LinkDestination::Named(n.clone())),
-            // Explicit destination array: [page /FitType ...]
             Object::Array(arr) if !arr.is_empty() => {
-                // First element is page reference or page number
                 let page = match &arr[0] {
                     Object::Integer(n) => *n as u32,
-                    Object::Reference(r) => {
-                        // Resolve page reference to page index
-                        // For now, just use object ID as approximation
-                        r.id
-                    }
+                    Object::Reference(r) => r.id,
                     _ => 0,
                 };
 
-                // Second element is fit type
                 let fit_type = if arr.len() > 1 {
                     arr[1].as_name().unwrap_or("Fit").to_string()
                 } else {
                     "Fit".to_string()
                 };
 
-                // Remaining elements are parameters
                 let params: Vec<f32> = arr
                     .iter()
                     .skip(2)
@@ -682,7 +525,6 @@ impl PdfDocument {
                 })
             }
             Object::Reference(r) => {
-                // Indirect destination - load and parse
                 let dest_loaded = self.load_object(*r)?;
                 self.parse_destination(&dest_loaded)
             }
@@ -692,11 +534,7 @@ impl PdfDocument {
         }
     }
 
-    /// Parse an action dictionary.
-    ///
-    /// PDF Spec: ISO 32000-1:2008, Section 12.6 - Actions
     fn parse_action(&self, action_obj: &Object) -> Result<LinkAction> {
-        // Resolve reference if needed
         let action = if let Object::Reference(r) = action_obj {
             self.load_object(*r)?
         } else {
@@ -707,14 +545,12 @@ impl PdfDocument {
             crate::error::Error::InvalidPdf("Action is not a dictionary".to_string())
         })?;
 
-        // Get action type (/S field)
         let action_type = dict.get("S").and_then(|s| s.as_name()).ok_or_else(|| {
             crate::error::Error::InvalidPdf("Action missing /S field".to_string())
         })?;
 
         match action_type {
             "URI" => {
-                // URI action - extract URL
                 let uri = dict
                     .get("URI")
                     .and_then(|u| match u {
@@ -728,7 +564,6 @@ impl PdfDocument {
                 Ok(LinkAction::Uri(uri))
             }
             "GoTo" => {
-                // GoTo action - navigate within document
                 let dest_obj = dict.get("D").ok_or_else(|| {
                     crate::error::Error::InvalidPdf("GoTo action missing /D field".to_string())
                 })?;
@@ -737,18 +572,14 @@ impl PdfDocument {
                 Ok(LinkAction::GoTo(destination))
             }
             "GoToR" => {
-                // GoToR action - navigate to remote document
                 let file = dict
                     .get("F")
                     .and_then(|f| match f {
                         Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
-                        Object::Dictionary(d) => {
-                            // File specification dictionary
-                            d.get("F").and_then(|f| match f {
-                                Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
-                                _ => None,
-                            })
-                        }
+                        Object::Dictionary(d) => d.get("F").and_then(|f| match f {
+                            Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
+                            _ => None,
+                        }),
                         _ => None,
                     })
                     .ok_or_else(|| {
@@ -759,12 +590,9 @@ impl PdfDocument {
 
                 Ok(LinkAction::GoToRemote { file, destination })
             }
-            other => {
-                // Other action types (Launch, Named, etc.)
-                Ok(LinkAction::Other {
-                    action_type: other.to_string(),
-                })
-            }
+            other => Ok(LinkAction::Other {
+                action_type: other.to_string(),
+            }),
         }
     }
 }

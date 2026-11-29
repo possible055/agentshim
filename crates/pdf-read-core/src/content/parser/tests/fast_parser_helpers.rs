@@ -1,7 +1,5 @@
 use super::*;
 
-// ── Helper function tests ───────────────────────────────────────
-
 #[test]
 fn test_is_operator_start() {
     assert!(is_operator_start(b'B'));
@@ -17,7 +15,6 @@ fn test_is_operator_start() {
 
 #[test]
 fn test_is_whitespace() {
-    // NUL (0x00) is one of the six PDF white-space chars (ISO 32000-1:2008 §7.2, Table 1).
     assert!(is_whitespace(0x00));
     assert!(is_whitespace(b' '));
     assert!(is_whitespace(b'\t'));
@@ -54,10 +51,8 @@ fn test_parse_float_fast() {
     assert_eq!(parse_float_fast(b".25"), Some((0.25, 3)));
     assert_eq!(parse_float_fast(b"-0.001"), Some((-0.001, 6)));
     assert_eq!(parse_float_fast(b"0"), Some((0.0, 1)));
-    // No digits at all
     assert_eq!(parse_float_fast(b"abc"), None);
     assert_eq!(parse_float_fast(b""), None);
-    // Sign only
     assert_eq!(parse_float_fast(b"-"), None);
     assert_eq!(parse_float_fast(b"+"), None);
 }
@@ -78,7 +73,6 @@ fn test_parse_literal_string_fast_with_escapes() {
     let result = parse_literal_string_fast(data, 0);
     assert!(result.is_some());
     let (bytes, _end) = result.unwrap();
-    // Should decode \n to newline
     assert!(bytes.contains(&b'\n'));
 }
 
@@ -93,7 +87,7 @@ fn test_parse_literal_string_fast_nested_parens() {
 
 #[test]
 fn test_parse_literal_string_fast_octal_escape() {
-    let data = b"(\\101)"; // \101 = 'A' in octal
+    let data = b"(\\101)";
     let result = parse_literal_string_fast(data, 0);
     assert!(result.is_some());
     let (bytes, _) = result.unwrap();
@@ -111,7 +105,6 @@ fn test_parse_literal_string_fast_all_escapes() {
 
 #[test]
 fn test_parse_literal_string_fast_line_continuation_cr() {
-    // Backslash-CR should be ignored (line continuation)
     let data = b"(AB\\\rCD)";
     let result = parse_literal_string_fast(data, 0);
     assert!(result.is_some());
@@ -121,7 +114,6 @@ fn test_parse_literal_string_fast_line_continuation_cr() {
 
 #[test]
 fn test_parse_literal_string_fast_line_continuation_lf() {
-    // Backslash-LF should be ignored (line continuation)
     let data = b"(AB\\\nCD)";
     let result = parse_literal_string_fast(data, 0);
     assert!(result.is_some());
@@ -131,7 +123,6 @@ fn test_parse_literal_string_fast_line_continuation_lf() {
 
 #[test]
 fn test_parse_literal_string_fast_line_continuation_crlf() {
-    // Backslash-CRLF should be ignored (line continuation)
     let data = b"(AB\\\r\nCD)";
     let result = parse_literal_string_fast(data, 0);
     assert!(result.is_some());
@@ -298,21 +289,17 @@ fn test_parse_six_floats_invalid() {
     assert!(result.is_none());
 }
 
-// ── scan_to_et tests ────────────────────────────────────────────
-
 #[test]
 fn test_scan_to_et_basic() {
     let data = b"/F1 12 Tf (Hello) Tj ET";
     let result = scan_to_et(data);
     assert!(result.is_some());
-    // Should return data after ET
     let remaining = result.unwrap();
     assert!(remaining.is_empty() || remaining[0] != b'E');
 }
 
 #[test]
 fn test_scan_to_et_with_string_containing_et() {
-    // "ET" inside a string should not be matched
     let data = b"(text ET here) Tj ET";
     let result = scan_to_et(data);
     assert!(result.is_some());
@@ -327,7 +314,6 @@ fn test_scan_to_et_no_et() {
 
 #[test]
 fn test_scan_to_et_in_hex_string() {
-    // ET inside a hex string should not be matched
     let data = b"<4554> Tj ET";
     let result = scan_to_et(data);
     assert!(result.is_some());

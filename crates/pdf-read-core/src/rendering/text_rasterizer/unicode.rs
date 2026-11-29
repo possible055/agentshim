@@ -1,8 +1,6 @@
 use super::*;
 
 impl TextRasterizer {
-    /// Render Unicode text using shaped glyphs.
-    /// Returns the total horizontal advance in PDF points.
     pub(super) fn render_unicode_text(
         &self,
         pixmap: &mut Pixmap,
@@ -62,11 +60,9 @@ impl TextRasterizer {
         let units_per_em = ttf_face.units_per_em() as f32;
         let shaper_data = harfrust::ShaperData::new(&font_ref);
 
-        // 2. Buffer setup
         let mut buffer = harfrust::UnicodeBuffer::new();
         buffer.push_str(text);
 
-        // Explicitly set script and direction for better CJK shaping
         if text
             .chars()
             .any(|c| (c as u32) >= 0x4E00 && (c as u32) <= 0x9FFF)
@@ -76,12 +72,8 @@ impl TextRasterizer {
             }
         }
         buffer.set_direction(harfrust::Direction::LeftToRight);
-        // Fill in any still-unset segment properties (script for non-CJK,
-        // language) so the shaper picks the right GSUB/GPOS rules. The
-        // explicit direction and CJK script set above are preserved.
         buffer.guess_segment_properties();
 
-        // 3. Shape the text
         let shaper = shaper_data.shaper(&font_ref).instance(None).build();
         let glyphs = shaper.shape(buffer, harfrust::ShapeOptions::new());
         let info = glyphs.glyph_infos();
@@ -96,7 +88,6 @@ impl TextRasterizer {
             scale
         );
 
-        // 4. Transform setup - include full text matrix [Tm]
         let text_transform = Transform::from_row(
             gs.text_matrix.a,
             gs.text_matrix.b,
@@ -105,21 +96,13 @@ impl TextRasterizer {
             gs.text_matrix.e,
             gs.text_matrix.f,
         );
-        // Transform from text space to pixel space: P_pixel = base_transform * text_transform * P_text
         let combined_base = base_transform.pre_concat(text_transform);
 
-        let mut x_cursor: f32 = 0.0; // In text space units
-                                     // y_cursor tracks the cursor along the y-axis. It stays at 0 in
-                                     // horizontal mode (the default) and accumulates `w1y*font_size/1000`
-                                     // per glyph when WMode 1 is active. Single cursor variable keeps the
-                                     // hot loop simple — the branch on `gs.text_wmode` only flips which
-                                     // axis receives the advance and how the glyph is positioned
-                                     // relative to its horizontal origin.
+        let mut x_cursor: f32 = 0.0;
         let mut y_cursor: f32 = 0.0;
         let mut last_fallback_cluster: Option<usize> = None;
         let wmode = gs.text_wmode;
 
-        // Pre-resolve CIDs for Type0 fonts using our iterator
         let cids: Vec<u16> = if let Some(info) = font_info {
             if info.subtype == "Type0" {
                 TextCharIter::new(bytes, Some(info))
@@ -132,40 +115,20 @@ impl TextRasterizer {
             Vec::new()
         };
 
-        // Build mapping from Unicode byte offset → character index for correct CID lookup.
-        // Rustybuzz clusters are byte offsets into the Unicode string, but we need
-        // the character index to map to the corresponding CID.
         let cluster_to_char_idx: HashMap<usize, usize> = text
             .char_indices()
             .enumerate()
             .map(|(char_idx, (byte_offset, _))| (byte_offset, char_idx))
             .collect();
 
-        // 5. Iterate through shaped glyphs
         for i in 0..info.len() {
             let glyph_id = info[i].glyph_id;
             let cluster = info[i].cluster as usize;
 
-            // Get character at this cluster (byte offset)
             let char_at_pos = text[cluster..].chars().next().unwrap_or(' ');
 
-            // Map cluster (Unicode byte offset) to character index
             let char_idx = cluster_to_char_idx.get(&cluster).copied().unwrap_or(0);
 
-            // Determine how many *source* characters this glyph represents.
-            // For normal 1:1 glyphs, cluster_chars == 1. For shaped
-            // ligatures like the "ffi" glyph (#331 R2), one glyph covers
-            // multiple characters and harfrust reports them with the
-            // same cluster index on every glyph of the cluster. Since we
-            // advance the output cursor by the sum of the PDF-declared
-            // widths of the *source* characters (per PDF §9.2.4 text-
-            // showing advance), we must add the widths of every source
-            // character in the ligature cluster to the cursor, not just
-            // the first character's width. Otherwise a ligature glyph
-            // draws wide but only advances by one character's worth, and
-            // subsequent glyphs overwrite the tail of the ligature —
-            // exactly the `Efficient` → `Effi ert` symptom reported in
-            // #331 on arxiv-style LaTeX-embedded fonts.
             let next_cluster_byte: usize = info
                 .get(i + 1)
                 .map(|n| n.cluster as usize)
@@ -175,14 +138,6 @@ impl TextRasterizer {
                 .count()
                 .max(1);
 
-            // PDF Spec: tx = ((w0 * Tfs) + Tc + Tw) * Th
-            // Priority:
-            // 1. Explicit /W or /DW from FontInfo (in 1000ths of em),
-            //    summed across every source character in the cluster
-            //    so ligatures advance by the full cluster's width.
-            // 2. Shaped advance from harfrust (fallback, already
-            //    reflects the ligature's real width because it comes
-            //    from the font's horizontal metrics table).
             let pdf_width = if let Some(font_info_ref) = font_info {
                 let mut sum = 0.0_f32;
                 for k in 0..cluster_chars {
@@ -196,7 +151,6 @@ impl TextRasterizer {
                 }
                 sum
             } else {
-                // No FontInfo, use shaped advance
                 pos[i].x_advance as f32 / font_size * 1000.0
             };
 
@@ -206,23 +160,8 @@ impl TextRasterizer {
 
             let mut x_advance_override: Option<f32> = None;
 
-            // Resolve vertical-mode displacement and origin offset once per
-            // glyph. Horizontal mode: y_step = 0, paint_origin_dx/dy = 0 —
-            // the same code path as before. Vertical mode: y_step =
-            // w1y*Tfs/1000 (typically -font_size), and (paint_origin_dx,
-            // paint_origin_dy) shifts the glyph so its vertical origin
-            // (v_x, v_y) lands at the current cursor.
-            //
-            // For composite (Type0) vertical text the per-glyph metrics
-            // come from /W2 + /DW2. Simple fonts in vertical mode are not
-            // a real-world case but the helper still produces spec-default
-            // metrics, keeping the math safe.
             let (y_step, paint_origin_dx, paint_origin_dy) = if wmode == 1 {
                 if let Some(font_info_ref) = font_info {
-                    // Sum w1y across the source-character cluster, matching the
-                    // horizontal path's `pdf_width` accumulation. Use the
-                    // primary glyph's vertical-origin offset (v_x, v_y) for
-                    // painting — clusters share a single origin per spec.
                     let mut w1y_sum = 0.0_f32;
                     let mut head_v_x = 0.0_f32;
                     let mut head_v_y = 0.0_f32;
@@ -245,7 +184,6 @@ impl TextRasterizer {
                     let dy = -head_v_y * font_size / 1000.0;
                     (y_advance_v, dx, dy)
                 } else {
-                    // No FontInfo + vertical mode: spec defaults (-1000, 500, 880).
                     let m = crate::fonts::VerticalMetrics::SPEC_DEFAULT;
                     (
                         m.w1y * font_size / 1000.0,
@@ -257,7 +195,6 @@ impl TextRasterizer {
                 (0.0, 0.0, 0.0)
             };
 
-            // Try to get glyph from primary font
             let mut pb = PathBuilder::new();
             let mut builder = SkiaOutlineBuilder(&mut pb);
             let mut has_outline = ttf_face
@@ -266,11 +203,6 @@ impl TextRasterizer {
 
             if has_outline && glyph_id != 0 {
                 if let Some(path) = pb.finish() {
-                    // Vertical mode shifts the glyph by (-v_x, -v_y) so its
-                    // vertical origin lands at the current cursor, and uses
-                    // y_cursor in place of the y=0 baseline. text_rise (Ts)
-                    // continues to offset perpendicular to the writing axis
-                    // per §9.3.5 — horizontal in vertical mode.
                     let (rise_x, rise_y) = if wmode == 0 {
                         (0.0, gs.text_rise)
                     } else {
@@ -290,11 +222,6 @@ impl TextRasterizer {
                     );
                 }
             } else {
-                // FALLBACK PATH: If primary font fails, use the cluster offset to find the original character
-                // char_at_pos already retrieved above using byte offset
-
-                // Skip empty glyphs for spaces — advance along the active
-                // writing axis (x in horizontal mode, y in vertical mode).
                 if char_at_pos.is_whitespace() {
                     if wmode == 0 {
                         x_cursor += x_advance + gs.char_space;
@@ -310,7 +237,6 @@ impl TextRasterizer {
                     continue;
                 }
 
-                // IMPORTANT: Only render fallback character ONCE per cluster
                 if last_fallback_cluster == Some(cluster) {
                     if wmode == 0 {
                         x_cursor += x_advance;
@@ -321,9 +247,6 @@ impl TextRasterizer {
                 }
                 last_fallback_cluster = Some(cluster);
 
-                // Try to find character in fallback CJK fonts.
-                // get_cjk_fallback_cached() hits a process-wide OnceLock after the
-                // first call — no fontdb queries or font clones on subsequent glyphs.
                 if let Some((_, cjk_data, cjk_index)) = get_cjk_fallback_cached(self.font_db()) {
                     if let Ok(cjk_face) = ttf_parser::Face::parse(&cjk_data, cjk_index) {
                         if let Some(cjk_glyph_id) = cjk_face.glyph_index(char_at_pos) {
@@ -375,11 +298,6 @@ impl TextRasterizer {
                 }
             }
 
-            // Advance cursor in text space per ISO 32000-1:2008 §9.4.4.
-            // Horizontal mode: tx = ((w0 * Tfs) + Tc + Tw) * Th
-            // Vertical mode:  ty = (w1y * Tfs) + Tc + Tw (Tw applied at the
-            // space CID just as in horizontal mode).
-            // x_advance / y_step already include w0*Tfs / w1y*Tfs.
             if wmode == 0 {
                 x_cursor += x_advance_override.unwrap_or(x_advance);
                 x_cursor += gs.char_space;
@@ -395,11 +313,6 @@ impl TextRasterizer {
             }
         }
 
-        // Return the magnitude of the accumulated advance along the active
-        // writing axis. Callers that drive the text matrix forward consume
-        // this as a scalar; in vertical mode the cursor advances in y but
-        // the magnitude is identically meaningful to the matrix-update
-        // helper (which itself handles the axis swap).
         Ok(if wmode == 0 { x_cursor } else { y_cursor })
     }
 }

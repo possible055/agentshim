@@ -9,10 +9,6 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from evals.datasets.codebase.generator import generate_codebase  # noqa: E402
-from evals.datasets.pdf.download import ensure_dataset  # noqa: E402
-from evals.framework import BenchmarkRunner, ReportGenerator, SampleResult  # noqa: E402
-
 COMPARE_TARGETS = ["agentshim", "fastctx", "pi", "opencode"]
 DSH_TARGETS = ["agentshim_dsh", "fastctx", "pi", "opencode"]
 SCALE_COUNTS = {"1k": 1000, "10k": 10000, "100k": 100000}
@@ -142,6 +138,8 @@ def _target_configs(args: argparse.Namespace) -> dict[str, dict[str, Any]]:
 
 
 def _prepare_compare_corpus(scales: list[str]) -> dict[str, Path]:
+    from evals.datasets.codebase.generator import generate_codebase
+
     corpus_base = PROJECT_ROOT / "evals" / "datasets" / "codebase"
     corpus_paths: dict[str, Path] = {}
     for scale in scales:
@@ -155,6 +153,9 @@ def _prepare_compare_corpus(scales: list[str]) -> dict[str, Path]:
 
 
 def main() -> None:
+    from evals.datasets.pdf.download import ensure_dataset
+    from evals.framework import BenchmarkRunner, ReportGenerator, SampleResult
+
     args = parse_args()
     if args.targets is not None:
         targets: list[str] = list(args.targets)

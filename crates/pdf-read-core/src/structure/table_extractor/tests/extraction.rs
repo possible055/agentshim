@@ -1,15 +1,9 @@
 use super::*;
 
-/// Regression test for issue-336-example: adjacent MCID spans (gap ≤ 0) must NOT
-/// have a space inserted between them.  The PDF stores e.g. "Q" (MCID 1) and "（"
-/// (MCID 2) as separate marked-content runs that abut each other on the same line.
-/// Before the fix, extract_cell always inserted a space between any two MCID blocks,
-/// producing "Q （peu/d）" instead of the correct "Q（peu/d）".
 #[test]
 fn test_extract_cell_adjacent_mcid_spans_no_space() {
     use crate::layout::text_block::{Color, FontWeight};
 
-    // Build TD > [MCID 1, MCID 2, MCID 3]  (three adjacent spans on the same line)
     let mut td = StructElem::new(StructType::TD);
     td.add_child(StructChild::MarkedContentRef {
         mcid: 1,
@@ -31,10 +25,6 @@ fn test_extract_cell_adjacent_mcid_spans_no_space() {
     let mut table_elem = StructElem::new(StructType::Table);
     table_elem.add_child(StructChild::StructElem(Box::new(tr)));
 
-    // Exact coordinates from issue-336 page 0 (Q（peu/d） column header):
-    //   "Q"     x=345.79 w=8.22  end=354.01
-    //   "（"    x=353.83 w=10.56 end=364.39   gap=-0.18 (overlap → no space)
-    //   "peu/d" x=364.39 w=25.24             gap=0.00  (touching → no space)
     let base = crate::layout::TextSpan {
         provenance: None,
         text_rise: 0.0,
@@ -94,7 +84,6 @@ fn test_extract_cell_adjacent_mcid_spans_no_space() {
     );
 }
 
-/// Companion test: MCID spans on different lines (multi-line cell) DO get a space.
 #[test]
 fn test_extract_cell_multiline_mcid_spans_have_space() {
     let mut td = StructElem::new(StructType::TD);
@@ -141,8 +130,6 @@ fn test_extract_cell_multiline_mcid_spans_have_space() {
         wmode: 0,
         rtl_draw_logical: false,
     };
-    // Line 1: "Hello" ends at x=100, y=200.  Line 2: "World" starts at x=10, y=188.
-    // y_diff = 12 > line_h * 0.5 = 6 → different lines → space inserted.
     let spans = vec![
         crate::layout::TextSpan {
             text: "Hello".into(),
@@ -164,12 +151,6 @@ fn test_extract_cell_multiline_mcid_spans_have_space() {
     assert_eq!(result.rows[0].cells[0].text, "Hello World");
 }
 
-/// The synthesized `cell.spans` on the tagged-PDF (MCID→TextBlock) path must
-/// carry per-block `font_weight`/`is_italic`, otherwise the markdown/HTML
-/// table renderers can't emit bold/italic markers and silently fall back to
-/// plain text. Also asserts the inter-line space is carried into the span
-/// text so renderers reconstructing from spans don't glue tokens across a
-/// wrapped line.
 #[test]
 fn test_extract_cell_spans_carry_bold_italic_and_spacing() {
     use crate::layout::text_block::{Color, FontWeight};
@@ -218,7 +199,6 @@ fn test_extract_cell_spans_carry_bold_italic_and_spacing() {
         wmode: 0,
         rtl_draw_logical: false,
     };
-    // Line 1: bold "Bold" (y=200).  Line 2 (wrapped): italic "Italic" (y=188).
     let spans = vec![
         crate::layout::TextSpan {
             text: "Bold".into(),
@@ -264,17 +244,10 @@ fn test_extract_cell_spans_carry_bold_italic_and_spacing() {
     );
 }
 
-/// CJK + fullwidth operator with a gap that *exceeds* the 0.15em threshold must
-/// still suppress space insertion — this exercises the new CJK-suppression branch
-/// added in fix #485 (the `test_extract_cell_adjacent_mcid_spans_no_space` test
-/// above only covers the gap ≤ threshold path, which never reaches this branch).
 #[test]
 fn test_extract_cell_cjk_fullwidth_gap_suppresses_space() {
     use crate::layout::text_block::{Color, FontWeight};
 
-    // Build: TD with three MCIDs: "数" (CJK), "≤" (math op), "量" (CJK)
-    // Place them with a gap of 3.0 pt (> font_size * 0.15 = 1.5 for 10 pt font)
-    // so the gap branch fires, then the CJK suppression should prevent a space.
     let mut td = StructElem::new(StructType::TD);
     td.add_child(StructChild::MarkedContentRef {
         mcid: 10,
@@ -324,9 +297,6 @@ fn test_extract_cell_cjk_fullwidth_gap_suppresses_space() {
         wmode: 0,
         rtl_draw_logical: false,
     };
-    // "数" ends at x=10+10=20; "≤" starts at x=23 → gap=3.0 > 1.5 → gap branch fires
-    // CJK("数")→math_op("≤") with at least one CJK side → suppress space
-    // "≤" ends at x=23+10=33; "量" starts at x=36 → gap=3.0 → suppress space
     let spans = vec![
         crate::layout::TextSpan {
             text: "数".into(),
@@ -360,8 +330,6 @@ fn test_extract_cell_cjk_fullwidth_gap_suppresses_space() {
     );
 }
 
-/// Counterpart: Latin + Latin with a gap exceeding the threshold MUST insert a space.
-/// This guards that the CJK-suppression branch does not affect non-CJK pairs.
 #[test]
 fn test_extract_cell_latin_gap_inserts_space() {
     use crate::layout::text_block::{Color, FontWeight};
@@ -410,8 +378,6 @@ fn test_extract_cell_latin_gap_inserts_space() {
         wmode: 0,
         rtl_draw_logical: false,
     };
-    // "Hello" ends at 50; "world" starts at 53 → gap=3.0 > 1.5 → space inserted
-    // Neither side is CJK, so the CJK suppression must NOT fire.
     let spans = vec![
         crate::layout::TextSpan {
             text: "Hello".into(),

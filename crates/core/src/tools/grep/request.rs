@@ -292,12 +292,6 @@ pub struct GrepRequest {
 }
 
 impl GrepRequest {
-    /// Validate scalar constraints before regex compilation or filesystem I/O.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an empty/NUL/oversized pattern, context above 20,
-    /// or a limit outside 1..=1,000.
     pub fn validate(&self) -> Result<(), GrepError> {
         if self.pattern.is_empty() {
             return Err(GrepError::Validation(
@@ -341,14 +335,6 @@ impl GrepRequest {
         Ok(())
     }
 
-    /// Resolve both encoding arguments against the target kind that was just determined.
-    ///
-    /// Each argument is rejected for the wrong kind rather than ignored: an argument that
-    /// silently does nothing is exactly the failure this contract exists to prevent.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an unknown label or a target-kind mismatch.
     fn resolved_encodings_inner(
         &self,
         single_file: bool,
@@ -369,15 +355,6 @@ impl GrepRequest {
         Ok((encoding, fallback_encoding))
     }
 
-    /// Resolve both encoding arguments to canonical labels.
-    ///
-    /// The single parse per request: a rejected label fails during search planning,
-    /// before any candidate is searched, and the per-candidate path never has to
-    /// resolve a label again.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for a label `encoding_rs` does not recognise.
     pub fn encoding_labels(
         &self,
     ) -> Result<(Option<&'static str>, Option<&'static str>), GrepError> {
@@ -425,11 +402,6 @@ pub enum GrepError {
     Io(#[from] io::Error),
 }
 
-/// Search policy-admitted files with an ordered bounded worker window.
-///
-/// # Errors
-///
-/// Returns validation, regex, traversal, resource, cancellation, I/O, or output errors.
 #[cfg(any(test, feature = "bench-internals"))]
 pub fn execute(
     access: &Arc<FileAccess>,
@@ -492,11 +464,6 @@ pub fn base_memory_charge(request_bytes: usize) -> usize {
 }
 
 #[cfg(any(test, feature = "bench-internals"))]
-/// Execute grep with an explicit candidate traversal strategy.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, search, cancellation, and output errors as grep.
 pub fn execute_with_traversal(
     access: &Arc<FileAccess>,
     request: &GrepRequest,
@@ -515,11 +482,6 @@ pub fn execute_with_traversal(
 }
 
 #[cfg(any(test, feature = "bench-internals"))]
-/// Execute grep with explicit traversal and benchmark source-validation policies.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, search, cancellation, and output errors as grep.
 pub fn execute_with_variant(
     access: &Arc<FileAccess>,
     request: &GrepRequest,
@@ -547,11 +509,6 @@ pub fn execute_with_variant(
 }
 
 #[cfg(feature = "bench-internals")]
-/// Execute grep and return benchmark-only stage timings.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, search, cancellation, and output errors as grep.
 pub fn execute_profiled(
     access: &Arc<FileAccess>,
     request: &GrepRequest,
@@ -568,11 +525,6 @@ pub fn execute_profiled(
 }
 
 #[cfg(feature = "bench-internals")]
-/// Execute profiled grep with an explicit candidate traversal strategy.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, search, cancellation, and output errors as grep.
 pub fn execute_profiled_with_traversal(
     access: &Arc<FileAccess>,
     request: &GrepRequest,
@@ -591,11 +543,6 @@ pub fn execute_profiled_with_traversal(
 }
 
 #[cfg(feature = "bench-internals")]
-/// Execute profiled grep with explicit traversal and source-validation policies.
-///
-/// # Errors
-///
-/// Returns the same validation, traversal, search, cancellation, and output errors as grep.
 pub fn execute_profiled_with_variant(
     access: &Arc<FileAccess>,
     request: &GrepRequest,

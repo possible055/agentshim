@@ -51,10 +51,10 @@ fn test_quad_points() {
     let rect = Rect::new(100.0, 200.0, 50.0, 20.0);
     let quad = quad_points::from_rect(&rect);
 
-    assert_eq!(quad[0], 100.0); // x1
-    assert_eq!(quad[1], 200.0); // y1
-    assert_eq!(quad[2], 150.0); // x2
-    assert_eq!(quad[3], 200.0); // y2
+    assert_eq!(quad[0], 100.0);
+    assert_eq!(quad[1], 200.0);
+    assert_eq!(quad[2], 150.0);
+    assert_eq!(quad[3], 200.0);
 
     let bounding = quad_points::bounding_rect(&quad);
     assert_eq!(bounding.x, rect.x);
@@ -116,10 +116,6 @@ fn test_is_text_markup() {
     assert!(!AnnotationSubtype::Ink.is_text_markup());
 }
 
-// =========================================================================
-// Comprehensive AnnotationSubtype roundtrip tests for all variants
-// =========================================================================
-
 #[test]
 fn test_annotation_subtype_all_variants_roundtrip() {
     let all_subtypes = [
@@ -173,7 +169,6 @@ fn test_annotation_subtype_unknown_name() {
 
 #[test]
 fn test_annotation_subtype_is_markup_complete() {
-    // All markup types
     let markup = [
         AnnotationSubtype::Text,
         AnnotationSubtype::FreeText,
@@ -197,7 +192,6 @@ fn test_annotation_subtype_is_markup_complete() {
         assert!(subtype.is_markup(), "{:?} should be markup", subtype);
     }
 
-    // All non-markup types
     let non_markup = [
         AnnotationSubtype::Link,
         AnnotationSubtype::Popup,
@@ -216,13 +210,9 @@ fn test_annotation_subtype_is_markup_complete() {
     }
 }
 
-// =========================================================================
-// AnnotationFlags extended tests
-// =========================================================================
-
 #[test]
 fn test_annotation_flags_new() {
-    let flags = AnnotationFlags::new(0b101); // INVISIBLE | PRINT
+    let flags = AnnotationFlags::new(0b101);
     assert!(flags.is_invisible());
     assert!(!flags.is_hidden());
     assert!(flags.is_printable());
@@ -281,7 +271,7 @@ fn test_annotation_flags_clear_all() {
     let mut flags = AnnotationFlags::new(0xFFFF);
     flags.clear(AnnotationFlags::PRINT);
     assert!(!flags.is_printable());
-    assert!(flags.is_invisible()); // Other flags still set
+    assert!(flags.is_invisible());
 }
 
 #[test]
@@ -297,10 +287,6 @@ fn test_annotation_flags_bits_roundtrip() {
     let flags = AnnotationFlags::new(0b1010_0101);
     assert_eq!(flags.bits(), 0b1010_0101);
 }
-
-// =========================================================================
-// BorderStyleType tests
-// =========================================================================
 
 #[test]
 fn test_border_style_type_all_variants() {
@@ -328,10 +314,6 @@ fn test_border_style_type_default() {
     let default: BorderStyleType = Default::default();
     assert_eq!(default, BorderStyleType::Solid);
 }
-
-// =========================================================================
-// AnnotationBorderStyle tests
-// =========================================================================
 
 #[test]
 fn test_annotation_border_style_solid() {
@@ -365,10 +347,6 @@ fn test_annotation_border_style_default() {
     assert!(bs.dash_pattern.is_none());
 }
 
-// =========================================================================
-// BorderEffectStyle tests
-// =========================================================================
-
 #[test]
 fn test_border_effect_style_roundtrip() {
     assert_eq!(BorderEffectStyle::None.pdf_name(), "S");
@@ -386,7 +364,6 @@ fn test_border_effect_style_roundtrip() {
         BorderEffectStyle::from_pdf_name("X"),
         BorderEffectStyle::None
     );
-    // default
 }
 
 #[test]
@@ -401,10 +378,6 @@ fn test_border_effect_default() {
     assert_eq!(effect.style, BorderEffectStyle::None);
     assert_eq!(effect.intensity, 0.0);
 }
-
-// =========================================================================
-// LineEndingStyle complete tests
-// =========================================================================
 
 #[test]
 fn test_line_ending_style_all_variants() {
@@ -445,10 +418,6 @@ fn test_line_ending_style_default() {
     let default: LineEndingStyle = Default::default();
     assert_eq!(default, LineEndingStyle::None);
 }
-
-// =========================================================================
-// AnnotationColor extended tests
-// =========================================================================
 
 #[test]
 fn test_annotation_color_factory_methods() {
@@ -501,7 +470,6 @@ fn test_annotation_color_from_array_all_sizes() {
         AnnotationColor::from_array(&[0.1, 0.2, 0.3, 0.4]),
         AnnotationColor::Cmyk(0.1, 0.2, 0.3, 0.4)
     );
-    // Invalid sizes default to None
     assert_eq!(
         AnnotationColor::from_array(&[1.0, 2.0]),
         AnnotationColor::None
@@ -517,10 +485,6 @@ fn test_annotation_color_default() {
     let default: AnnotationColor = Default::default();
     assert_eq!(default, AnnotationColor::None);
 }
-
-// =========================================================================
-// TextAnnotationIcon tests
-// =========================================================================
 
 #[test]
 fn test_text_annotation_icon_all_variants() {
@@ -552,10 +516,6 @@ fn test_text_annotation_icon_default() {
     let default: TextAnnotationIcon = Default::default();
     assert_eq!(default, TextAnnotationIcon::Note);
 }
-
-// =========================================================================
-// TextMarkupType tests
-// =========================================================================
 
 #[test]
 fn test_text_markup_type_subtype() {
@@ -591,10 +551,6 @@ fn test_text_markup_type_default_color() {
     let so = TextMarkupType::StrikeOut.default_color();
     assert_eq!(so, AnnotationColor::red());
 }
-
-// =========================================================================
-// StampType extended tests
-// =========================================================================
 
 #[test]
 fn test_stamp_type_all_standard_variants() {
@@ -641,10 +597,6 @@ fn test_stamp_type_default() {
     assert_eq!(default, StampType::Draft);
 }
 
-// =========================================================================
-// FreeTextIntent tests
-// =========================================================================
-
 #[test]
 fn test_free_text_intent_all_variants() {
     let intents = [
@@ -672,10 +624,6 @@ fn test_free_text_intent_default() {
     assert_eq!(default, FreeTextIntent::FreeText);
 }
 
-// =========================================================================
-// TextAlignment tests
-// =========================================================================
-
 #[test]
 fn test_text_alignment_all_variants() {
     assert_eq!(TextAlignment::Left.to_pdf_int(), 0);
@@ -700,10 +648,6 @@ fn test_text_alignment_default() {
     assert_eq!(default, TextAlignment::Left);
 }
 
-// =========================================================================
-// CaretSymbol tests
-// =========================================================================
-
 #[test]
 fn test_caret_symbol_all_variants() {
     assert_eq!(CaretSymbol::None.pdf_name(), "None");
@@ -724,7 +668,3 @@ fn test_caret_symbol_default() {
     let default: CaretSymbol = Default::default();
     assert_eq!(default, CaretSymbol::None);
 }
-
-// =========================================================================
-// FileAttachmentIcon tests
-// =========================================================================

@@ -23,22 +23,14 @@ use crate::classify::{Classification, SandboxAttribution, classify};
 use crate::process::{NativeFailure, NativeVoidResult, process_failure};
 use crate::state::{EngineState, detached_native_work, native_promise};
 
-/// Live preview buffer ceiling: the adapter's `readOutput()` drains a rolling
-/// 1 MiB window of recent text; the raw capture artifact is always lossless.
 const LIVE_BUFFER_BYTES: usize = 1024 * 1024;
 
-/// Pipe drain chunk size; matches the foreground capture drain.
 const DRAIN_CHUNK_BYTES: usize = 8 * 1024;
 
-/// Maximum time to wait for the process tree to fully settle after the primary
-/// process exits or after a cancellation request.
 const SETTLE_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Keep enough merged output to classify official DSH sandbox evidence without
-/// retaining an unbounded copy of a background job's output.
 const CLASSIFICATION_BYTES: usize = 1024 * 1024;
 
-/// One published raw capture artifact stream.
 #[napi(object)]
 #[derive(Clone)]
 pub struct ArtifactPublished {
@@ -48,7 +40,6 @@ pub struct ArtifactPublished {
     pub stream: String,
 }
 
-/// The native job outcome consumed by the adapter's `JobHooks.done`.
 #[napi(object)]
 #[derive(Clone)]
 pub struct NativeJobOutcome {
@@ -208,7 +199,6 @@ impl BackgroundJob {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         self.finished.cancel();
-        // A short-lived job can finish before the first done() subscriber exists.
         let _ = self.done_tx.send_replace(Some(outcome));
     }
 
@@ -558,9 +548,6 @@ fn job_status_detail(
     )
 }
 
-/// Opaque handle to one native background bash job. The handle owns the process
-/// tree, the durable capture, and the live preview buffer; dropping or disposing
-/// it cancels the job and settles the `done` promise.
 #[napi]
 pub struct EngineJobHandle {
     job: Arc<BackgroundJob>,
@@ -569,8 +556,6 @@ pub struct EngineJobHandle {
 
 #[napi]
 impl EngineJobHandle {
-    /// Synchronous, idempotent cancellation: routes to the process tree's
-    /// terminate and lets the drain thread settle `done`.
     #[napi]
     pub fn cancel(&self, reason: String) -> Result<NativeVoidResult> {
         self.job.cancel_explicit(Some(reason.as_str()));
@@ -581,8 +566,6 @@ impl EngineJobHandle {
         })
     }
 
-    /// Drain the 1 MiB live preview buffer; returns the accumulated text with an
-    /// omission marker prefix when bytes were dropped from the view.
     #[napi]
     pub fn read_output(&self) -> Result<NativeStringResult> {
         match self.job.live.lock() {
@@ -602,8 +585,6 @@ impl EngineJobHandle {
         }
     }
 
-    /// Resolves when the process tree settles; never rejects. Native failures
-    /// arrive as `{ status: 'failed' }`.
     #[napi(ts_return_type = "Promise<NativeJobOutcomeResult>")]
     pub fn done(&self, env: Env) -> Result<Unknown<'static>> {
         let job = Arc::clone(&self.job);
@@ -648,8 +629,6 @@ impl EngineJobHandle {
         }
     }
 
-    /// Cancel if not already settled and join the drain thread. Safe to call
-    /// multiple times; the handle is inert after disposal.
     #[napi(ts_return_type = "Promise<NativeVoidResult>")]
     pub fn dispose(&self, env: Env) -> Result<Unknown<'static>> {
         if !self.job.settled.load(Ordering::SeqCst) {

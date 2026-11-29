@@ -6,22 +6,6 @@ pub(super) fn obj_to_f32(o: &Object) -> Option<f32> {
         .or_else(|| o.as_integer().map(|i| i as f32))
 }
 
-/// Evaluate a /BC backdrop colour whose component count is 5 or more,
-/// against the Form XObject's /Group /CS = /DeviceN (or /NChannel).
-/// Returns the RGB byte triple after the DeviceN tint transform runs
-/// and the alternate-space result projects to RGB.
-///
-/// Per ISO 32000-1:2008 §11.6.5.2 Table 144 + §8.6.6.5 (DeviceN colour
-/// spaces): the BC entry consists of `n` numbers (one per group CS
-/// component), and the renderer must evaluate the group's tint
-/// transform to project the BC tints into the alternate colour space
-/// before any further conversion.
-///
-/// Returns `None` when:
-///  - the Form has no /Group dict, or
-///  - the Group has no /CS entry, or
-///  - the CS is not a /DeviceN array, or
-///  - the tint transform evaluator fails to produce a result.
 pub(super) fn evaluate_devicen_bc_to_rgb(
     form_dict: &std::collections::HashMap<String, Object>,
     bc: &[f32],
@@ -47,8 +31,6 @@ pub(super) fn evaluate_devicen_bc_to_rgb(
 
     let altspace_values: Vec<f32> = evaluate_bc_tint_function(doc, &func_resolved, func_dict, bc)?;
 
-    // Resolve the alternate space (Name → fast path, Array → typed
-    // closed-form projection per §8.6.5.2-5 / §8.6.5.5).
     let alt_resolved = doc.resolve_object(alt_cs_obj).ok()?;
     let (r, g, b) = project_bc_altspace_to_rgb(doc, &alt_resolved, &altspace_values)?;
 
@@ -59,20 +41,6 @@ pub(super) fn evaluate_devicen_bc_to_rgb(
     ))
 }
 
-/// Evaluate a DeviceN tint-transform function for /BC backdrop
-/// resolution, dispatching across PDF function types 0/2/3/4.
-///
-/// Per ISO 32000-1:2008 §7.10:
-///  - **Type 0** (sampled, §7.10.2) — n-dimensional sampled function;
-///    evaluated by N-linear interpolation of the surrounding 2^n
-///    nearest samples in the packed CLUT stream.
-///  - **Type 2** (exponential, §7.10.3) — 1→m; only `bc[0]` reaches the
-///    function (Type 2 inputs are scalar by spec).
-///  - **Type 3** (stitching, §7.10.4) — 1→m; only `bc[0]` reaches the
-///    outer function; the per-subinterval dispatch recurses into any
-///    subfunction type the parser accepts.
-///  - **Type 4** (PostScript calculator, §7.10.5) — n→m via the
-///    crate-private `Program` evaluator.
 pub(super) fn evaluate_bc_tint_function(
     doc: &PdfDocument,
     func_resolved: &Object,
@@ -101,9 +69,6 @@ pub(super) fn evaluate_bc_tint_function(
     }
 }
 
-/// Evaluate a Type 2 (exponential interpolation) function with scalar
-/// input `x`, returning the per-output samples per §7.10.3:
-/// `y_j = C0_j + x^N · (C1_j - C0_j)`.
 pub(super) fn evaluate_type2_multi(
     dict: &std::collections::HashMap<String, Object>,
     x: f32,
@@ -131,12 +96,6 @@ pub(super) fn evaluate_type2_multi(
     out
 }
 
-/// Evaluate a Type 3 (stitching) function with scalar input `x` per
-/// §7.10.4. Recursively evaluates the subfunction containing `x` and
-/// returns its per-output samples. Subfunctions can be any function
-/// type the dispatcher accepts (Type 0/2/3/4); cyclic Type 3 ⊃ Type 3
-/// chains are unusual but spec-legal and supported via the recursive
-/// call back into `evaluate_bc_tint_function`.
 pub(super) fn evaluate_type3_multi(
     doc: &PdfDocument,
     dict: &std::collections::HashMap<String, Object>,
@@ -192,22 +151,6 @@ pub(super) fn evaluate_type3_multi(
     evaluate_bc_tint_function(doc, &sub_resolved, sub_dict, &[encoded])
 }
 
-/// Evaluate a Type 0 (sampled) function with n-dimensional input `bc`
-/// per §7.10.2.
-///
-/// The sampled function is stored as a packed stream of m·∏Size_i
-/// samples; each sample is a `BitsPerSample`-bit unsigned value laid
-/// out in row-major order with input dimension 0 varying fastest. We
-/// linearly remap each input via `Encode` to a continuous sample index,
-/// then n-linearly interpolate among the 2^n surrounding integer-grid
-/// samples and finally remap the per-output samples through `Decode`
-/// into the function's output range.
-///
-/// Returns `None` for any shape the evaluator cannot satisfy: missing
-/// /Size or /Range, /BitsPerSample outside the canonical 8-bit case
-/// (other depths are spec-legal but rare for tint transforms; rejecting
-/// the call lets the caller report unsupported), input arity mismatch,
-/// stream too short, or any malformed array.
 pub(super) fn evaluate_type0_multi(
     obj: &Object,
     dict: &std::collections::HashMap<String, Object>,
@@ -245,11 +188,6 @@ pub(super) fn evaluate_type0_multi(
         .and_then(Object::as_integer)
         .unwrap_or(8);
     if bps != 8 {
-        // §7.10.2 admits 1/2/4/8/12/16/24/32. We accept the canonical
-        // 8-bit case used by every tint-transform PDF observed in the
-        // wild. Wider depths fall through to None so the caller can
-        // record the unsupported case (currently the only consumer is
-        // /BC, which records via parent dispatch).
         return None;
     }
     let max_sample = 255.0_f32;
@@ -262,8 +200,6 @@ pub(super) fn evaluate_type0_multi(
         return None;
     }
 
-    // Encode: linearly remap each domain input to a continuous index
-    // in `[0, Size_i - 1]`. Defaults to `[0 Size_i - 1]` per spec.
     let encode_arr = dict.get("Encode").and_then(|o| o.as_array());
     let mut encoded_idx: Vec<f32> = Vec::with_capacity(n_in);
     for i in 0..n_in {
@@ -291,9 +227,6 @@ pub(super) fn evaluate_type0_multi(
         encoded_idx.push(clamped);
     }
 
-    // N-linear interpolation among the 2^n surrounding integer-grid
-    // points. `lo_i` is the floor index per dimension, `frac_i` is the
-    // fractional offset toward the next grid point.
     let mut lo: Vec<usize> = Vec::with_capacity(n_in);
     let mut frac: Vec<f32> = Vec::with_capacity(n_in);
     for i in 0..n_in {
@@ -309,8 +242,6 @@ pub(super) fn evaluate_type0_multi(
         frac.push(f_i);
     }
 
-    // Stride per dimension. Dimension 0 varies fastest: stride[0] = n_out,
-    // stride[i] = stride[i-1] * sizes[i-1].
     let mut strides: Vec<usize> = Vec::with_capacity(n_in);
     let mut acc = n_out;
     for size in &sizes {
@@ -318,14 +249,11 @@ pub(super) fn evaluate_type0_multi(
         acc = acc.checked_mul(*size)?;
     }
 
-    // Decode: per-output `[lo hi]` mapping the [0, 255] sample byte to
-    // the function's output range. Defaults to `Range`.
     let decode_arr = dict.get("Decode").and_then(|o| o.as_array());
 
     let mut out = Vec::with_capacity(n_out);
     let combinations = 1usize << n_in;
     for j in 0..n_out {
-        // Decode bounds for output j.
         let (d_lo, d_hi) = if let Some(arr) = decode_arr {
             if arr.len() == 2 * n_out {
                 (
@@ -349,9 +277,6 @@ pub(super) fn evaluate_type0_multi(
 
         let mut accum = 0.0_f32;
         for c in 0..combinations {
-            // For each combination of {lo, lo+1} across the n_in dims,
-            // compute the offset into the packed stream and the
-            // multi-linear weight (product of per-dim weights).
             let mut offset = j;
             let mut weight = 1.0_f32;
             for i in 0..n_in {
@@ -374,21 +299,11 @@ pub(super) fn evaluate_type0_multi(
     Some(out)
 }
 
-/// Project a DeviceN /BC alternate-space tuple into RGB per §8.6.5.
-///
-/// Supports `DeviceGray` / `DeviceRGB` / `DeviceCMYK` (Name forms and
-/// short names), `[/CalGray <<dict>>]`, `[/CalRGB <<dict>>]`,
-/// `[/Lab <<dict>>]`, and `[/ICCBased <stream>]` of any N. Cal* and
-/// Lab use closed-form §8.6.5.2-4 projections; ICCBased delegates to
-/// the linked CMM (lcms2 or qcms) — when no CMM is linked in we fall
-/// back to the embedded `/Alternate` colour space recursively, per
-/// §8.6.5.5.
 pub(super) fn project_bc_altspace_to_rgb(
     doc: &PdfDocument,
     alt_resolved: &Object,
     values: &[f32],
 ) -> Option<(f32, f32, f32)> {
-    // Name forms first.
     if let Some(name) = alt_resolved.as_name() {
         return match name {
             "DeviceCMYK" | "CMYK" if values.len() >= 4 => {
@@ -403,7 +318,6 @@ pub(super) fn project_bc_altspace_to_rgb(
         };
     }
 
-    // Array forms — first element is the family name.
     let arr = match alt_resolved {
         Object::Array(a) => a,
         _ => return None,
@@ -430,9 +344,6 @@ pub(super) fn project_bc_altspace_to_rgb(
     }
 }
 
-/// §8.6.5.2 CalGray → linear XYZ → sRGB. The /Gamma exponent applies
-/// to the input value; the result is multiplied by /WhitePoint and
-/// then converted to sRGB through the standard D65 sRGB transform.
 pub(super) fn project_cal_gray_to_rgb(
     dict_obj: &Object,
     values: &[f32],
@@ -445,7 +356,6 @@ pub(super) fn project_cal_gray_to_rgb(
         .unwrap_or(1.0) as f32;
     let wp = read_whitepoint(dict);
 
-    // §8.6.5.2: A_g = a^gamma; X = X_w · A_g; Y = Y_w · A_g; Z = Z_w · A_g.
     let a_g = g.powf(gamma);
     let x = wp.0 * a_g;
     let y = wp.1 * a_g;
@@ -453,9 +363,6 @@ pub(super) fn project_cal_gray_to_rgb(
     Some(xyz_to_srgb(x, y, z))
 }
 
-/// Parse a Cal* / Lab `/WhitePoint` entry, defaulting to D65
-/// (0.9505, 1.0, 1.0890) per the standard sRGB / Cal* convention when
-/// the entry is missing or malformed.
 pub(super) fn read_whitepoint(dict: &std::collections::HashMap<String, Object>) -> (f32, f32, f32) {
     let arr = match dict.get("WhitePoint").and_then(|o| o.as_array()) {
         Some(a) if a.len() == 3 => a,
@@ -467,9 +374,6 @@ pub(super) fn read_whitepoint(dict: &std::collections::HashMap<String, Object>) 
     (xw, yw, zw)
 }
 
-/// §8.6.5.3 CalRGB → linear XYZ → sRGB. Per-channel /Gamma applied to
-/// the per-channel input, then the /Matrix multiplies the gamma-applied
-/// tuple into linear XYZ; XYZ → sRGB closes the chain.
 pub(super) fn project_cal_rgb_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
     let dict = dict_obj.as_dict()?;
     if values.len() < 3 {
@@ -497,10 +401,6 @@ pub(super) fn project_cal_rgb_to_rgb(dict_obj: &Object, values: &[f32]) -> Optio
         _ => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
     };
 
-    // §8.6.5.3: A = a^g_a, B = b^g_b, C = c^g_c; XYZ = Matrix · (A B C)^T.
-    // The matrix is stored column-major per spec (Table 64): the first
-    // three entries are the X column [X_a, Y_a, Z_a], the next three
-    // are the Y column, the last three are the Z column.
     let a_p = a.powf(g_r);
     let b_p = b.powf(g_g);
     let c_p = c.powf(g_b);
@@ -510,9 +410,6 @@ pub(super) fn project_cal_rgb_to_rgb(dict_obj: &Object, values: &[f32]) -> Optio
     Some(xyz_to_srgb(x, y, z))
 }
 
-/// §8.6.5.4 Lab → XYZ → sRGB via the standard CIELab inverse. The
-/// dictionary's /WhitePoint sets the reference white; the function
-/// `f^-1(t) = t^3 if t > 6/29, else 3·(6/29)^2·(t - 4/29)`.
 pub(super) fn project_lab_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f32, f32, f32)> {
     let dict = dict_obj.as_dict()?;
     if values.len() < 3 {
@@ -524,7 +421,6 @@ pub(super) fn project_lab_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f
 
     let wp = read_whitepoint(dict);
 
-    // §8.6.5.4: M = (L* + 16) / 116; L_X = M + a*/500; L_Z = M - b*/200.
     let m = (l + 16.0) / 116.0;
     let l_x = m + a / 500.0;
     let l_z = m - b / 200.0;
@@ -544,12 +440,7 @@ pub(super) fn project_lab_to_rgb(dict_obj: &Object, values: &[f32]) -> Option<(f
     Some(xyz_to_srgb(x, y, z))
 }
 
-/// Linear XYZ → sRGB via the standard ITU-R BT.709 / sRGB primaries
-/// matrix and the §IEC 61966-2-1 piecewise transfer function. Inputs
-/// are CIE XYZ tristimulus values normalised so Y_white = 1.
 pub(super) fn xyz_to_srgb(x: f32, y: f32, z: f32) -> (f32, f32, f32) {
-    // sRGB primaries matrix (D65 reference). The PDF Cal* /Lab specs
-    // express XYZ tristimulus values; sRGB is the canonical output.
     let r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z;
     let g = -0.969_266 * x + 1.8760108 * y + 0.041_556 * z;
     let b = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z;
@@ -564,12 +455,6 @@ pub(super) fn xyz_to_srgb(x: f32, y: f32, z: f32) -> (f32, f32, f32) {
     (gamma_compress(r), gamma_compress(g), gamma_compress(b))
 }
 
-/// §8.6.5.5 ICCBased projection. Under a linked CMM (lcms2 or qcms),
-/// build a source-profile → sRGB transform and apply it. Without a
-/// linked CMM, fall back to the embedded `/Alternate` space and
-/// recurse. Without a /Alternate, fall back to the device family
-/// inferred from the stream's /N (DeviceGray for N=1, DeviceRGB for
-/// N=3, DeviceCMYK for N=4) per §8.6.5.5.
 pub(super) fn project_iccbased_to_rgb(
     doc: &PdfDocument,
     stream_resolved: &Object,
@@ -633,12 +518,10 @@ pub(super) fn project_iccbased_to_rgb(
         }
     }
 
-    // No CMM (or CMM declined the profile) — recurse into /Alternate.
     if let Some(alt_obj) = dict.get("Alternate") {
         let alt_resolved = doc.resolve_object(alt_obj).ok()?;
         return project_bc_altspace_to_rgb(doc, &alt_resolved, values);
     }
-    // No /Alternate — synthesise the device family per /N (§8.6.5.5).
     match n {
         4 if values.len() >= 4 => Some(cmyk_to_rgb(values[0], values[1], values[2], values[3])),
         3 if values.len() >= 3 => Some((values[0], values[1], values[2])),

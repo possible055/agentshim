@@ -19,19 +19,12 @@ pub(crate) struct Model {
     pub(crate) max_token_bytes: usize,
 }
 
-/// Immutable `o200k_base` tables shared by every counter.
 #[derive(Clone)]
 pub struct O200kPrototype {
     pub(crate) model: Arc<Model>,
 }
 
 impl O200kPrototype {
-    /// Load and verify the embedded `o200k_base` mergeable ranks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the embedded digest, dense rank sequence, base64,
-    /// byte vocabulary, or reconstructed merge graph is invalid.
     pub fn load_embedded() -> Result<Self, LoadError> {
         Self::load(RANKS)
     }
@@ -47,19 +40,10 @@ impl O200kPrototype {
         })
     }
 
-    /// Create one counter with independent bounded cache and scratch state.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a counter bound is zero or the short-cache slot
-    /// count is not a power of two.
-    /// Fork one counter with the canonical read-only limits.
     pub fn fork_counter(&self) -> Result<O200kCounter, LoadError> {
         self.fork_counter_with_limits(CounterLimits::default())
     }
 
-    /// White-box hook for cache-bound tests; production callers must use
-    /// [`O200kPrototype::fork_counter`].
     #[doc(hidden)]
     pub fn fork_counter_with_limits(
         &self,

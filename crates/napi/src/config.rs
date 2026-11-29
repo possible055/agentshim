@@ -1,6 +1,3 @@
-//! Host-provided engine configuration: option surface, validation, and the
-//! derived native runtime knobs.
-
 use std::time::Duration;
 
 use napi::{Error, Result};
@@ -9,7 +6,6 @@ use napi_derive::napi;
 use crate::budget::NativeOutputLimits;
 use crate::process::clamp_capture_ceiling;
 
-/// One environment entry for the Engine's child process configuration.
 #[napi(object)]
 pub struct EnvEntry {
     pub key: String,
@@ -19,24 +15,20 @@ pub struct EnvEntry {
 #[napi(object)]
 #[derive(Default)]
 pub struct NativeHostOptions {
-    /// Model-visible page byte budget for one tool response.
     pub page_budget_bytes: Option<u32>,
-    /// Repository read scope for this Engine.
+
     pub read_scope: Option<String>,
-    /// DSH tool timeout shelf. The process ceiling is derived below it by the
-    /// core cleanup and protocol slack.
+
     pub tool_timeout_shelf_ms: Option<u32>,
-    /// Maximum background job runtime, resolved by the embedding host.
+
     pub background_job_timeout_max_ms: Option<u32>,
-    /// Explicit child environment; the Engine never reads the host ambient
-    /// environment on its own.
+
     pub env: Option<Vec<EnvEntry>>,
-    /// Private persistent root for durable process capture artifacts, resolved by
-    /// the embedding host.
+
     pub capture_root: String,
-    /// Aggregate raw capture ceiling for one process call, in bytes.
+
     pub capture_max_bytes: Option<f64>,
-    /// Artifact cleanup policy: `never` or `session-end`.
+
     pub capture_cleanup: Option<String>,
 }
 

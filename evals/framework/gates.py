@@ -39,7 +39,7 @@ _HIT_COUNT_KEYS = (
 
 
 class GateError(RuntimeError):
-    """The tool response did not satisfy the ranking contract."""
+    pass
 
 
 def mcp_error_message(response: Any) -> str | None:
@@ -182,7 +182,6 @@ def _gate_read_slice_sentinel(text: str, expected: dict[str, Any]) -> None:
 
 
 def _gate_read_overflow_eof(text: str, expected: dict[str, Any]) -> None:
-    # Reading past EOF should produce 0 lines of content or graceful EOF indicator
     if "read-sentinel-" in text:
         raise GateError("read overflow unexpectedly returned content past EOF")
 
@@ -211,7 +210,6 @@ def _gate_grep_literal_matches(response: Any, text: str) -> None:
 def _gate_glob_suffix_set(text: str, expected: dict[str, Any], corpus_root: Path) -> None:
     wanted_raw = expected.get("suffix_bench_files")
     if not isinstance(wanted_raw, list) or not wanted_raw:
-        # Fallback to checking that all returned paths end with .bench.txt
         parsed = _parse_path_lines(text, corpus_root)
         if not parsed:
             raise GateError("glob suffix returned no paths")
@@ -297,7 +295,6 @@ def _gate_glob_first_page(text: str, expected: dict[str, Any], corpus_root: Path
 
 
 def _gate_bash_timeout_terminated(response: Any, text: str) -> None:
-    # Validates that timeout didn't hang or cause unhandled fatal error
     pass
 
 

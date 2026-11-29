@@ -1,17 +1,12 @@
 [workspace]
-# Do not list "." here. Cargo matches members/exclude with Path::starts_with,
-# so a "." member is the whole tree and disables exclude for nested checkouts.
 members = ["crates/core", "crates/gigatoken-core", "crates/napi", "crates/office-read-core", "crates/pdf-read-core", "crates/test-support"]
-# Keep bare workspace-root Cargo commands aligned with the explicit CI package scope.
 default-members = [".", "crates/core", "crates/gigatoken-core", "crates/napi", "crates/office-read-core", "crates/pdf-read-core", "crates/test-support"]
-# Nested checkouts and local-only trees are not members. Cargo matches exclude
-# with Path::starts_with (not globs), so list directory prefixes, not `dir/*`.
 exclude = ["repos", "local"]
 resolver = "3"
 
 [package]
 name = "agentshim"
-version = "0.1.7-alpha.5"
+version = "0.1.7"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
@@ -19,7 +14,7 @@ description = "High-performance, capability-aware repository tools and process e
 autotests = true
 
 [dependencies]
-agentshim-core = { version = "0.1.7-alpha.5", path = "crates/core" }
+agentshim-core = { version = "0.1.7", path = "crates/core" }
 agentshim-office-read = { version = "0.1.5", path = "crates/office-read-core" }
 base64 = "=0.22.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
@@ -41,17 +36,14 @@ windows-sys = { version = "0.61.0", features = ["Wdk_System_SystemServices", "Wi
 libc = "0.2.172"
 
 [dev-dependencies]
-agentshim-core = { version = "0.1.7-alpha.5", path = "crates/core", features = ["test-hooks"] }
-agentshim-test-support = { version = "0.1.7-alpha.5", path = "crates/test-support" }
+agentshim-core = { version = "0.1.7", path = "crates/core", features = ["test-hooks"] }
+agentshim-test-support = { version = "0.1.7", path = "crates/test-support" }
 log = "0.4.27"
 tempfile = "3.20.0"
 
 [features]
 bench-internals = ["agentshim-core/bench-internals"]
 
-# Build artifacts live on a 24 GB RAM disk; full debug info dominated the budget
-# (4.5 GB of .pdb across 17 test binaries). Keep file:line for backtraces, drop
-# the rest. Override for a single build with CARGO_PROFILE_DEV_DEBUG=2.
 [profile.dev]
 debug = "line-tables-only"
 
@@ -79,3 +71,5 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 allow_attributes_without_reason = "deny"
 undocumented_unsafe_blocks = "deny"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

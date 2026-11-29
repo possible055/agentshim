@@ -53,9 +53,15 @@ pub fn spawn_detached_capture(
     let output = Pipe::stdout()?;
     let input_handle = null_input.as_raw_handle() as HANDLE;
     let output_handle = output.child.raw();
-    // Safety: the handle is owned by this function and the call only toggles
-    // its inherit flag for the child that is about to be created.
-    if unsafe { SetHandleInformation(input_handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the handle is owned by this function and the call only toggles its inherit flag for the child that is about to be created."
+        )]
+        unsafe {
+            SetHandleInformation(input_handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+        }
+    } == 0
     {
         return Err(io::Error::last_os_error().into());
     }
@@ -64,10 +70,10 @@ pub fn spawn_detached_capture(
     let startup = startup_info([input_handle, output_handle, output_handle], &attributes)?;
     let mut command_line = launch.command_line;
     let mut process_info = PROCESS_INFORMATION::default();
-    // Safety: the application and command-line buffers are NUL-terminated wide
-    // strings owned by `launch`, the environment block stays alive for the
-    // call, the startup-info pointer matches `EXTENDED_STARTUPINFO_PRESENT`,
-    // and `process_info` is a valid out pointer.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the application and command-line buffers are NUL-terminated wide strings owned by `launch`, the environment block stays alive for the call, the startup-info pointer matches `EXTENDED_STARTUPINFO_PRESENT`, and `process_info` is a valid out pointer."
+    )]
     let created = unsafe {
         CreateProcessW(
             launch.application.as_ptr(),
@@ -108,9 +114,6 @@ pub fn spawn_detached_capture(
     ))
 }
 
-/// Spawn a process tree whose lifetime outlives this call, writing both output streams
-/// directly to `log`. The job handle keeps `KILL_ON_JOB_CLOSE`, so the tree dies with the
-/// server instance that owns the returned value.
 pub fn spawn_detached(
     plan: &ExecPlan<'_>,
     environment: &EnvironmentPlan,
@@ -123,9 +126,16 @@ pub fn spawn_detached(
     let log_handle = log.as_raw_handle() as HANDLE;
     let input_handle = null_input.as_raw_handle() as HANDLE;
     for handle in [input_handle, log_handle] {
-        // Safety: both handles are owned by this function and the call only
-        // toggles their inherit flag for the child that is about to be created.
-        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "both handles are owned by this function and the call only toggles their inherit flag for the child that is about to be created."
+            )]
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error().into());
         }
     }
@@ -135,10 +145,10 @@ pub fn spawn_detached(
 
     let mut command_line = launch.command_line;
     let mut process_info = PROCESS_INFORMATION::default();
-    // Safety: the application and command-line buffers are NUL-terminated wide
-    // strings owned by `launch`, the environment block stays alive for the
-    // call, the startup-info pointer matches `EXTENDED_STARTUPINFO_PRESENT`,
-    // and `process_info` is a valid out pointer.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the application and command-line buffers are NUL-terminated wide strings owned by `launch`, the environment block stays alive for the call, the startup-info pointer matches `EXTENDED_STARTUPINFO_PRESENT`, and `process_info` is a valid out pointer."
+    )]
     let created = unsafe {
         CreateProcessW(
             launch.application.as_ptr(),
@@ -187,8 +197,6 @@ impl DetachedTree {
         self.pid
     }
 
-    /// Fallible on purpose: a failed `QueryInformationJobObject` says nothing about the
-    /// tree, and callers must keep the job owner rather than treat the tree as reaped.
     pub fn observe(&mut self) -> io::Result<super::super::DetachedObservation> {
         self.refresh_primary_exit()?;
         #[cfg(test)]
@@ -213,15 +221,24 @@ impl DetachedTree {
         if self.primary_exit.is_some() {
             return Ok(());
         }
-        // Safety: the process handle is owned by `self`; a zero timeout makes
-        // the call a non-blocking poll with no side effects.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the process handle is owned by `self`; a zero timeout makes the call a non-blocking poll with no side effects."
+        )]
         let wait = unsafe { WaitForSingleObject(self.process.raw(), 0) };
         match wait {
             windows_sys::Win32::Foundation::WAIT_OBJECT_0 => {
                 let mut code = 0_u32;
-                // Safety: the process handle is owned by `self` and `code` is a
-                // valid out parameter for the duration of the call.
-                if unsafe { GetExitCodeProcess(self.process.raw(), &raw mut code) } == 0 {
+                if {
+                    #[expect(
+                        clippy::undocumented_unsafe_blocks,
+                        reason = "the process handle is owned by `self` and `code` is a valid out parameter for the duration of the call."
+                    )]
+                    unsafe {
+                        GetExitCodeProcess(self.process.raw(), &raw mut code)
+                    }
+                } == 0
+                {
                     return Err(io::Error::last_os_error());
                 }
                 self.primary_exit = Some(code.to_string());
@@ -235,14 +252,17 @@ impl DetachedTree {
         }
     }
 
-    /// Terminate the job and confirm active processes reached zero before `deadline`.
-    /// Termination itself is forceful; the wait is what makes the outcome verifiable, so a
-    /// failed accounting query is reported instead of guessed away. Polling backs off
-    /// instead of busy-looping on the accounting call.
     pub fn terminate_and_wait(&mut self, deadline: std::time::Instant) -> Result<(), ProcessError> {
-        // Safety: the job handle is owned by `self` and the call terminates
-        // exactly the process tree assigned to that job.
-        if unsafe { TerminateJobObject(self.job.raw(), TERMINATION_EXIT_CODE) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the job handle is owned by `self` and the call terminates exactly the process tree assigned to that job."
+            )]
+            unsafe {
+                TerminateJobObject(self.job.raw(), TERMINATION_EXIT_CODE)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error().into());
         }
         let mut delay = std::time::Duration::from_millis(5);
@@ -288,17 +308,21 @@ pub fn set_after_primary_observation_hook_for_tests(hook: impl FnOnce() + 'stati
 
 fn job_active_processes(job: HANDLE) -> io::Result<u32> {
     let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-    // Safety: the job handle is valid for the call and the accounting struct
-    // with its exact size is a valid out parameter.
-    if unsafe {
-        QueryInformationJobObject(
-            job,
-            JobObjectBasicAccountingInformation,
-            (&raw mut accounting).cast::<c_void>(),
-            u32::try_from(size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>())
-                .map_err(|_| io::Error::other("job accounting size overflow"))?,
-            null_mut(),
-        )
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the job handle is valid for the call and the accounting struct with its exact size is a valid out parameter."
+        )]
+        unsafe {
+            QueryInformationJobObject(
+                job,
+                JobObjectBasicAccountingInformation,
+                (&raw mut accounting).cast::<c_void>(),
+                u32::try_from(size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>())
+                    .map_err(|_| io::Error::other("job accounting size overflow"))?,
+                null_mut(),
+            )
+        }
     } == 0
     {
         return Err(io::Error::last_os_error());

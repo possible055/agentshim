@@ -72,7 +72,6 @@ impl XlsxDocument {
         Some(markdown)
     }
 
-    /// Convert to markdown (pipe-delimited tables).
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut parts = Vec::new();
@@ -88,9 +87,6 @@ impl XlsxDocument {
                 }
             }
         }
-        // Charts: emit each chart's extracted text under a "## Chart N" heading
-        // so its words appear in markdown / search / PDF without needing a
-        // graphical chart renderer.
         for (i, text) in self.chart_text.iter().enumerate() {
             if !text.trim().is_empty() {
                 parts.push(format!("## Chart {}\n\n{}", i + 1, text));
@@ -99,7 +95,6 @@ impl XlsxDocument {
         parts.join("\n\n")
     }
 
-    /// Convert specific sheet to markdown.
     #[cfg(test)]
     pub fn sheet_to_markdown(&self, sheet_index: usize) -> Option<String> {
         let ws = self.worksheets.get(sheet_index)?;
@@ -112,11 +107,6 @@ impl XlsxDocument {
             return Some(String::new());
         }
 
-        // If the sheet is effectively single-column with prose-length cells
-        // (notes, single-column reports), emit each cell as its own paragraph
-        // instead of wrapping every line in a 1-column GFM table. The table
-        // form looks awful when rendered (tall, narrow, hard to read) and
-        // round-trips badly through markdown→IR→office.
         if col_count == 1
             && ws.rows.iter().any(|r| {
                 r.cells
@@ -147,11 +137,9 @@ impl XlsxDocument {
 
         let mut lines = Vec::new();
 
-        // Sheet name as heading
         lines.push(format!("## {}", ws.name));
         lines.push(String::new());
 
-        // First row as header
         let header_row = &ws.rows[0];
         let header_cells: Vec<String> = (0..col_count)
             .map(|i| {
@@ -164,11 +152,9 @@ impl XlsxDocument {
             .collect();
         lines.push(format!("| {} |", header_cells.join(" | ")));
 
-        // Separator row
         let sep: Vec<&str> = vec!["---"; col_count];
         lines.push(format!("| {} |", sep.join(" | ")));
 
-        // Data rows
         for row in ws.rows.iter().skip(1) {
             if crate::budget::is_cancelled() {
                 break;
@@ -191,14 +177,12 @@ impl XlsxDocument {
         Some(lines.join("\n"))
     }
 
-    /// Format a cell value to a display string, applying date detection.
     pub fn format_cell_value(&self, cell: &Cell) -> String {
         let mut buf = String::new();
         self.write_cell_value(cell, &mut buf);
         buf
     }
 
-    /// Write a cell value directly to a buffer (avoids allocation for shared strings).
     pub fn write_cell_value(&self, cell: &Cell, buf: &mut String) {
         match &cell.value {
             CellValue::Empty => {}
@@ -267,7 +251,6 @@ impl XlsxDocument {
     }
 }
 
-/// Write a formatted number directly to a buffer.
 fn write_number(n: f64, buf: &mut String) {
     use std::fmt::Write;
     if n == n.trunc() && n.abs() < 1e15 {
@@ -277,7 +260,6 @@ fn write_number(n: f64, buf: &mut String) {
     }
 }
 
-/// Compute the maximum number of columns across all rows.
 fn compute_column_count(rows: &[Row]) -> usize {
     rows.iter()
         .flat_map(|row| row.cells.iter())

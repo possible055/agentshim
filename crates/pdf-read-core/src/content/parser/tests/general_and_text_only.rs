@@ -51,7 +51,6 @@ fn test_parse_tj_array() {
 
 #[test]
 fn test_parse_color_operators() {
-    // Add proper spacing between operators
     let stream = b"1 0 0 rg\n0 1 0 RG";
     let ops = parse_content_stream(stream).unwrap();
     assert_eq!(ops.len(), 2);
@@ -173,8 +172,6 @@ fn test_parse_real_numbers() {
 
 #[test]
 fn test_content_stream_operator_limit() {
-    // Build a stream with more than MAX_OPERATORS simple operators.
-    // Each "q\n" is a SaveState operator (1 byte + newline).
     let count = super::MAX_OPERATORS + 1000;
     let stream: Vec<u8> = "q\n".repeat(count).into_bytes();
     let ops = parse_content_stream(&stream).unwrap();
@@ -183,14 +180,10 @@ fn test_content_stream_operator_limit() {
 
 #[test]
 fn test_content_stream_consecutive_error_bailout() {
-    // A stream of junk bytes that can't be parsed as any operator.
-    // The parser should bail out after MAX_CONSECUTIVE_ERRORS skips.
     let junk = vec![0xFFu8; super::MAX_CONSECUTIVE_ERRORS + 500];
     let ops = parse_content_stream(&junk).unwrap();
     assert!(ops.is_empty());
 }
-
-// ── Tests for text-only parser ─────────────────────────────────────
 
 #[test]
 fn test_text_only_skips_graphics() {
@@ -216,12 +209,6 @@ fn test_text_only_preserves_state_ops() {
 
 #[test]
 fn test_do_resolves_name_when_stray_operands_precede_it() {
-    // A `q ... /Name Do Q` sequence whose leading numeric operands were
-    // never consumed by a `cm` (missing/dropped token, or any other
-    // non-conformant producer quirk). Per ISO 32000-1:2008 §7.8.2 an
-    // operator's operand is whatever immediately precedes it — here
-    // that's the Name, not the stray numbers ahead of it — so Do must
-    // still resolve "Overlay", not silently produce "".
     let stream = b"q 1 0 0 1 20 150 /Overlay Do Q";
     let ops = parse_content_stream_text_only(stream).unwrap();
     assert!(
@@ -231,7 +218,6 @@ fn test_do_resolves_name_when_stray_operands_precede_it() {
         ops
     );
 
-    // Same stream through the full parser (used when ink exclusion is active).
     let ops_full = parse_content_stream(stream).unwrap();
     assert!(ops_full
         .iter()
@@ -240,11 +226,6 @@ fn test_do_resolves_name_when_stray_operands_precede_it() {
 
 #[test]
 fn test_text_only_preserves_color_ops_outside_bt() {
-    // Color operators outside BT/ET are NOT skipped: nothing reverts
-    // them before a later BT, so a colour set here must still reach
-    // GraphicsState for whatever text object comes next (regression
-    // for the "colour set before BT extracted as black" bug fixed by
-    // is_color_op_bytes in scan_graphics_region).
     let stream = b"1 0 0 rg 0.5 g /CS1 cs";
     let ops = parse_content_stream_text_only(stream).unwrap();
     assert_eq!(ops.len(), 3);
@@ -320,8 +301,6 @@ fn test_text_only_matches_full_parse_for_text() {
     let full = parse_content_stream(stream).unwrap();
     let text_only = parse_content_stream_text_only(stream).unwrap();
 
-    // text_only should have the same operators minus the path/clipping ones
-    // In this case there are no graphics-only ops, so they should match
     assert_eq!(full.len(), text_only.len());
 }
 

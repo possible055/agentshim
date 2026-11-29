@@ -1,10 +1,6 @@
 use super::*;
 
 impl PageRenderer {
-    /// Render a Form XObject by parsing its content stream recursively.
-    ///
-    /// Per PDF spec §8.10, a Form XObject contains its own content stream,
-    /// optional /Matrix transform, and optional /Resources dictionary.
     pub(super) fn render_form_xobject(
         &mut self,
         pixmap: &mut Pixmap,
@@ -15,7 +11,6 @@ impl PageRenderer {
         page_num: usize,
         parent_resources: &Object,
     ) -> Result<()> {
-        // Parse /Matrix from form dict (default: identity)
         let form_matrix = if let Some(Object::Array(arr)) = dict.get("Matrix") {
             let get_f32 = |i: usize| -> f32 {
                 match arr.get(i) {
@@ -42,24 +37,20 @@ impl PageRenderer {
             Transform::identity()
         };
 
-        // Combine parent transform with form matrix
         let combined_transform = parent_transform.pre_concat(form_matrix);
 
-        // Check for transparency group (PDF spec section 11.6.6)
         let is_transparency_group = dict
             .get("Group")
             .and_then(|g| g.as_dict())
             .map(|gd| gd.get("S").and_then(|s| s.as_name()) == Some("Transparency"))
             .unwrap_or(false);
 
-        // Get form's /Resources (or fall back to parent resources)
         let form_resources = if let Some(res) = dict.get("Resources") {
             doc.resolve_object(res)?
         } else {
             parent_resources.clone()
         };
 
-        // Parse form content stream
         let operators = match parse_content_stream(data) {
             Ok(ops) => ops,
             Err(e) => {
@@ -68,9 +59,6 @@ impl PageRenderer {
         };
 
         if is_transparency_group {
-            // Per PDF spec 11.6.6: Render transparency group to a separate pixmap,
-            // then composite onto the parent. For isolated groups (I=true), the
-            // initial backdrop is fully transparent.
             let is_isolated = dict
                 .get("Group")
                 .and_then(|g| g.as_dict())
@@ -81,11 +69,6 @@ impl PageRenderer {
                 })
                 .unwrap_or(false);
 
-            // ISO 32000-1:2008 §11.4.6.2 — knockout flag. A knockout group
-            // composites each element against the group's initial backdrop
-            // rather than against the accumulated paint from earlier
-            // elements. Later elements override earlier ones in regions
-            // where both contribute.
             let is_knockout = dict
                 .get("Group")
                 .and_then(|g| g.as_dict())
@@ -102,24 +85,16 @@ impl PageRenderer {
                 is_knockout
             );
 
-            // Create a separate pixmap for the group
             let mut group_pixmap =
                 Pixmap::new(pixmap.width(), pixmap.height()).ok_or_else(|| {
                     crate::error::Error::InvalidPdf("Failed to create group pixmap".into())
                 })?;
 
             if !is_isolated {
-                // Non-isolated: copy parent content as initial backdrop
                 group_pixmap.data_mut().copy_from_slice(pixmap.data());
             }
-            // Isolated groups start fully transparent (default Pixmap state)
 
             if is_knockout {
-                // §11.4.6.2: snapshot the initial backdrop, then composite
-                // each element separately against it. The accumulator
-                // starts as the backdrop; each paint operator's result is
-                // merged in so later paints override earlier ones in
-                // overlap regions.
                 self.execute_knockout_group(
                     &mut group_pixmap,
                     combined_transform,
@@ -129,7 +104,6 @@ impl PageRenderer {
                     &form_resources,
                 )?;
             } else {
-                // Execute operators into the group pixmap
                 self.execute_operators(
                     &mut group_pixmap,
                     combined_transform,
@@ -141,7 +115,6 @@ impl PageRenderer {
             }
 
             if is_isolated {
-                // Composite the isolated group onto the parent using over blending
                 pixmap.draw_pixmap(
                     0,
                     0,
@@ -151,11 +124,9 @@ impl PageRenderer {
                     None,
                 );
             } else {
-                // Non-isolated: the group pixmap IS the result (it started with parent content)
                 pixmap.data_mut().copy_from_slice(group_pixmap.data());
             }
         } else {
-            // Non-group form XObject: render directly
             self.execute_operators(
                 pixmap,
                 combined_transform,
@@ -169,27 +140,6 @@ impl PageRenderer {
         Ok(())
     }
 
-    /// Rasterise a `/PatternType 1` tiling pattern into the current fill
-    /// region (ISO 32000-1:2008 §8.7.3).
-    ///
-    /// A tiling pattern paints a small cell — its own content stream
-    /// clipped to `/BBox` — repeated on a lattice spaced by `/XStep` ×
-    /// `/YStep` in pattern space. The pattern `/Matrix` maps pattern
-    /// space to the default (initial) coordinate system of the pattern's
-    /// parent content stream, here taken as `base_transform` (the device
-    /// transform in effect before the current CTM), NOT the CTM active at
-    /// fill time.
-    ///
-    /// `/PaintType 1` (coloured) cells supply their own colour; `/PaintType 2`
-    /// (uncoloured) cells are painted in the current fill colour
-    /// (`gs.fill_color_rgb`).
-    ///
-    /// Returns `Ok(true)` when the region was painted — either tiled, or
-    /// (on a perf/geometry guard) flooded with the cell's average colour —
-    /// and `Ok(false)` when the referenced pattern is not a usable tiling
-    /// pattern (`/PatternType 2` shading, missing/malformed dict, or an
-    /// over-large cell), so the caller paints its normal solid fill.
-    /// Never panics and never loops unboundedly.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn fill_with_tiling_pattern(
         &mut self,
@@ -204,9 +154,6 @@ impl PageRenderer {
         page_num: usize,
         resources: &Object,
     ) -> Result<bool> {
-        // Cap the offscreen cell raster and the tile count so a pathological
-        // pattern cannot exhaust memory or spin. Beyond these limits we fall
-        // back to a solid flood (average colour) or defer to the caller.
         const MAX_CELL_PX: u32 = 4096;
         const MAX_TILES: i64 = 1_000_000;
 
@@ -214,7 +161,6 @@ impl PageRenderer {
             return Ok(false);
         };
 
-        // Resources/Pattern/<name> -> pattern object (a stream for tiling).
         let Some(res_dict) = resources.as_dict() else {
             return Ok(false);
         };
@@ -234,8 +180,6 @@ impl PageRenderer {
             return Ok(false);
         };
 
-        // Only tiling patterns (PatternType 1) are handled here; shading
-        // patterns (PatternType 2) are left to the caller's solid fallback.
         if pdict
             .get("PatternType")
             .and_then(|o| o.as_integer())
@@ -276,20 +220,16 @@ impl PageRenderer {
         let m = read_array("Matrix", 6).unwrap_or_else(|| vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         let pattern_matrix = Transform::from_row(m[0], m[1], m[2], m[3], m[4], m[5]);
 
-        // Own the pattern's resource dict before releasing the borrow on
-        // `pattern_obj` (needed again to decode the stream).
         let pattern_resources = match pdict.get("Resources") {
             Some(r) => doc.resolve_object(r)?,
             None => resources.clone(),
         };
 
-        // Pattern space -> device.
         let t = base_transform.pre_concat(pattern_matrix);
         let map = |x: f32, y: f32| -> (f32, f32) {
             (x * t.sx + y * t.kx + t.tx, x * t.ky + y * t.sy + t.ty)
         };
 
-        // Device bounding box of the /BBox cell rectangle.
         let corners = [
             map(bbox[0], bbox[1]),
             map(bbox[2], bbox[1]),
@@ -313,8 +253,6 @@ impl PageRenderer {
         }
         let (cw, ch) = (cw as u32, ch as u32);
 
-        // Device step vectors (linear part of `t` applied to the pattern-space
-        // step vectors). For an axis-aligned matrix the cross terms are ~0.
         let step_x = (x_step * t.sx, x_step * t.ky);
         let step_y = (y_step * t.kx, y_step * t.sy);
         let scale =
@@ -327,7 +265,6 @@ impl PageRenderer {
         let step_x_len = step_x.0.hypot(step_x.1);
         let step_y_len = step_y.0.hypot(step_y.1);
 
-        // Render one cell into an offscreen pixmap sized to the device /BBox.
         let stream_data = if let Some(r) = pattern_ref {
             doc.decode_stream_with_encryption(&pattern_obj, r)?
         } else {
@@ -341,11 +278,7 @@ impl PageRenderer {
             Some(p) => p,
             None => return Ok(false),
         };
-        // Map pattern space into the cell pixmap: `t`, shifted so the cell's
-        // device min-corner lands at the pixmap origin.
         let cell_transform = Transform::from_translate(-cminx, -cminy).pre_concat(t);
-        // Render the cell with a fresh resource scope and no CMYK sidecar
-        // (the sidecar is sized to the page pixmap, not this cell).
         let saved_sidecar = self.cmyk_sidecar.take();
         let saved_fonts = self.fonts.clone();
         let saved_cs = self.color_spaces.clone();
@@ -365,8 +298,6 @@ impl PageRenderer {
             return Ok(false);
         }
 
-        // /PaintType 2 (uncoloured): recolour the cell coverage with the
-        // current fill colour, preserving the rendered alpha.
         if paint_type == 2 {
             let (fr, fg, fb) = gs.fill_color_rgb;
             let (fr, fg, fb) = (
@@ -382,8 +313,6 @@ impl PageRenderer {
             }
         }
 
-        // Average (premultiplied) cell colour, used both for the geometry
-        // fallback and to skip fully-transparent cells.
         let (mut sr, mut sg, mut sb, mut sa) = (0u64, 0u64, 0u64, 0u64);
         for px in cell.data().chunks_exact(4) {
             sr += px[0] as u64;
@@ -394,10 +323,8 @@ impl PageRenderer {
         let npix = (cw as u64) * (ch as u64);
         let avg_a = (sa / npix) as u8;
         if avg_a == 0 && paint_type == 1 {
-            // Nothing visible in the cell — region stays as the backdrop.
             return Ok(true);
         }
-        // Un-premultiply the average to a straight colour for the flood path.
         let unpremul = |sum: u64| -> u8 {
             if avg_a == 0 {
                 0
@@ -408,8 +335,6 @@ impl PageRenderer {
         let avg_color =
             tiny_skia::Color::from_rgba8(unpremul(sr), unpremul(sg), unpremul(sb), avg_a);
 
-        // Device-space region to cover: the fill path's bounds mapped through
-        // `path_transform`, clamped to the pixmap.
         let b = path.bounds();
         let pm = |x: f32, y: f32| -> (f32, f32) {
             (
@@ -436,12 +361,9 @@ impl PageRenderer {
         rx1 = rx1.min(w);
         ry1 = ry1.min(h);
         if rx1 <= rx0 || ry1 <= ry0 {
-            return Ok(true); // fill region off-screen — nothing to paint
+            return Ok(true);
         }
 
-        // Geometry guards: rotated/sheared matrix, degenerate or too-dense
-        // steps, or an unusable tile count -> flood the path with the cell's
-        // average colour instead of tiling.
         let mut base_paint = tiny_skia::Paint::default();
         base_paint.anti_alias = true;
         let flood = |pixmap: &mut Pixmap| {
@@ -467,8 +389,6 @@ impl PageRenderer {
             return Ok(true);
         }
 
-        // Build the fill-region mask (path coverage ∩ active clip) once and
-        // blit the cell into every lattice position under it.
         let mut mask = match tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {
             Some(m) => m,
             None => {
@@ -485,7 +405,6 @@ impl PageRenderer {
 
         let blit = PixmapPaint {
             opacity: gs.fill_alpha.clamp(0.0, 1.0),
-            // Nearest keeps tile seams crisp for axis-aligned integer-ish steps.
             quality: tiny_skia::FilterQuality::Nearest,
             ..PixmapPaint::default()
         };

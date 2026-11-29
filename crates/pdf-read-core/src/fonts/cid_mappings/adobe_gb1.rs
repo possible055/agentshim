@@ -1,18 +1,5 @@
-//! Adobe-GB1 (Simplified Chinese) CID to Unicode mappings.
-//!
-//! Generated from Adobe cid2code.txt (UniGB-UCS2-H + UTF16/UTF32 fallback)
-//! Source: <https://github.com/adobe-type-tools/cmap-resources>
-//!
-//! Coverage: 29983 CID-to-Unicode mappings
-//! Characters: GB 2312, GBK, GB 18030
-//!
-//! Adobe Technical Note #5079: Adobe-GB1 Character Collection
-
 use phf::phf_map;
 
-/// CID to Unicode mapping for Adobe-GB1 character collection.
-///
-/// 29983 entries merged from UniGB-UCS2-H, UTF16, and UTF32 CMaps.
 static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     1u16 => 0x0020,
     2u16 => 0x0021,
@@ -29999,19 +29986,17 @@ static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     30375u16 => 0x4DBF,
 };
 
-/// Look up Unicode code point for a CID in Adobe-GB1.
 pub fn lookup(cid: u16) -> Option<u32> {
     if let Some(&unicode) = CID_TO_UNICODE.get(&cid) {
         return Some(unicode);
     }
 
-    // Fallback: identity mapping for common Unicode ranges
     match cid {
-        0x4E00..=0x9FFF => Some(cid as u32), // CJK Unified Ideographs
-        0x3400..=0x4DBF => Some(cid as u32), // CJK Extension A
-        0x2E80..=0x2EFF => Some(cid as u32), // CJK Radicals Supplement
-        0x3000..=0x303F => Some(cid as u32), // CJK Symbols and Punctuation
-        0xF900..=0xFAFF => Some(cid as u32), // CJK Compatibility Ideographs
+        0x4E00..=0x9FFF => Some(cid as u32),
+        0x3400..=0x4DBF => Some(cid as u32),
+        0x2E80..=0x2EFF => Some(cid as u32),
+        0x3000..=0x303F => Some(cid as u32),
+        0xF900..=0xFAFF => Some(cid as u32),
         _ => None,
     }
 }
@@ -30022,9 +30007,9 @@ mod tests {
 
     #[test]
     fn test_ascii_range() {
-        assert_eq!(lookup(1), Some(0x0020)); // space
-        assert_eq!(lookup(34), Some(0x0041)); // A
-        assert_eq!(lookup(91), Some(0x007A)); // z
+        assert_eq!(lookup(1), Some(0x0020));
+        assert_eq!(lookup(34), Some(0x0041));
+        assert_eq!(lookup(91), Some(0x007A));
     }
 
     #[test]

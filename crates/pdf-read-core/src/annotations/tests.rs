@@ -54,7 +54,7 @@ fn test_highlight_annotation() {
         quad_points: Some(vec![[
             100.0, 700.0, 200.0, 700.0, 200.0, 720.0, 100.0, 720.0,
         ]]),
-        color: Some(vec![1.0, 1.0, 0.0]), // Yellow
+        color: Some(vec![1.0, 1.0, 0.0]),
         opacity: Some(0.5),
         flags: AnnotationFlags::printable(),
         border: None,
@@ -81,17 +81,14 @@ fn test_highlight_annotation() {
 fn test_parse_number_array() {
     use crate::object::Object;
 
-    // RGB color
     let arr = vec![Object::Real(1.0), Object::Real(0.5), Object::Real(0.0)];
     let result = PdfDocument::parse_number_array(Some(&Object::Array(arr)));
     assert_eq!(result, Some(vec![1.0, 0.5, 0.0]));
 
-    // Mixed integers and reals
     let arr2 = vec![Object::Integer(1), Object::Real(0.5)];
     let result2 = PdfDocument::parse_number_array(Some(&Object::Array(arr2)));
     assert_eq!(result2, Some(vec![1.0, 0.5]));
 
-    // None
     let result3 = PdfDocument::parse_number_array(None);
     assert!(result3.is_none());
 }
@@ -100,7 +97,6 @@ fn test_parse_number_array() {
 fn test_parse_quad_points() {
     use crate::object::Object;
 
-    // Single quad (8 values)
     let arr: Vec<Object> = vec![
         Object::Real(100.0),
         Object::Real(700.0),
@@ -280,10 +276,8 @@ fn test_parse_options_array() {
     assert_eq!(opts[0], "Option 1");
     assert_eq!(opts[1], "Option 2");
 
-    // Test empty array
     let empty: Vec<Object> = vec![];
     assert!(PdfDocument::parse_options_array(Some(&Object::Array(empty))).is_none());
 
-    // Test None
     assert!(PdfDocument::parse_options_array(None).is_none());
 }

@@ -1,9 +1,5 @@
 use super::*;
 
-// ========================================================================
-// Primitive Type Tests
-// ========================================================================
-
 #[test]
 fn test_parse_null() {
     let input = b"null";
@@ -77,10 +73,6 @@ fn test_parse_empty_literal_string() {
     assert_eq!(obj, Object::String(b"".to_vec()));
 }
 
-// ========================================================================
-// Escape Sequence Tests (ISO 32000-1:2008, Section 7.3.4.2)
-// ========================================================================
-
 #[test]
 fn test_escape_sequence_newline() {
     let input = b"(Line1\\nLine2)";
@@ -139,7 +131,6 @@ fn test_escape_sequence_backslash() {
 
 #[test]
 fn test_escape_sequence_octal_three_digits() {
-    // \247 = octal 247 = decimal 167 = 0xA7 = § (section sign)
     let input = b"(Section \\247)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
@@ -148,7 +139,6 @@ fn test_escape_sequence_octal_three_digits() {
 
 #[test]
 fn test_escape_sequence_octal_two_digits() {
-    // \53 = octal 53 = decimal 43 = 0x2B = '+'
     let input = b"(Plus \\53)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
@@ -157,7 +147,6 @@ fn test_escape_sequence_octal_two_digits() {
 
 #[test]
 fn test_escape_sequence_octal_one_digit() {
-    // \7 = octal 7 = decimal 7 = bell character
     let input = b"(Bell \\7)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
@@ -166,22 +155,17 @@ fn test_escape_sequence_octal_one_digit() {
 
 #[test]
 fn test_escape_sequence_octal_stops_at_non_octal() {
-    // \128 = \12 (octal 12 = 10) + '8' (literal)
     let input = b"(Value \\128)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
-    // \12 = octal 12 = decimal 10 = newline
     assert_eq!(obj, Object::String(b"Value \n8".to_vec()));
 }
 
 #[test]
 fn test_escape_sequence_real_pdf_case() {
-    // This is the actual case from XYUJKKMUXDLLC6JTCXEWHK5ZMNSTPHF6.pdf
-    // \247 = § (section sign), \261 = ± (plus-minus)
     let input = b"(\\247 71.01\\26115 Temporary certificate.)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
-    // \247 = 0xA7 = §, \261 = 0xB1 = ±
     assert_eq!(
         obj,
         Object::String(b"\xa7 71.01\xb115 Temporary certificate.".to_vec())
@@ -190,7 +174,6 @@ fn test_escape_sequence_real_pdf_case() {
 
 #[test]
 fn test_escape_sequence_line_continuation() {
-    // \<newline> is ignored (line continuation)
     let input = b"(This is a long \\\nstring)";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
@@ -207,17 +190,12 @@ fn test_escape_sequence_mixed() {
 
 #[test]
 fn test_decode_literal_string_escapes_directly() {
-    // Test the decoder function directly
     assert_eq!(decode_literal_string_escapes(b"Hello"), b"Hello");
     assert_eq!(decode_literal_string_escapes(b"\\n"), b"\n");
     assert_eq!(decode_literal_string_escapes(b"\\247"), b"\xa7");
     assert_eq!(decode_literal_string_escapes(b"\\(\\)"), b"()");
     assert_eq!(decode_literal_string_escapes(b"\\\\"), b"\\");
 }
-
-// ========================================================================
-// Hex String Tests
-// ========================================================================
 
 #[test]
 fn test_parse_hex_string() {
@@ -245,11 +223,9 @@ fn test_parse_empty_hex_string() {
 
 #[test]
 fn test_parse_hex_string_odd_length() {
-    // Odd number of hex digits - last digit padded with 0
     let input = b"<ABC>";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
-    // ABC -> AB C0 -> 171, 192
     assert_eq!(obj, Object::String(vec![0xAB, 0xC0]));
 }
 
@@ -274,13 +250,8 @@ fn test_decode_hex_empty() {
 #[test]
 fn test_decode_hex_odd_length() {
     let result = decode_hex(b"ABC").unwrap();
-    // ABC -> AB C0
     assert_eq!(result, vec![0xAB, 0xC0]);
 }
-
-// ========================================================================
-// Indirect Reference Tests
-// ========================================================================
 
 #[test]
 fn test_parse_indirect_reference() {
@@ -300,16 +271,11 @@ fn test_parse_indirect_reference_with_generation() {
 
 #[test]
 fn test_parse_integer_not_reference() {
-    // Just "10" without "0 R" should parse as integer
     let input = b"10";
     let (remaining, obj) = parse_object(input).unwrap();
     assert_eq!(remaining, &b""[..]);
     assert_eq!(obj, Object::Integer(10));
 }
-
-// ========================================================================
-// Array Tests
-// ========================================================================
 
 #[test]
 fn test_parse_empty_array() {
@@ -378,10 +344,6 @@ fn test_parse_array_with_references() {
         ])
     );
 }
-
-// ========================================================================
-// Dictionary Tests
-// ========================================================================
 
 #[test]
 fn test_parse_empty_dictionary() {
@@ -454,10 +416,6 @@ fn test_parse_dictionary_with_reference() {
     );
 }
 
-// ========================================================================
-// Complex Nested Structure Tests
-// ========================================================================
-
 #[test]
 fn test_parse_complex_nested_structure() {
     let input = b"<< /Type /Catalog /Pages [ 1 0 R 2 0 R ] /Metadata << /Author (John) >> >>";
@@ -477,13 +435,8 @@ fn test_parse_complex_nested_structure() {
     );
 }
 
-// ========================================================================
-// Error Cases
-// ========================================================================
-
 #[test]
 fn test_parse_unclosed_array() {
-    // Lenient parsing: unclosed arrays return what they have
     let input = b"[ 1 2 3";
     let result = parse_object(input);
     assert!(result.is_ok());
@@ -497,7 +450,6 @@ fn test_parse_unclosed_array() {
 
 #[test]
 fn test_parse_unclosed_dictionary() {
-    // Lenient parsing: unclosed dictionaries return what they have
     let input = b"<< /Type /Page";
     let result = parse_object(input);
     assert!(result.is_ok());
@@ -519,10 +471,6 @@ fn test_parse_dictionary_non_name_key() {
     let result = parse_object(input);
     assert!(matches!(result, Err(nom::Err::Error(_))));
 }
-
-// ========================================================================
-// Whitespace Handling Tests
-// ========================================================================
 
 #[test]
 fn test_parse_with_leading_whitespace() {

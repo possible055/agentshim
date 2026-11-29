@@ -55,8 +55,6 @@ impl CallOutputBudget {
         self.model.ticket.allowance().min(CALL_OUTPUT_TOKEN_LIMIT)
     }
 
-    /// Project one fully assembled MCP result; the neutral engine budget sees the same
-    /// numbers through the [`agentshim_core::output::CallBudget`] implementation.
     pub(crate) fn project_call_result(
         &self,
         result: &CallToolResult,
@@ -152,12 +150,6 @@ impl agentshim_core::output::TokenGate for CallOutputBudget {
     }
 }
 
-/// Resolve the configured output ceiling from the current environment.
-///
-/// # Errors
-///
-/// Returns invalid input when `AGENTSHIM_OUTPUT_BYTES` is not an integer inside the
-/// documented range, so startup fails before any tool call renders output.
 pub fn configured_byte_limit() -> std::io::Result<usize> {
     agentshim_core::output::parse_configured_byte_limit(env::var_os(OUTPUT_BYTES_ENV).as_deref())
 }

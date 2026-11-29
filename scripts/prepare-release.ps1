@@ -205,7 +205,6 @@ if (Test-Path -LiteralPath $lockPath -PathType Leaf) {
     $lockBefore = [IO.File]::ReadAllText($lockPath)
 }
 
-# Update all Rust crate manifests
 Update-CargoManifestVersion -Path $manifestPath -NewVersion $Version
 Update-CargoManifestVersion -Path $coreManifestPath -NewVersion $Version
 Update-CargoManifestVersion -Path $napiManifestPath -NewVersion $Version
@@ -214,13 +213,11 @@ $officeContent = [IO.File]::ReadAllText($officeManifestPath)
 $officeUpdated = Set-LocalDependencyVersion -Content $officeContent -Dependency "agentshim-test-support" -NewVersion $Version
 [IO.File]::WriteAllText($officeManifestPath, $officeUpdated, [Text.UTF8Encoding]::new($false))
 
-# Update DSH root and platform npm package.json manifests
 Update-JsonPackageVersion -Path $dshPackagePath -NewVersion $Version
 foreach ($platformPath in $platformPackagePaths) {
     Update-JsonPackageVersion -Path $platformPath -NewVersion $Version
 }
 
-# Sync Cargo workspace lockfile
 Push-Location $repository
 try {
     & cargo update --workspace
@@ -238,7 +235,6 @@ if ($null -ne $lockBefore) {
     }
 }
 
-# Sync pnpm workspace lockfile
 Push-Location (Join-Path $repository "adapters/dsh")
 try {
     & pnpm install
@@ -249,7 +245,6 @@ try {
     Pop-Location
 }
 
-# Validate Rust crate versions via cargo metadata
 Push-Location $repository
 try {
     $metadataJson = & cargo metadata --locked --no-deps --format-version 1
@@ -260,7 +255,7 @@ try {
     Pop-Location
 }
 $metadata = ($metadataJson -join "`n") | ConvertFrom-Json
-$expectedCrates = @("agentshim", "agentshim-core", "agentshim-napi")
+$expectedCrates = @("agentshim", "agentshim-core", "agentshim-napi", "agentshim-test-support")
 foreach ($crateName in $expectedCrates) {
     $pkg = @($metadata.packages | Where-Object { $_.name -eq $crateName })
     if ($pkg.Count -ne 1 -or $pkg[0].version -cne $Version) {
@@ -268,7 +263,6 @@ foreach ($crateName in $expectedCrates) {
     }
 }
 
-# Validate npm package versions
 $dshPkg = Get-Content -Raw -LiteralPath $dshPackagePath | ConvertFrom-Json
 if ($dshPkg.version -cne $Version) {
     throw "DSH package.json reports an unexpected version $($dshPkg.version). Expected $Version."
@@ -281,3 +275,4 @@ foreach ($platformPath in $platformPackagePaths) {
 }
 
 Write-Host "Prepared agentshim and dsh-agentshim version $Version."
+Write-Host "If Cargo.lock changed, regenerate THIRD-PARTY-NOTICES with cargo-about 0.9.3 (cli feature): python3 scripts/generate-third-party-notices.py"

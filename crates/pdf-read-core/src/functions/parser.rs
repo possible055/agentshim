@@ -1,9 +1,5 @@
 use super::*;
 
-/// Parse a Type 4 PostScript calculator program from raw bytes.
-///
-/// The program must be enclosed in `{ }`. Nested braces define procedure
-/// bodies used with `if` and `ifelse`.
 pub(super) fn parse(program: &[u8]) -> Result<Vec<Instruction>> {
     let s = std::str::from_utf8(program)
         .map_err(|e| Error::InvalidPdf(format!("Type 4 function is not valid UTF-8: {e}")))?;
@@ -14,7 +10,6 @@ pub(super) fn parse(program: &[u8]) -> Result<Vec<Instruction>> {
         ));
     }
     let inner = &s[1..s.len() - 1];
-    // Outermost `{ ... }` consumes one depth slot.
     parse_body(inner, 1)
 }
 
@@ -63,7 +58,6 @@ fn parse_body(s: &str, depth: u32) -> Result<Vec<Instruction>> {
             instructions.push(Instruction::ProcedureBody(body));
             continue;
         }
-        // Collect a token
         let start = i;
         while let Some(&(_, tc)) = chars.peek() {
             if tc.is_whitespace() || tc == '{' || tc == '}' {
@@ -80,7 +74,6 @@ fn parse_body(s: &str, depth: u32) -> Result<Vec<Instruction>> {
         instructions.push(parse_token(token)?);
     }
 
-    // Post-process: resolve `if` and `ifelse` by consuming preceding procedure bodies.
     resolve_conditionals(&mut instructions)?;
     Ok(instructions)
 }
@@ -128,7 +121,6 @@ fn parse_token(token: &str) -> Result<Instruction> {
         "index" => Ok(Instruction::Index),
         "roll" => Ok(Instruction::Roll),
         "if" | "ifelse" => Ok(if token == "if" {
-            // Placeholder; resolved in post-processing
             Instruction::If(vec![])
         } else {
             Instruction::IfElse(vec![], vec![])
@@ -137,12 +129,7 @@ fn parse_token(token: &str) -> Result<Instruction> {
     }
 }
 
-/// Parse a numeric literal. PLRM §3.3.2 specifies decimal/real syntax only;
-/// `inf`, `NaN`, hex, and radix forms are not part of the Type 4 subset
-/// (ISO 32000-1 Table 42). Reject anything that round-trips to a non-finite
-/// f64 so malformed streams cannot smuggle in poisoned values.
 fn parse_numeric_literal(token: &str) -> Result<Instruction> {
-    // Prefer an integer parse so `52 not` and similar stay typed as integers.
     if let Ok(i) = token.parse::<i64>() {
         return Ok(Instruction::IntLiteral(i));
     }
@@ -157,14 +144,11 @@ fn parse_numeric_literal(token: &str) -> Result<Instruction> {
     Ok(Instruction::NumberLiteral(val))
 }
 
-/// Post-process: attach preceding procedure bodies to `if`/`ifelse` and reject
-/// orphan procedure bodies that aren't consumed by a conditional.
 fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
     let mut i = 0;
     while i < instructions.len() {
         match &instructions[i] {
             Instruction::If(body) if body.is_empty() => {
-                // `if`: one preceding procedure body
                 if i == 0 {
                     return Err(Error::InvalidPdf(
                         "Type 4 `if` without preceding procedure body".into(),
@@ -173,7 +157,6 @@ fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
                 match instructions.remove(i - 1) {
                     Instruction::ProcedureBody(body) => {
                         instructions[i - 1] = Instruction::If(body);
-                        // Don't increment i; we removed an element before
                     }
                     _ => {
                         return Err(Error::InvalidPdf(
@@ -183,7 +166,6 @@ fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
                 }
             }
             Instruction::IfElse(true_b, false_b) if true_b.is_empty() && false_b.is_empty() => {
-                // `ifelse`: two preceding procedure bodies
                 if i < 2 {
                     return Err(Error::InvalidPdf(
                         "Type 4 `ifelse` without two preceding procedure bodies".into(),
@@ -213,9 +195,6 @@ fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
             }
         }
     }
-    // Any procedure body that survives the resolve pass is an orphan — a
-    // `{ ... }` block not followed by `if`/`ifelse`. PLRM has no concept of
-    // executing a procedure object directly from this subset; reject it.
     if instructions
         .iter()
         .any(|ins| matches!(ins, Instruction::ProcedureBody(_)))

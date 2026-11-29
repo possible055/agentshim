@@ -4,17 +4,13 @@ use crate::core::xml;
 
 type CoreResult<T> = crate::core::Result<T>;
 
-/// Metadata from `ppt/presentation.xml`.
 #[derive(Debug, Clone)]
 pub struct PresentationInfo {
-    /// Ordered list of slide identifiers.
     pub slides: Vec<SlideId>,
 }
 
-/// An entry in the slide list (`p:sldIdLst`).
 #[derive(Debug, Clone)]
 pub struct SlideId {
-    /// Relationship ID used to resolve the slide part path.
     pub rel_id: String,
 }
 

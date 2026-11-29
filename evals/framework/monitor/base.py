@@ -38,16 +38,16 @@ class ResourceDelta:
 class BaseMonitor(ABC):
     @abstractmethod
     def start_sampling(self, root_pids: set[int], interval_ms: int = 10) -> None:
-        """Starts background periodic sampling for the given process trees."""
+        pass
 
     @abstractmethod
     def stop_sampling(self) -> ResourceDelta:
-        """Stops sampling and computes peak/delta resource usage."""
+        pass
 
     @abstractmethod
     def snapshot_now(self, root_pids: set[int]) -> ResourceSnapshot:
-        """Takes an immediate snapshot of the process trees."""
+        pass
 
     @abstractmethod
     def find_process_tree(self, root_pid: int) -> set[int]:
-        """Finds all descendant PIDs under the given root."""
+        pass

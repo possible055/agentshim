@@ -1,6 +1,3 @@
-//! Render helpers shared by the `bash` and `run_program` foreground tools:
-//! timeout projection types, output-budget checks, and wrapped-argv application.
-
 use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
@@ -24,8 +21,6 @@ impl std::ops::Deref for TimeoutRender {
     }
 }
 
-/// Remaining time before the prepared launch's deadline, rejecting a deadline that
-/// has already passed so no child is ever spawned into an expired budget.
 pub(crate) fn deadline_remaining(
     deadline: Instant,
     timeout_ms: u64,
@@ -51,9 +46,6 @@ pub(crate) fn expect_two(captures: Vec<Capture>) -> [Capture; 2] {
         .unwrap_or_else(|_| panic!("a separate topology always yields two captures, got {count}"))
 }
 
-/// Apply a sandbox-wrapped argv to a resolved launch. The wrapped executable goes
-/// through `launcher_for` exactly here, so both tools classify a wrapped command
-/// with the same launcher rules.
 pub(crate) fn apply_wrapped_argv(
     resolved: ResolvedProgram,
     args: Vec<String>,

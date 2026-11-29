@@ -424,7 +424,6 @@ describe.runIf(enabled)('real DSH native composition', () => {
     const ensure = directories.ensure.bind(directories)
     const changed = vi.spyOn(directories, 'ensure').mockImplementationOnce(async (owner, signal) => {
       const cwd = await ensure(owner, signal)
-      // Hold the caller until a direct SDK-style directory change commits.
       await directories.set(owner, child, signal)
       return cwd
     })

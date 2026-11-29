@@ -9,7 +9,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
     let mut consecutive_errors: usize = 0;
 
     loop {
-        // Bulk-skip whitespace, digits, dots, signs
         while i < len && BYTE_CLASS[data[i] as usize] == SCAN_SKIP {
             i += 1;
         }
@@ -28,18 +27,14 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                 let second_is_non_alpha =
                     i + 1 >= len || BYTE_CLASS[data[i + 1] as usize] != SCAN_ALPHA;
 
-                // Fast path: zero-operand single-char operators
                 if second_is_non_alpha {
                     let operands = &data[operand_start..i];
                     let op = match first_byte {
-                        // Path painting (zero operands)
                         b'S' => Some(Operator::Stroke),
                         b'n' => Some(Operator::EndPath),
                         b'h' => Some(Operator::ClosePath),
-                        // Graphics state (zero operands)
                         b'q' => Some(Operator::SaveState),
                         b'Q' => Some(Operator::RestoreState),
-                        // Path construction (numeric operands)
                         b'm' => parse_floats::<2>(operands)
                             .map(|f| Operator::MoveTo { x: f[0], y: f[1] }),
                         b'l' => parse_floats::<2>(operands)
@@ -64,7 +59,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                             x3: f[2],
                             y3: f[3],
                         }),
-                        // Line style (single numeric operand)
                         b'w' => parse_floats::<1>(operands)
                             .map(|f| Operator::SetLineWidth { width: f[0] }),
                         b'J' => parse_floats::<1>(operands).map(|f| Operator::SetLineCap {
@@ -75,24 +69,18 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                         }),
                         b'M' => parse_floats::<1>(operands)
                             .map(|f| Operator::SetMiterLimit { limit: f[0] }),
-                        // Color (single float)
                         b'g' => parse_floats::<1>(operands)
                             .map(|f| Operator::SetFillGray { gray: f[0] }),
                         b'G' => parse_floats::<1>(operands)
                             .map(|f| Operator::SetStrokeGray { gray: f[0] }),
-                        // Fill (zero operands) — f and F
                         b'f' | b'F' => Some(Operator::Fill),
-                        // Fill+stroke (zero operands)
                         b'B' => Some(Operator::FillStroke),
                         b'b' => Some(Operator::CloseFillStroke),
-                        // s = close path + stroke (not a named variant, emit ClosePath + Stroke)
                         b's' => {
                             operators.push(Operator::ClosePath);
                             Some(Operator::Stroke)
                         }
-                        // Clip (zero operands)
                         b'W' => Some(Operator::ClipNonZero),
-                        // Flatness
                         b'i' => {
                             operand_start = i + 1;
                             i += 1;
@@ -110,7 +98,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                     }
                 }
 
-                // Multi-char operator: read full name
                 let op_start = i;
                 while i < len
                     && (data[i].is_ascii_alphanumeric()
@@ -122,7 +109,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                 }
                 let op = &data[op_start..i];
 
-                // Keyword operands
                 if op == b"true" || op == b"false" || op == b"null" {
                     consecutive_errors = 0;
                     continue;
@@ -131,7 +117,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                 consecutive_errors = 0;
                 let operands = &data[operand_start..op_start];
 
-                // Skip BT/ET text blocks
                 if op == b"BT" {
                     match scan_to_et(&data[i..]) {
                         Some(rest) => {
@@ -143,7 +128,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                     continue;
                 }
 
-                // Fast-path multi-char operators with numeric operands
                 let fast_op =
                     match op {
                         b"cm" => parse_six_floats(operands)
@@ -180,7 +164,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                         b"B*" => Some(Operator::FillStrokeEvenOdd),
                         b"b*" => Some(Operator::CloseFillStrokeEvenOdd),
                         b"W*" => Some(Operator::ClipEvenOdd),
-                        // Skip text/color-space/shading operators that don't affect paths
                         b"ET" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Tf" | b"Tr" | b"Ts" | b"Td"
                         | b"TD" | b"Tm" | b"Tj" | b"TJ" | b"T*" | b"cs" | b"CS" | b"sc" | b"SC"
                         | b"scn" | b"SCN" | b"ri" | b"sh" | b"EI" => {
@@ -196,8 +179,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                     continue;
                 }
 
-                // Slow path: fall back to full nom parser for complex operators
-                // (Do, gs, d, BI/ID/EI, etc.)
                 match parse_operator_with_operands(&data[operand_start..]) {
                     Ok((rest, op)) => {
                         operators.push(op);
@@ -222,7 +203,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
             },
             SCAN_ANGLE => {
                 if i + 1 < len && data[i + 1] == b'<' {
-                    // Dictionary — skip (shouldn't appear in content streams)
                     i += 2;
                 } else {
                     match skip_hex_string_raw(data, i) {
@@ -238,7 +218,6 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                 }
             }
             SCAN_BRACKET => {
-                // Array — skip to matching ']'
                 i += 1;
                 let mut depth = 1u32;
                 while i < len && depth > 0 {
@@ -257,11 +236,9 @@ pub(super) fn parse_content_stream_paths_only_uncounted(data: &[u8]) -> Result<V
                 }
             }
             SCAN_SLASH => {
-                // Name token — skip
                 i = skip_name_raw(data, i);
             }
             SCAN_PERCENT => {
-                // Comment — skip to end of line
                 while i < len && data[i] != b'\n' && data[i] != b'\r' {
                     i += 1;
                 }
@@ -307,7 +284,6 @@ pub(super) fn parse_content_stream_text_only_uncounted(data: &[u8]) -> Result<Ve
         }
 
         if inside_text {
-            // Inside BT/ET: full parse, identical to parse_content_stream
             match parse_operator_with_operands(input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
@@ -335,8 +311,6 @@ pub(super) fn parse_content_stream_text_only_uncounted(data: &[u8]) -> Result<Ve
                 }
             }
         } else {
-            // Outside BT/ET: byte-level scan — skip operands and graphics
-            // operators using raw index arithmetic (no nom IResult overhead).
             match scan_graphics_region(input, &mut consecutive_errors) {
                 ScanResult::EndOfData => break,
                 ScanResult::FoundBT { rest } => {
@@ -362,10 +336,6 @@ pub(super) fn parse_content_stream_text_only_uncounted(data: &[u8]) -> Result<Ve
                     deferred_start,
                     trigger_start,
                 } => {
-                    // Re-parse the deferred q/cm/Q region to emit CTM-affecting ops.
-                    // The trigger (BT/BI/Do/etc.) is NOT included — the next iteration
-                    // of the outer loop re-enters scan_graphics_region which returns
-                    // the trigger via FoundBT / InlineImage / NeedFullParse.
                     let mut remaining = deferred_start;
                     while remaining.len() > trigger_start.len() {
                         match parse_operator_with_operands(remaining) {
@@ -425,21 +395,18 @@ pub(super) fn parse_content_stream_images_only_uncounted(data: &[u8]) -> Result<
         }
 
         if inside_text {
-            // Inside BT/ET: skip everything until ET
             match scan_to_et(input) {
                 Some(rest) => {
                     input = rest;
                     inside_text = false;
                     consecutive_errors = 0;
                 }
-                None => break, // No ET found, end of stream
+                None => break,
             }
         } else {
-            // Outside BT/ET: use scan_graphics_region but handle differently
             match scan_graphics_region(input, &mut consecutive_errors) {
                 ScanResult::EndOfData => break,
                 ScanResult::FoundBT { rest } => {
-                    // Skip the text block instead of parsing it
                     input = rest;
                     inside_text = true;
                 }
@@ -495,13 +462,10 @@ pub(super) fn parse_content_stream_images_only_uncounted(data: &[u8]) -> Result<
     Ok(operators)
 }
 
-/// Skip forward until we find the ET operator (end text).
-/// Returns the remaining input after ET, or None if not found.
 pub(super) fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
     let mut i = 0;
     while i + 1 < data.len() {
         if data[i] == b'E' && data[i + 1] == b'T' {
-            // Verify it's a real ET operator (not part of a string)
             let before_ok = i == 0
                 || data[i - 1].is_ascii_whitespace()
                 || data[i - 1] == b')'
@@ -512,7 +476,6 @@ pub(super) fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
                 return Some(&data[i + 2..]);
             }
         }
-        // Skip strings to avoid false matches inside text
         if data[i] == b'(' {
             i += 1;
             let mut depth = 1;
@@ -520,7 +483,7 @@ pub(super) fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
                 match data[i] {
                     b'(' => depth += 1,
                     b')' => depth -= 1,
-                    b'\\' => i += 1, // skip escaped char
+                    b'\\' => i += 1,
                     _ => {}
                 }
                 i += 1;

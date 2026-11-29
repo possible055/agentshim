@@ -73,8 +73,6 @@ fn filtered_streams_report_decoder_counters() {
     assert!(metrics.peak_decoded_stream_bytes > 0);
 }
 
-/// The counter that Phase 3's per-stream cap will be enforced on must actually see the
-/// inflated size, not the compressed one.
 #[test]
 #[ignore = "inflates a 48 MiB Flate stream; run with --ignored"]
 fn decoder_counter_observes_the_inflated_size() {
@@ -97,8 +95,6 @@ fn measure_scopes_do_not_leak_between_calls() {
     assert_eq!(second, PdfReadMetrics::default());
 }
 
-/// Prints the per-fixture counters used to derive Phase 3 thresholds. Reported rather
-/// than asserted: the numbers are inputs to a threshold decision, not a contract.
 #[test]
 #[ignore = "measurement report; run with --ignored --nocapture"]
 fn measure_corpus_counters() {

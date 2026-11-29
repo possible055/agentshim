@@ -1,8 +1,3 @@
-//! FlateDecode (zlib/deflate) implementation.
-//!
-//! This is the most common PDF compression filter, used in ~90% of PDFs.
-//! Uses the flate2 crate for zlib decompression.
-
 #![forbid(unsafe_code)]
 
 use crate::decoders::StreamDecoder;
@@ -10,46 +5,16 @@ use crate::error::{Error, Result};
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use std::io::Read;
 
-/// Backstop cap for [`FlateDecoder`] when no call budget is installed: 256 MB per stream.
-///
-/// Prevents zip-bomb / flate-bomb attacks where a tiny compressed stream
-/// expands to an arbitrarily large output, exhausting virtual memory and
-/// triggering an allocator abort (SIGABRT / exit 134).
-///
-/// Inside a call this is not the operative number — the call budget's per-stream ceiling
-/// is, and it is lower. There is deliberately no environment override: an external
-/// variable that raises the safety ceiling is a switch for turning the resource contract
-/// off, and it also cost a `std::env::var` on every stream. Use
-/// [`FlateDecoder::with_limit`] when a test needs a different bound.
 pub const DEFAULT_MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The tighter of the backstop and whatever the current call budget allows.
 fn effective_limit() -> u64 {
     crate::budget::stream_ceiling().min(DEFAULT_MAX_DECOMPRESSED_BYTES)
 }
 
-/// Heuristic validator for partial-recovery output from a failing decompress.
-///
-/// Returns `true` if the decoded bytes look like a plausible PDF stream — any
-/// of: a content-stream operator (BT/ET/Tj/TJ/Tm/Td), a common PDF object
-/// marker (<</>>/stream/obj/endobj), or a `%PDF-` prefix. The set is kept
-/// intentionally broad because FlateDecode also wraps object streams, xref
-/// streams, font programs, and image data, none of which carry text operators.
-///
-/// The guard exists to distinguish genuine partially-decoded output from
-/// `deflate` "success" on a misaligned input — the latter produces short runs
-/// of pseudo-random bytes (#364 symptom: 128 bytes of `P\xffj!}` repeating)
-/// that contain none of these markers.
-///
-/// Conservative fallback: if the decoded bytes are mostly ASCII (printable
-/// plus whitespace), the output is also treated as plausible, because stream
-/// contents in the wild include ASCII-only data (hex-encoded images, small
-/// object streams) that do not hit any specific marker.
 fn looks_like_real_stream(output: &[u8]) -> bool {
     if output.is_empty() {
         return false;
     }
-    // Cheap, content-stream-oriented markers first.
     const MARKERS: &[&[u8]] = &[
         b"BT", b"ET", b"Tj", b"TJ", b"Tm", b"Td", b"stream", b"endobj", b"%PDF-",
     ];
@@ -58,10 +23,6 @@ fn looks_like_real_stream(output: &[u8]) -> bool {
             return true;
         }
     }
-    // Fallback: accept outputs that are ≥ 80% printable/whitespace ASCII.
-    // This catches legitimate but marker-less content (hex palettes, short
-    // object streams) while still rejecting the high-bit-heavy garbage the
-    // partial-recovery path produces on misaligned deflate input.
     let printable = output
         .iter()
         .filter(|&&b| (0x20..=0x7E).contains(&b) || b == b'\t' || b == b'\n' || b == b'\r')
@@ -69,12 +30,6 @@ fn looks_like_real_stream(output: &[u8]) -> bool {
     printable * 5 >= output.len() * 4
 }
 
-/// Returns `Err` if `output` reached the decompression cap, indicating that the
-/// stream was truncated rather than fully decoded.
-///
-/// Reported as a resource limit rather than a decode failure: callers skip a malformed
-/// element and carry on, which for a truncated bomb would mean reporting a partial page
-/// as a whole one. A limit has to stop the call.
 #[inline]
 fn check_limit(output: &[u8], limit: u64) -> Result<()> {
     if output.len() as u64 >= limit {
@@ -88,13 +43,7 @@ fn check_limit(output: &[u8], limit: u64) -> Result<()> {
     Ok(())
 }
 
-/// FlateDecode filter implementation.
-///
-/// Decompresses data using the zlib/deflate algorithm. The decompression cap
-/// defaults to `DEFAULT_MAX_DECOMPRESSED_BYTES` and can be overridden with
-/// [`FlateDecoder::with_limit`].
 pub struct FlateDecoder {
-    /// Maximum number of decompressed bytes accepted per stream.
     pub max_decompressed_bytes: u64,
 }
 
@@ -107,8 +56,6 @@ impl Default for FlateDecoder {
 }
 
 impl FlateDecoder {
-    /// Creates a decoder that rejects any stream decompressing to more than
-    /// `limit` bytes. Use this to tighten or relax the default 256 MB cap.
     pub fn with_limit(limit: u64) -> Self {
         Self {
             max_decompressed_bytes: limit,
@@ -121,19 +68,12 @@ impl StreamDecoder for FlateDecoder {
         let mut decoder = ZlibDecoder::new(input).take(self.max_decompressed_bytes);
         let mut output = Vec::new();
 
-        // Try to read all data with standard zlib
         match decoder.read_to_end(&mut output) {
             Ok(_) => {
                 check_limit(&output, self.max_decompressed_bytes)?;
                 Ok(output)
             }
             Err(e) => {
-                // Partial recovery: return only if output *looks like* a
-                // plausible stream. The pre-fix behaviour accepted any
-                // non-empty buffer, which let strategies 2 and 3 return
-                // misaligned-deflate garbage (`P\xffj!}` × 16 on
-                // nougat_026.pdf pages 1/2/5) that the text extractor then
-                // emitted as zero bytes of output.
                 if !output.is_empty() && looks_like_real_stream(&output) {
                     check_limit(&output, self.max_decompressed_bytes)?;
                     log::warn!(
@@ -144,8 +84,6 @@ impl StreamDecoder for FlateDecoder {
                     return Ok(output);
                 }
 
-                // Strategy 2: Try raw deflate (no zlib wrapper)
-                // Some PDFs have corrupt zlib headers but valid deflate data
                 log::info!("Zlib decode failed, trying raw deflate");
                 output.clear();
                 let mut deflate_decoder =
@@ -167,7 +105,6 @@ impl StreamDecoder for FlateDecoder {
                             return Ok(output);
                         }
 
-                        // Strategy 3: Try skipping zlib header (2 bytes) and reading deflate
                         if input.len() > 2 {
                             log::info!(
                                 "Trying deflate after skipping potential corrupt zlib header"
@@ -198,8 +135,6 @@ impl StreamDecoder for FlateDecoder {
                             }
                         }
 
-                        // Strategy 4: Try fixing corrupt zlib header byte
-                        // If first byte has invalid compression method, replace with 0x78 (standard deflate)
                         if input.len() >= 2 {
                             let first_byte = input[0];
                             let compression_method = first_byte & 0x0F;
@@ -209,9 +144,7 @@ impl StreamDecoder for FlateDecoder {
                                     compression_method,
                                     first_byte
                                 );
-                                // Create new buffer with corrected header
                                 let mut corrected = input.to_vec();
-                                // Replace CM bits (0-3) with 8 (deflate), keep CINFO bits (4-7)
                                 corrected[0] = (first_byte & 0xF0) | 0x08;
 
                                 output.clear();
@@ -244,14 +177,11 @@ impl StreamDecoder for FlateDecoder {
                             }
                         }
 
-                        // Strategy 5: Brute-force scan for valid deflate data
-                        // Try starting deflate decompression from offsets 0-20
-                        // BUT validate the output contains valid PDF operators
                         log::info!("Trying brute-force scan for valid deflate data");
                         let max_offset = std::cmp::min(20, input.len());
                         for offset in 0..max_offset {
                             if offset == 0 || offset == 2 {
-                                continue; // Already tried these
+                                continue;
                             }
 
                             output.clear();
@@ -261,7 +191,6 @@ impl StreamDecoder for FlateDecoder {
                             match deflate_decoder.read_to_end(&mut output) {
                                 Ok(_) if !output.is_empty() => {
                                     check_limit(&output, self.max_decompressed_bytes)?;
-                                    // Validate output quality - check for PDF operators
                                     let decoded_str = String::from_utf8_lossy(&output);
                                     let has_pdf_operators = decoded_str.contains("BT")
                                         || decoded_str.contains("ET")
@@ -288,7 +217,6 @@ impl StreamDecoder for FlateDecoder {
                                 }
                                 Err(_) if !output.is_empty() => {
                                     check_limit(&output, self.max_decompressed_bytes)?;
-                                    // Validate partial recovery too
                                     let decoded_str = String::from_utf8_lossy(&output);
                                     let has_pdf_operators = decoded_str.contains("BT")
                                         || decoded_str.contains("ET")
@@ -315,21 +243,6 @@ impl StreamDecoder for FlateDecoder {
                                 _ => continue,
                             }
                         }
-
-                        // SPEC COMPLIANCE FIX: Removed strategies 8-9 that violated PDF spec
-                        //
-                        // Previous strategies 8-9 would return raw uncompressed data for streams
-                        // labeled as /FlateDecode. This violates PDF Spec ISO 32000-1:2008,
-                        // Section 7.3.8.2 which states that if a stream has /Filter /FlateDecode,
-                        // it MUST be compressed with the FlateDecode algorithm.
-                        //
-                        // Returning raw data creates security risks:
-                        // 1. Malicious PDFs could bypass compression validation
-                        // 2. Type confusion attacks (treating compressed data as raw)
-                        // 3. Inconsistent behavior across PDF processors
-                        //
-                        // Correct behavior: If all decompression strategies fail, return an error.
-                        // The stream is either corrupted or malicious, and should not be processed.
 
                         log::error!(
                             "All FlateDecode recovery strategies failed. Zlib: {}, Deflate: {}",
@@ -366,15 +279,8 @@ mod tests {
     use flate2::Compression;
     use std::io::Write;
 
-    // #364 — when a strategy's partial recovery emits garbage (valid-looking
-    // deflate bits that decode to pseudo-random bytes on a misaligned input),
-    // the decoder must not accept it. Strategy 5 already validates via PDF
-    // content-stream operators; strategies 1–4 now validate via
-    // `looks_like_real_stream`. This test pins that guard.
     #[test]
     fn looks_like_real_stream_rejects_repeating_garbage() {
-        // Actual symptom from nougat_026.pdf page 1 before the fix: 128 bytes
-        // of `P\xffj!}\xef\xbd\xbd\xef\xbd\xbd...` high-bit-heavy repetition.
         let garbage = b"P\xffj!}\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd\xef\xbd\xbd".repeat(4);
         assert!(
             !looks_like_real_stream(&garbage),
@@ -390,7 +296,6 @@ mod tests {
 
     #[test]
     fn looks_like_real_stream_accepts_ascii_only_object_stream() {
-        // Object-stream-like payload: ASCII, no content-stream operators.
         let object_stream = b"1 0 obj\n<< /Length 42 >>\nstream\nhello world\nendstream\nendobj\n";
         assert!(looks_like_real_stream(object_stream));
     }
@@ -404,13 +309,11 @@ mod tests {
     fn test_flate_decode_simple() {
         let decoder = FlateDecoder::default();
 
-        // Compress some data
         let original = b"Hello, FlateDecode!";
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(original).unwrap();
         let compressed = encoder.finish().unwrap();
 
-        // Decompress
         let decoded = decoder.decode(&compressed).unwrap();
         assert_eq!(decoded, original);
     }
@@ -419,7 +322,6 @@ mod tests {
     fn test_flate_decode_empty() {
         let decoder = FlateDecoder::default();
 
-        // Compress empty data
         let original = b"";
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(original).unwrap();
@@ -433,7 +335,6 @@ mod tests {
     fn test_flate_decode_large_data() {
         let decoder = FlateDecoder::default();
 
-        // Create large repeated data
         let original = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ".repeat(1000);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(&original).unwrap();
@@ -447,14 +348,10 @@ mod tests {
     fn test_flate_decode_invalid_data() {
         let decoder = FlateDecoder::default();
 
-        // Invalid zlib data - should fail decompression
-        // SPEC COMPLIANCE: We now correctly reject invalid compressed data
-        // instead of returning it as raw data (which violated PDF spec)
         let invalid = b"This is not zlib compressed data";
         let result = decoder.decode(invalid);
         assert!(result.is_err());
 
-        // Verify error message mentions spec compliance
         if let Err(e) = result {
             let error_msg = format!("{}", e);
             assert!(error_msg.contains("FlateDecode decompression failed"));
@@ -469,11 +366,8 @@ mod tests {
 
     #[test]
     fn test_flate_bomb_rejected() {
-        // Verify that check_limit rejects output at or above the cap.
         let large = vec![0u8; DEFAULT_MAX_DECOMPRESSED_BYTES as usize];
         let result = check_limit(&large, DEFAULT_MAX_DECOMPRESSED_BYTES);
-        // Reported as a structured resource limit rather than a decode failure, so a
-        // caller that skips malformed elements cannot swallow it as a short page.
         assert!(matches!(
             result,
             Err(Error::ResourceLimit {
@@ -491,7 +385,6 @@ mod tests {
 
     #[test]
     fn test_custom_limit_accepts_data_within_limit() {
-        // A decoder with a small cap should accept data below that cap.
         let original = b"x".repeat(512);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(&original).unwrap();
@@ -504,7 +397,6 @@ mod tests {
 
     #[test]
     fn test_custom_limit_rejects_data_over_limit() {
-        // A decoder with a tiny cap should reject data that exceeds it.
         let original = b"x".repeat(100);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(&original).unwrap();
@@ -520,7 +412,6 @@ mod tests {
 
     #[test]
     fn test_bomb_error_does_not_expose_internal_symbol_name() {
-        // The user-facing error message must not reference internal symbol names.
         let large = vec![0u8; DEFAULT_MAX_DECOMPRESSED_BYTES as usize];
         let result = check_limit(&large, DEFAULT_MAX_DECOMPRESSED_BYTES);
         assert!(result.is_err());

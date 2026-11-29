@@ -1,31 +1,23 @@
 use super::*;
 
-// ── Error handling / malformed streams ───────────────────────────
-
 #[test]
 fn test_parse_recovers_from_garbage_bytes() {
-    // Garbage followed by valid operators
     let mut stream = vec![0xFF, 0xFE, 0xFD];
     stream.extend_from_slice(b" BT (Hello) Tj ET");
     let ops = parse_content_stream(&stream).unwrap();
-    // Should recover and parse the text block
     assert!(ops.iter().any(|op| matches!(op, Operator::BeginText)));
     assert!(ops.iter().any(|op| matches!(op, Operator::Tj { .. })));
 }
 
 #[test]
 fn test_parse_truncated_inline_image() {
-    // BI without matching EI
     let stream = b"BI /W 2 /H 2 ID AAAA";
     let ops = parse_content_stream(stream).unwrap();
-    // Should not crash; may produce 0 ops or recover gracefully
-    // The parser should handle the missing EI
-    let _ = ops; // just ensure no panic
+    let _ = ops;
 }
 
 #[test]
 fn test_parse_unbalanced_bt_et() {
-    // Extra ET without matching BT
     let stream = b"ET";
     let ops = parse_content_stream(stream).unwrap();
     assert_eq!(ops.len(), 1);
@@ -34,7 +26,6 @@ fn test_parse_unbalanced_bt_et() {
 
 #[test]
 fn test_parse_missing_operands() {
-    // Td with no operands - should use defaults
     let stream = b"Td";
     let ops = parse_content_stream(stream).unwrap();
     assert_eq!(ops.len(), 1);
@@ -51,16 +42,11 @@ fn test_parse_missing_operands() {
 fn test_parse_stream_with_only_comments() {
     let stream = b"% This is a comment\n% Another comment\n";
     let ops = parse_content_stream(stream).unwrap();
-    // Comments should be skipped, resulting in no operators
-    // The parser skips unknown bytes, so comments are handled gracefully
     let _ = ops;
 }
 
-// ── Complex / combined streams ──────────────────────────────────
-
 #[test]
 fn test_parse_complete_page_stream() {
-    // Simulates a realistic mini-page content stream
     let stream = b"q\n\
         1 0 0 1 72 720 cm\n\
         /GS0 gs\n\
@@ -78,7 +64,6 @@ fn test_parse_complete_page_stream() {
     let ops = parse_content_stream(stream).unwrap();
     assert!(ops.len() >= 10);
 
-    // Check key operators are present
     assert!(matches!(ops[0], Operator::SaveState));
     assert!(matches!(ops[1], Operator::Cm { .. }));
     assert!(matches!(ops[2], Operator::SetExtGState { .. }));
@@ -102,7 +87,6 @@ fn test_parse_mixed_text_and_graphics() {
         Q";
     let ops = parse_content_stream(stream).unwrap();
     assert!(ops.len() > 5);
-    // Verify text and graphics operators are both present
     assert!(ops.iter().any(|op| matches!(op, Operator::BeginText)));
     assert!(ops.iter().any(|op| matches!(op, Operator::Tj { .. })));
     assert!(ops.iter().any(|op| matches!(op, Operator::MoveTo { .. })));
@@ -133,7 +117,6 @@ fn test_parse_tj_with_hex_strings_in_array() {
 
 #[test]
 fn test_parse_td_with_varied_whitespace() {
-    // Operators separated by various whitespace types
     let stream = b"100\t200\nTd";
     let ops = parse_content_stream(stream).unwrap();
     assert_eq!(ops.len(), 1);
@@ -150,7 +133,6 @@ fn test_parse_td_with_varied_whitespace() {
 fn test_parse_multiple_bt_et_blocks() {
     let stream = b"BT (A) Tj ET BT (B) Tj ET BT (C) Tj ET";
     let ops = parse_content_stream(stream).unwrap();
-    // 3 blocks * 3 ops each = 9 ops
     assert_eq!(ops.len(), 9);
     let bt_count = ops
         .iter()
@@ -163,8 +145,6 @@ fn test_parse_multiple_bt_et_blocks() {
     assert_eq!(bt_count, 3);
     assert_eq!(et_count, 3);
 }
-
-// ── Fast parser (parse_text_operator_fast) tests via text_only ──
 
 #[test]
 fn test_fast_parser_tf_operator() {

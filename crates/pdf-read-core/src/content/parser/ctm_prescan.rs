@@ -1,24 +1,5 @@
 use super::*;
 
-/// Lightweight forward scan that tracks graphics state across the full content stream.
-///
-/// Scans the stream recognizing only `q`, `Q`, `cm`, and `Tf` operators, skipping
-/// all path, color, and text operators. Records the accumulated CTM and font state
-/// at each position in `text_positions`.
-///
-/// This is much cheaper than full parsing. Numeric operands are tracked in a
-/// rolling buffer so `cm` operands are always available when the operator is
-/// encountered.
-///
-/// # Arguments
-///
-/// * `data` - Raw content stream bytes
-/// * `text_positions` - Byte offsets of BT/Do operators to record state at
-///
-/// # Returns
-///
-/// One [`PrescanState`] per entry in `text_positions` (same order).
-/// Returns `None` if the scan encounters unrecoverable problems.
 pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<PrescanState>> {
     use crate::content::graphics_state::Matrix;
 
@@ -26,27 +7,21 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
         return Some(Vec::new());
     }
 
-    // Font tracking: store (name, size) pairs in a table, reference by index
-    // in ctm_stack to avoid String cloning on every q/Q.
     let mut font_table: Vec<(String, f32)> = Vec::new();
     let mut current_font_idx: Option<usize> = None;
     let mut ctm_stack: Vec<(Matrix, Option<usize>)> = Vec::with_capacity(32);
     let mut ctm = Matrix::identity();
 
-    // Rolling buffer of recent numeric operands (for cm's 6 floats)
     let mut num_buf: [f32; 6] = [0.0; 6];
     let mut num_count: usize = 0;
 
-    // Track last name operand for Tf (font name like /F1)
     let mut last_name: Option<String> = None;
 
-    // Sort positions so we can walk forward and match them in order
     let mut sorted_positions: Vec<(usize, usize)> =
         text_positions.iter().copied().enumerate().collect();
     sorted_positions.sort_by_key(|&(_, pos)| pos);
     let mut next_tp_idx = 0;
 
-    // Results in original order
     let mut results: Vec<PrescanState> = (0..text_positions.len())
         .map(|_| PrescanState {
             ctm: (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
@@ -58,7 +33,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
     let mut i = 0;
 
     while i < len {
-        // Record state at any text positions we've passed
         while next_tp_idx < sorted_positions.len() && sorted_positions[next_tp_idx].1 <= i {
             let (orig_idx, _) = sorted_positions[next_tp_idx];
             results[orig_idx] = PrescanState {
@@ -69,18 +43,16 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
         }
 
         if next_tp_idx >= sorted_positions.len() {
-            break; // All text positions recorded
+            break;
         }
 
         let b = data[i];
 
-        // Skip whitespace
         if b.is_ascii_whitespace() {
             i += 1;
             continue;
         }
 
-        // Parse numeric tokens into the rolling buffer
         if b.is_ascii_digit()
             || b == b'-'
             || b == b'+'
@@ -95,7 +67,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
                 .unwrap_or("")
                 .parse::<f32>()
             {
-                // Shift buffer left and append
                 if num_count < 6 {
                     num_buf[num_count] = val;
                     num_count += 1;
@@ -107,7 +78,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
             continue;
         }
 
-        // Operator detection — only care about q, Q, cm
         if b.is_ascii_alphabetic() {
             let op_start = i;
             i += 1;
@@ -123,15 +93,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
 
             match op {
                 b"BI" => {
-                    // Inline image (§8.9.7): `BI key/val pairs ID
-                    // <binary data> EI`. The binary image bytes can
-                    // contain stray q/Q/cm-shaped ASCII sequences
-                    // that would corrupt the CTM stack if parsed as
-                    // operators. Skip the whole block by scanning
-                    // to the first whitespace-bounded `EI` (`EI`
-                    // embedded inside the binary data is tolerated
-                    // because the surrounding bytes are unlikely to
-                    // be whitespace).
                     num_count = 0;
                     let mut j = i;
                     while j + 1 < len {
@@ -177,7 +138,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
                     num_count = 0;
                 }
                 b"Tf" => {
-                    // Font set: last_name has font name, last num has size
                     if num_count >= 1 {
                         let size = num_buf[num_count - 1];
                         if let Some(ref name) = last_name {
@@ -196,13 +156,12 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
             continue;
         }
 
-        // Skip string literals to avoid false matches
         if b == b'(' {
             i += 1;
             let mut depth = 1u32;
             while i < len && depth > 0 {
                 match data[i] {
-                    b'\\' => i += 1, // skip escaped char
+                    b'\\' => i += 1,
                     b'(' => depth += 1,
                     b')' => depth -= 1,
                     _ => {}
@@ -214,7 +173,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
         }
         if b == b'<' {
             if i + 1 < len && data[i + 1] == b'<' {
-                // Dict << >> — skip to matching >>
                 i += 2;
                 let mut depth = 1u32;
                 while i + 1 < len && depth > 0 {
@@ -229,7 +187,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
                     }
                 }
             } else {
-                // Hex string <...>
                 i += 1;
                 while i < len && data[i] != b'>' {
                     i += 1;
@@ -242,7 +199,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
             continue;
         }
 
-        // Names (/Foo) — track for Tf font name
         if b == b'/' {
             let name_start = i + 1;
             i += 1;
@@ -262,7 +218,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
             continue;
         }
         if b == b'%' {
-            // Comment — skip to end of line
             while i < len && data[i] != b'\n' && data[i] != b'\r' {
                 i += 1;
             }
@@ -272,7 +227,6 @@ pub(super) fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<
         i += 1;
     }
 
-    // Record state for any remaining text positions
     while next_tp_idx < sorted_positions.len() {
         let (orig_idx, _) = sorted_positions[next_tp_idx];
         results[orig_idx] = PrescanState {

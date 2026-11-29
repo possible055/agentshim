@@ -21,8 +21,6 @@ fn a_full_detached_roster_reports_resource_busy() {
     trees.terminate_all();
 }
 
-/// A finished tree frees its slot at the next admission sweep, so a short-lived command's
-/// path and capacity become reusable without any reaper thread.
 #[test]
 fn a_finished_tree_frees_its_slot_for_the_next_admission() {
     if !bash_is_available() {
@@ -68,8 +66,6 @@ fn a_log_path_outside_the_repository_or_without_a_parent_directory_is_rejected()
     assert_eq!(trees.live_count(), 0);
 }
 
-/// Two callers must not both see the same free slot. The old admission released the lock
-/// before the slot was filled, which let the roster exceed its configured capacity.
 #[test]
 fn concurrent_detached_admissions_cannot_oversubscribe_the_roster() {
     if !bash_is_available() {
@@ -106,8 +102,6 @@ fn concurrent_detached_admissions_cannot_oversubscribe_the_roster() {
     trees.terminate_all();
 }
 
-/// A failed detached call must return its slot. Without RAII rollback a repository full of
-/// bad `log_path` values would permanently consume the roster.
 #[test]
 fn a_rejected_detached_call_returns_its_slot() {
     if !bash_is_available() {
@@ -148,11 +142,6 @@ fn a_detached_spawn_failure_returns_its_reserved_slot() {
     trees.terminate_all();
 }
 
-/// `RepositoryRoot::resolve` is lexical admission. A link stored inside the repository passes
-/// it while pointing outside, so the open itself has to go through the capability.
-///
-/// The link is deliberately of a kind an unprivileged user can create — a junction on Windows,
-/// where a file symlink needs Developer Mode — so this never degrades into a silent skip.
 #[test]
 fn a_log_path_that_links_out_of_the_repository_cannot_be_written_through() {
     if !bash_is_available() {
@@ -176,8 +165,6 @@ fn a_log_path_that_links_out_of_the_repository_cannot_be_written_through() {
     );
 }
 
-/// Plant a link inside `root` that leads to `outside`, and return the repository-relative
-/// `log_path` that traverses it.
 #[cfg(windows)]
 fn link_out_of_root(root: &std::path::Path, outside: &std::path::Path) -> String {
     let link = root.join("escape");

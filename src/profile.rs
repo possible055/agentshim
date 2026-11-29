@@ -3,23 +3,17 @@ use std::{fmt::Display, io, str::FromStr, time::Duration};
 pub(crate) const CODEX_BURST_TOKENS: usize = 16_384;
 pub(crate) const CURSOR_BURST_TOKENS: usize = 32_768;
 
-/// Cursor's MCP client enforces a fixed 120-second `tools/call` timeout with no
-/// configuration override, so the server shelf must stay at or below that ceiling
-/// for the server's own Timeout response to arrive before the client gives up.
 pub(crate) const CURSOR_TOOL_TIMEOUT_SHELF: Duration = Duration::from_secs(120);
 
-/// Client-specific defaults for aggregate tool-response output.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ClientProfile {
-    /// Bounded aggregate output for Codex tool-call bursts.
     #[default]
     Codex,
-    /// Larger aggregate output for Cursor's rapidly sequenced tool-call batches.
+
     Cursor,
 }
 
 impl ClientProfile {
-    /// Return the aggregate burst-token default for this client.
     #[must_use]
     pub const fn default_burst_tokens(self) -> usize {
         match self {
@@ -28,8 +22,6 @@ impl ClientProfile {
         }
     }
 
-    /// Return the default tool-timeout shelf for this client when
-    /// `AGENTSHIM_TOOL_TIMEOUT_SHELF` is not set in the environment.
     #[must_use]
     pub const fn default_tool_timeout_shelf(self) -> Duration {
         match self {
@@ -48,10 +40,6 @@ impl Display for ClientProfile {
     }
 }
 
-/// Gate the idle watchdog by client profile: only the codex profile — whose host is
-/// known to leave conversation servers running — arms it. `RuntimeConfig::from_env()`
-/// already parsed and validated the value; this runs in `build()` after all builder
-/// overrides and the final profile are known.
 pub(crate) fn resolve_idle_timeout_from(
     value: Option<Duration>,
     profile: ClientProfile,
@@ -62,9 +50,6 @@ pub(crate) fn resolve_idle_timeout_from(
     }
 }
 
-/// Resolve the effective tool-timeout shelf: when the environment override is set,
-/// `RuntimeConfig::from_env` has already fail-fast parsed it into `configured`, so
-/// that value is authoritative; otherwise the client-profile default applies.
 pub(crate) fn resolve_tool_timeout_shelf(
     profile: ClientProfile,
     configured: Duration,

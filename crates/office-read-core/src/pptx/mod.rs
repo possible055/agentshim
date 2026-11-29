@@ -1,32 +1,13 @@
-//! # office_oxide::pptx
-//!
-//! High-performance PowerPoint presentation (.pptx) processing.
-//!
-//! Read, convert, and extract content from PPTX files
-//! (Office Open XML PresentationML, ISO 29500 / ECMA-376).
-//!
-//! # Quick Start
-//!
-//! ```rust,ignore
-//! use office_oxide::pptx::PptxDocument;
-//!
-//! let doc = PptxDocument::open("slides.pptx").unwrap();
-//! println!("{}", doc.plain_text());
-//! println!("{}", doc.to_markdown());
-//! ```
-
-/// In-place editing of PPTX documents.
-/// Error types for PPTX parsing and creation.
 pub mod error;
-/// `ppt/presentation.xml` data model.
+
 pub mod presentation;
-/// Shape data model for PresentationML slides.
+
 pub mod shape;
-/// Slide XML parser.
+
 pub mod slide;
-/// Text extraction utilities for PPTX.
+
 pub mod text;
-/// PPTX creation (write) API.
+
 pub use error::{PptxError, Result};
 pub use presentation::PresentationInfo;
 pub use slide::Slide;
@@ -37,15 +18,12 @@ use crate::core::opc::OpcReader;
 use crate::core::relationships::{Relationships, TargetMode, rel_types};
 use log::debug;
 
-/// A parsed PPTX document.
 #[derive(Debug, Clone)]
 pub struct PptxDocument {
-    /// Parsed slides, in presentation order.
     pub slides: Vec<Slide>,
 }
 
 impl PptxDocument {
-    /// Open a PPTX document from any `Read + Seek` source.
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let opc = OpcReader::new(reader)?;
         Self::from_opc(opc)
@@ -56,11 +34,9 @@ impl PptxDocument {
         let main_part = opc.main_document_part()?;
         let pres_rels = opc.read_rels_for(&main_part)?;
 
-        // Parse presentation.xml
         let pres_data = opc.read_part(&main_part)?;
         let presentation = PresentationInfo::parse(&pres_data)?;
 
-        // Phase 1: gather raw data sequentially (requires &mut opc)
         struct SlideBundle {
             slide_data: Vec<u8>,
             slide_rels: Relationships,
@@ -111,8 +87,6 @@ impl PptxDocument {
     }
 }
 
-/// Extract speaker notes plain text from a notes slide XML.
-/// Finds the body placeholder (type="body") and extracts its text.
 fn extract_notes_text(xml_data: &[u8]) -> crate::core::Result<Option<String>> {
     slide::extract_notes_text(xml_data)
 }

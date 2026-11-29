@@ -36,7 +36,6 @@ fn test_rectangle_fill() {
     assert!(!paths[0].has_stroke());
     assert!(paths[0].has_fill());
 
-    // Check bbox
     assert_eq!(paths[0].bbox.x, 50.0);
     assert_eq!(paths[0].bbox.y, 50.0);
     assert_eq!(paths[0].bbox.width, 100.0);
@@ -46,7 +45,6 @@ fn test_rectangle_fill() {
 #[test]
 fn test_closed_path() {
     let mut extractor = PathExtractor::new();
-    // Set fill color for fill_and_stroke to work
     extractor.set_fill_color(Color::new(0.5, 0.5, 0.5));
 
     extractor.move_to(0.0, 0.0);
@@ -58,7 +56,7 @@ fn test_closed_path() {
 
     let paths = extractor.finish();
     assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].operations.len(), 5); // MoveTo, 3x LineTo, ClosePath
+    assert_eq!(paths[0].operations.len(), 5);
     assert!(paths[0].has_stroke());
     assert!(paths[0].has_fill());
 }
@@ -84,12 +82,10 @@ fn test_bezier_curve() {
 fn test_multiple_paths() {
     let mut extractor = PathExtractor::new();
 
-    // First path: horizontal line
     extractor.move_to(0.0, 0.0);
     extractor.line_to(100.0, 0.0);
     extractor.stroke();
 
-    // Second path: vertical line
     extractor.move_to(50.0, 0.0);
     extractor.line_to(50.0, 100.0);
     extractor.stroke();
@@ -104,7 +100,7 @@ fn test_end_path_clears_operations() {
 
     extractor.move_to(0.0, 0.0);
     extractor.line_to(100.0, 100.0);
-    extractor.end_path(); // Should discard the path
+    extractor.end_path();
 
     let paths = extractor.finish();
     assert_eq!(paths.len(), 0);
@@ -133,7 +129,6 @@ fn test_line_style_properties() {
 fn test_ctm_transformation() {
     let mut extractor = PathExtractor::new();
 
-    // Set a translation matrix (move everything by 50, 50)
     extractor.set_ctm(Matrix::translation(50.0, 50.0));
 
     extractor.move_to(0.0, 0.0);
@@ -143,7 +138,6 @@ fn test_ctm_transformation() {
     let paths = extractor.finish();
     assert_eq!(paths.len(), 1);
 
-    // Check that the first operation was transformed
     if let PathOperation::MoveTo(x, y) = paths[0].operations[0] {
         assert_eq!(x, 50.0);
         assert_eq!(y, 50.0);
@@ -156,7 +150,6 @@ fn test_ctm_transformation() {
 fn test_bbox_calculation() {
     let mut extractor = PathExtractor::new();
 
-    // Create a path with known bounds
     extractor.move_to(10.0, 20.0);
     extractor.line_to(110.0, 20.0);
     extractor.line_to(110.0, 120.0);
@@ -185,7 +178,6 @@ fn test_curve_to_v() {
     let paths = extractor.finish();
     assert_eq!(paths.len(), 1);
 
-    // The v operator uses current point as first control point
     if let PathOperation::CurveTo(x1, y1, _, _, _, _) = paths[0].operations[1] {
         assert_eq!(x1, 0.0);
         assert_eq!(y1, 0.0);
@@ -203,7 +195,6 @@ fn test_curve_to_y() {
     let paths = extractor.finish();
     assert_eq!(paths.len(), 1);
 
-    // The y operator uses end point as second control point
     if let PathOperation::CurveTo(_, _, x2, y2, x3, y3) = paths[0].operations[1] {
         assert_eq!(x2, x3);
         assert_eq!(y2, y3);
@@ -230,11 +221,10 @@ fn test_close_and_stroke() {
     extractor.move_to(0.0, 0.0);
     extractor.line_to(100.0, 0.0);
     extractor.line_to(50.0, 100.0);
-    extractor.close_and_stroke(); // Should add ClosePath and stroke
+    extractor.close_and_stroke();
 
     let paths = extractor.finish();
     assert_eq!(paths.len(), 1);
-    // Operations: MoveTo, LineTo, LineTo, ClosePath
     assert_eq!(paths[0].operations.len(), 4);
     assert!(matches!(paths[0].operations[3], PathOperation::ClosePath));
 }
@@ -245,8 +235,8 @@ fn test_update_from_state() {
 
     let mut state = GraphicsState::new();
     state.line_width = 5.0;
-    state.line_cap = 1; // Round
-    state.line_join = 2; // Bevel
+    state.line_cap = 1;
+    state.line_join = 2;
     state.stroke_color_rgb = (1.0, 0.0, 0.0);
     state.fill_color_rgb = (0.0, 1.0, 0.0);
 
@@ -269,7 +259,7 @@ fn test_pop_xobject_marks_as_processed() {
 
     assert!(ext.can_process_xobject(r));
     ext.push_xobject(r);
-    ext.pop_xobject(); // success path
+    ext.pop_xobject();
     assert!(
         !ext.can_process_xobject(r),
         "Successfully processed XObject should be permanently skipped"
@@ -283,7 +273,7 @@ fn test_pop_xobject_failed_allows_retry() {
 
     assert!(ext.can_process_xobject(r));
     ext.push_xobject(r);
-    ext.pop_xobject_failed(); // failure path
+    ext.pop_xobject_failed();
     assert!(
         ext.can_process_xobject(r),
         "Failed XObject should be retryable"
@@ -292,28 +282,21 @@ fn test_pop_xobject_failed_allows_retry() {
 
 #[test]
 fn test_oc_layer_truncate_isolates_unbalanced_xobject() {
-    // A page-level `/OC` region is active; we then descend into a Form
-    // XObject that opens a `/OC` marker but (malformed) never closes it.
-    // `truncate_oc_layers` back to the entry depth must drop the leaked
-    // entry so the caller's next path keeps the page-level layer rather
-    // than inheriting the XObject's.
     let mut ext = PathExtractor::new();
     ext.set_stroke_color(Color::black());
 
-    ext.push_oc_layer(Some("A-GRID".to_string())); // page-level BDC /OC
+    ext.push_oc_layer(Some("A-GRID".to_string()));
     let base = ext.oc_layer_depth();
 
-    // Inside the XObject: opens its own region but leaves it dangling.
     ext.push_oc_layer(Some("S-COLS".to_string()));
     ext.move_to(0.0, 0.0);
     ext.line_to(10.0, 0.0);
-    ext.stroke(); // belongs to the XObject's S-COLS
-                  // (no matching EMC — simulates a malformed XObject stream)
-    ext.truncate_oc_layers(base); // XObject returns
+    ext.stroke();
+    ext.truncate_oc_layers(base);
 
     ext.move_to(0.0, 20.0);
     ext.line_to(10.0, 20.0);
-    ext.stroke(); // back at page scope → A-GRID, not S-COLS
+    ext.stroke();
 
     let paths = ext.finish();
     assert_eq!(paths.len(), 2);
@@ -323,12 +306,9 @@ fn test_oc_layer_truncate_isolates_unbalanced_xobject() {
 
 #[test]
 fn test_oc_layer_effective_is_o1_top_of_stack() {
-    // push_oc_layer pre-resolves the effective layer, so a non-OC `BMC`
-    // nested inside an `/OC` region inherits the OCG name and the top of
-    // the stack is always the active layer.
     let mut ext = PathExtractor::new();
-    ext.push_oc_layer(Some("A-WALL".to_string())); // BDC /OC
-    ext.push_oc_layer(None); // BMC /Span (non-OC) inherits A-WALL
+    ext.push_oc_layer(Some("A-WALL".to_string()));
+    ext.push_oc_layer(None);
     assert_eq!(ext.current_layer().as_deref(), Some("A-WALL"));
     ext.pop_oc_layer();
     ext.pop_oc_layer();

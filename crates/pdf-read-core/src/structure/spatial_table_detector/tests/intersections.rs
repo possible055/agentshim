@@ -1,27 +1,15 @@
 use super::*;
 
-// ---------------------------------------------------------------
-// Intersection-based detection tests
-// ---------------------------------------------------------------
-
 #[test]
 fn test_intersection_basic_2x2_table() {
-    // 3 H lines at y=100, y=200, y=300 spanning x=50..400
-    // 3 V lines at x=50, x=200, x=400 spanning y=100..300
-    // This creates a 2-row x 2-col grid.
     let lines = vec![
-        make_h_line(50.0, 100.0, 350.0),  // y=100
-        make_h_line(50.0, 200.0, 350.0),  // y=200
-        make_h_line(50.0, 300.0, 350.0),  // y=300
-        make_v_line(50.0, 100.0, 200.0),  // x=50
-        make_v_line(200.0, 100.0, 200.0), // x=200
-        make_v_line(400.0, 100.0, 200.0), // x=400
+        make_h_line(50.0, 100.0, 350.0),
+        make_h_line(50.0, 200.0, 350.0),
+        make_h_line(50.0, 300.0, 350.0),
+        make_v_line(50.0, 100.0, 200.0),
+        make_v_line(200.0, 100.0, 200.0),
+        make_v_line(400.0, 100.0, 200.0),
     ];
-    // Place text spans in each cell (center of each cell).
-    // Cell (row0, col0): x in [50,200], y in [100,200] -> center (125, 150)
-    // Cell (row0, col1): x in [200,400], y in [100,200] -> center (300, 150)
-    // Cell (row1, col0): x in [50,200], y in [200,300] -> center (125, 250)
-    // Cell (row1, col1): x in [200,400], y in [200,300] -> center (300, 250)
     let spans = vec![
         create_test_span("A1", 120.0, 145.0, 20.0, 10.0),
         create_test_span("B1", 295.0, 145.0, 20.0, 10.0),
@@ -41,9 +29,6 @@ fn test_intersection_basic_2x2_table() {
     assert_eq!(table.rows.len(), 2, "Should have 2 rows");
     assert_eq!(table.col_count, 2, "Should have 2 columns");
 
-    // Higher y = higher on page, so rows sorted descending by y.
-    // Row at y=[200,300] (higher) comes first in display order.
-    // Row at y=[100,200] (lower) comes second.
     let r0_texts: Vec<&str> = table.rows[0]
         .cells
         .iter()
@@ -68,7 +53,6 @@ fn test_intersection_basic_2x2_table() {
 
 #[test]
 fn test_intersection_snap_and_merge_edges() {
-    // Two H edges at y=100 and y=101.5 (within SNAP_TOL=3) should snap.
     let mut edges = vec![
         Edge {
             coord: 100.0,
@@ -88,7 +72,6 @@ fn test_intersection_snap_and_merge_edges() {
 
 #[test]
 fn test_intersection_join_collinear_segments() {
-    // Two segments on same coord, gap of 2pt (within JOIN_TOL=3).
     let mut edges = vec![
         Edge {
             coord: 100.0,
@@ -114,7 +97,7 @@ fn test_intersection_discard_short_edges() {
             coord: 100.0,
             start: 0.0,
             end: 4.0,
-        }, // 4pt < MIN_EDGE_LEN
+        },
         Edge {
             coord: 200.0,
             start: 0.0,
@@ -158,7 +141,6 @@ fn test_intersection_find_intersections_basic() {
 
 #[test]
 fn test_intersection_no_crossing_means_no_intersection() {
-    // H line at y=100 spanning x=[0,50], V line at x=100 (outside H range).
     let h = vec![Edge {
         coord: 100.0,
         start: 0.0,
@@ -190,7 +172,6 @@ fn test_intersection_build_cells() {
 
 #[test]
 fn test_intersection_group_adjacent_cells() {
-    // Two horizontally adjacent cells.
     let cells = vec![
         IntersectionCell {
             x1: 0.0,
@@ -211,7 +192,6 @@ fn test_intersection_group_adjacent_cells() {
 
 #[test]
 fn test_intersection_separate_tables() {
-    // Two cells far apart - not sharing any edge.
     let cells = vec![
         IntersectionCell {
             x1: 0.0,
@@ -236,7 +216,6 @@ fn test_intersection_separate_tables() {
 
 #[test]
 fn test_intersection_rect_decomposition() {
-    // A rectangle should decompose into 4 edges.
     let lines = vec![crate::elements::PathContent::rect(10.0, 10.0, 100.0, 50.0)];
     let (h, v) = extract_edges(&lines);
     assert_eq!(h.len(), 2, "Rectangle should produce 2 horizontal edges");
@@ -245,7 +224,6 @@ fn test_intersection_rect_decomposition() {
 
 #[test]
 fn test_intersection_3x3_grid_produces_4_cells() {
-    // 3x3 intersection grid = 2x2 = 4 cells.
     let pts = vec![
         Intersection { x: 0.0, y: 0.0 },
         Intersection { x: 50.0, y: 0.0 },
@@ -265,14 +243,11 @@ fn test_intersection_3x3_grid_produces_4_cells() {
 
 #[test]
 fn test_dotted_line_reconstitution() {
-    // 10 short H segments at y=300, each 3pt wide, spanning x=50..350
-    // Each segment is below MIN_EDGE_LEN (5pt) so would normally be discarded.
-    // The reconstitution pass should merge them into one edge from x=50 to x=350.
     let mut edges: Vec<Edge> = (0..10)
         .map(|i| Edge {
             coord: 300.0,
             start: 50.0 + i as f32 * 30.0,
-            end: 53.0 + i as f32 * 30.0, // 3pt each
+            end: 53.0 + i as f32 * 30.0,
         })
         .collect();
 
@@ -291,7 +266,6 @@ fn test_dotted_line_reconstitution() {
         (edges[0].start - 50.0).abs() < 0.01,
         "Reconstituted edge should start at x=50"
     );
-    // Last segment ends at 53 + 9*30 = 323
     assert!(
         (edges[0].end - 323.0).abs() < 0.01,
         "Reconstituted edge should end at x=323"
@@ -300,8 +274,6 @@ fn test_dotted_line_reconstitution() {
 
 #[test]
 fn test_dotted_line_too_few_segments_discarded() {
-    // Only 2 short segments — below DOTTED_MIN_SEGMENTS threshold.
-    // Should be discarded entirely (not reconstituted, not kept individually).
     let mut edges = vec![
         Edge {
             coord: 200.0,
@@ -323,8 +295,6 @@ fn test_dotted_line_too_few_segments_discarded() {
 
 #[test]
 fn test_dotted_line_narrow_span_discarded() {
-    // 5 short segments at same coord but total span < DOTTED_MIN_SPAN (50pt).
-    // Gaps between segments are > JOIN_TOL (3pt) so they won't be joined.
     let mut edges: Vec<Edge> = (0..5)
         .map(|i| Edge {
             coord: 400.0,
@@ -332,7 +302,6 @@ fn test_dotted_line_narrow_span_discarded() {
             end: 13.0 + i as f32 * 8.0,
         })
         .collect();
-    // span = (13+4*8) - 10 = 45 - 10 = 35pt < 50pt
     snap_and_merge(&mut edges);
     assert!(
         edges.is_empty(),
@@ -342,16 +311,11 @@ fn test_dotted_line_narrow_span_discarded() {
 
 #[test]
 fn test_dotted_line_mixed_with_long_edges() {
-    // One long edge + several dotted segments at a different coord.
-    // Both should survive.
-    let mut edges = vec![
-        Edge {
-            coord: 100.0,
-            start: 0.0,
-            end: 200.0,
-        }, // long, survives normally
-    ];
-    // Add 10 short segments at y=300
+    let mut edges = vec![Edge {
+        coord: 100.0,
+        start: 0.0,
+        end: 200.0,
+    }];
     for i in 0..10 {
         edges.push(Edge {
             coord: 300.0,
@@ -369,9 +333,6 @@ fn test_dotted_line_mixed_with_long_edges() {
 
 #[test]
 fn test_join_chain_of_short_segments() {
-    // 10 H segments at y=100, each 25pt wide, touching end-to-end
-    // x: 0-25, 25-50, 50-75, ..., 225-250
-    // Should join into 1 segment x=0..250
     let mut edges: Vec<Edge> = (0..10)
         .map(|i| Edge {
             coord: 100.0,
@@ -399,9 +360,6 @@ fn test_join_chain_of_short_segments() {
 
 #[test]
 fn test_join_tiny_vertical_segments() {
-    // 10 V segments at x=50, each 6pt tall, touching
-    // y: 0-6, 6-12, 12-18, ..., 54-60
-    // Should join into 1 segment y=0..60
     let mut edges: Vec<Edge> = (0..10)
         .map(|i| Edge {
             coord: 50.0,
@@ -429,8 +387,6 @@ fn test_join_tiny_vertical_segments() {
 
 #[test]
 fn test_join_segments_with_slightly_different_coords() {
-    // Segments at very close but not identical coords (within SNAP_TOL)
-    // should snap to the same coord and then join.
     let mut edges = vec![
         Edge {
             coord: 87.4,
@@ -468,27 +424,20 @@ fn test_join_segments_with_slightly_different_coords() {
 
 #[test]
 fn test_hybrid_line_cols_text_rows() {
-    // V lines at x=50, 200, 400 (2 columns) spanning y=100..300
-    // H lines at y=100 and y=300 only (top and bottom, NO middle rows)
-    // This creates a single intersection-based row, but text lives at 3 Y positions.
     let lines = vec![
-        make_h_line(50.0, 100.0, 350.0),  // y=100 (bottom)
-        make_h_line(50.0, 300.0, 350.0),  // y=300 (top)
-        make_v_line(50.0, 100.0, 200.0),  // x=50
-        make_v_line(200.0, 100.0, 200.0), // x=200
-        make_v_line(400.0, 100.0, 200.0), // x=400
+        make_h_line(50.0, 100.0, 350.0),
+        make_h_line(50.0, 300.0, 350.0),
+        make_v_line(50.0, 100.0, 200.0),
+        make_v_line(200.0, 100.0, 200.0),
+        make_v_line(400.0, 100.0, 200.0),
     ];
-    // Text spans at three distinct Y positions within the single row:
-    //   Row 1 (y~270): "A" in col0, "B" in col1
-    //   Row 2 (y~210): "C" in col0, "D" in col1
-    //   Row 3 (y~150): "E" in col0, "F" in col1
     let spans = vec![
-        create_test_span("A", 60.0, 265.0, 20.0, 10.0), // col0, y=270
-        create_test_span("B", 210.0, 265.0, 20.0, 10.0), // col1, y=270
-        create_test_span("C", 60.0, 205.0, 20.0, 10.0), // col0, y=210
-        create_test_span("D", 210.0, 205.0, 20.0, 10.0), // col1, y=210
-        create_test_span("E", 60.0, 145.0, 20.0, 10.0), // col0, y=150
-        create_test_span("F", 210.0, 145.0, 20.0, 10.0), // col1, y=150
+        create_test_span("A", 60.0, 265.0, 20.0, 10.0),
+        create_test_span("B", 210.0, 265.0, 20.0, 10.0),
+        create_test_span("C", 60.0, 205.0, 20.0, 10.0),
+        create_test_span("D", 210.0, 205.0, 20.0, 10.0),
+        create_test_span("E", 60.0, 145.0, 20.0, 10.0),
+        create_test_span("F", 210.0, 145.0, 20.0, 10.0),
     ];
     let config = TableDetectionConfig {
         horizontal_strategy: TableStrategy::Lines,
@@ -508,7 +457,6 @@ fn test_hybrid_line_cols_text_rows() {
     );
     assert_eq!(table.col_count, 2, "Should have 2 columns");
 
-    // Rows sorted top-to-bottom (descending Y in PDF coords).
     let r0: Vec<&str> = table.rows[0]
         .cells
         .iter()

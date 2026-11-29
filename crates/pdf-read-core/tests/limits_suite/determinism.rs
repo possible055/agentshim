@@ -37,7 +37,6 @@ fn hex(value: &str) -> String {
     value.bytes().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// One `name page hex` line per extracted page, in a fixed order.
 fn digest_lines() -> Vec<String> {
     let mut lines = Vec::new();
     for (name, bytes) in fixtures() {
@@ -75,8 +74,6 @@ fn markdown_is_byte_identical_across_repeated_calls() {
     }
 }
 
-/// Reopening the document defeats any per-document cache, so this covers the cold path
-/// that a fresh `read` call actually takes.
 #[test]
 fn markdown_is_byte_identical_across_fresh_documents() {
     for (name, bytes) in fixtures() {
@@ -98,8 +95,6 @@ fn markdown_is_byte_identical_across_fresh_documents() {
     }
 }
 
-/// Prints the digest of every corpus page. Doubles as the child process for
-/// [`markdown_is_byte_identical_across_processes`].
 #[test]
 fn markdown_digest_child_fixture() {
     let lines = digest_lines();
@@ -109,8 +104,6 @@ fn markdown_digest_child_fixture() {
     }
 }
 
-/// Address-space layout, hash seeds, and allocator state differ between processes; a
-/// digest that only matches within one process would not support cross-call resume.
 #[test]
 fn markdown_is_byte_identical_across_processes() {
     let executable = std::env::current_exe().expect("integration test executable");

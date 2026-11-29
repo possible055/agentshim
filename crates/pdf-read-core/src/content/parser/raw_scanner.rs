@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn skip_literal_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
-    i += 1; // past opening '('
+    i += 1;
     let mut depth: u32 = 1;
     while i < data.len() && depth > 0 {
         match data[i] {
@@ -25,7 +25,7 @@ pub(super) fn skip_literal_string_raw(data: &[u8], mut i: usize) -> Option<usize
 }
 
 pub(super) fn skip_hex_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
-    i += 1; // past opening '<'
+    i += 1;
     while i < data.len() {
         if data[i] == b'>' {
             return Some(i + 1);
@@ -37,7 +37,7 @@ pub(super) fn skip_hex_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
 
 #[inline]
 pub(super) fn skip_name_raw(data: &[u8], mut i: usize) -> usize {
-    i += 1; // past '/'
+    i += 1;
     while i < data.len() && !is_whitespace_or_delimiter(data[i]) {
         i += 1;
     }
@@ -45,7 +45,7 @@ pub(super) fn skip_name_raw(data: &[u8], mut i: usize) -> usize {
 }
 
 pub(super) fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
-    let mut pos = i + 1; // past opening '['
+    let mut pos = i + 1;
     let mut depth: u32 = 1;
     while pos < data.len() && depth > 0 {
         match data[pos] {
@@ -110,7 +110,7 @@ pub(super) fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
 }
 
 pub(super) fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
-    let mut pos = i + 2; // past opening '<<'
+    let mut pos = i + 2;
     let mut depth: u32 = 1;
     while pos < data.len() && depth > 0 {
         if pos + 1 < data.len() && data[pos] == b'<' && data[pos + 1] == b'<' {
@@ -155,13 +155,6 @@ pub(super) fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-// ── Fast BT/ET block parser ────────────────────────────────────────────
-//
-// Hand-written byte-level parser for operators inside text blocks.
-// Avoids the nom tokenizer overhead (~3-5x faster than parse_operator_with_operands)
-// by parsing numbers inline, skipping indirect-reference lookahead, and matching
-// operator names as raw bytes.
-
 pub(super) const SCAN_SKIP: u8 = 0;
 
 pub(super) const SCAN_ALPHA: u8 = 1;
@@ -180,14 +173,12 @@ pub(super) const SCAN_OTHER: u8 = 7;
 
 pub(super) static BYTE_CLASS: [u8; 256] = {
     let mut t = [SCAN_OTHER; 256];
-    // Whitespace
     t[b' ' as usize] = SCAN_SKIP;
     t[b'\t' as usize] = SCAN_SKIP;
     t[b'\n' as usize] = SCAN_SKIP;
     t[b'\r' as usize] = SCAN_SKIP;
-    t[0x00] = SCAN_SKIP; // null
-    t[0x0C] = SCAN_SKIP; // form feed
-                         // Digits
+    t[0x00] = SCAN_SKIP;
+    t[0x0C] = SCAN_SKIP;
     t[b'0' as usize] = SCAN_SKIP;
     t[b'1' as usize] = SCAN_SKIP;
     t[b'2' as usize] = SCAN_SKIP;
@@ -198,27 +189,22 @@ pub(super) static BYTE_CLASS: [u8; 256] = {
     t[b'7' as usize] = SCAN_SKIP;
     t[b'8' as usize] = SCAN_SKIP;
     t[b'9' as usize] = SCAN_SKIP;
-    // Number punctuation
     t[b'.' as usize] = SCAN_SKIP;
     t[b'+' as usize] = SCAN_SKIP;
     t[b'-' as usize] = SCAN_SKIP;
-    // Alpha (uppercase)
     let mut c = b'A';
     while c <= b'Z' {
         t[c as usize] = SCAN_ALPHA;
         c += 1;
     }
-    // Alpha (lowercase)
     c = b'a';
     while c <= b'z' {
         t[c as usize] = SCAN_ALPHA;
         c += 1;
     }
-    // Quote/star operators
     t[b'\'' as usize] = SCAN_ALPHA;
     t[b'"' as usize] = SCAN_ALPHA;
     t[b'*' as usize] = SCAN_ALPHA;
-    // Delimiters
     t[b'(' as usize] = SCAN_PAREN;
     t[b'<' as usize] = SCAN_ANGLE;
     t[b'[' as usize] = SCAN_BRACKET;
@@ -238,7 +224,6 @@ pub(super) fn scan_graphics_region<'a>(
     let len = data.len();
 
     loop {
-        // Bulk-skip whitespace, digits, dots, signs — the most common bytes in graphics streams
         while i < len && BYTE_CLASS[data[i] as usize] == SCAN_SKIP {
             i += 1;
         }
@@ -252,16 +237,6 @@ pub(super) fn scan_graphics_region<'a>(
                 let second_is_non_alpha =
                     i + 1 >= len || BYTE_CLASS[data[i + 1] as usize] != SCAN_ALPHA;
 
-                // Fast path for common single-char skippable operators.
-                // Avoids reading the full operator name and is_skippable check.
-                // Path: m(moveto), l(lineto), c(curveto), v/y(curves), h(close)
-                // Paint: f/F(fill), B/b(fill+stroke), S/s(stroke), n(endpath), W(clip)
-                // State: w(linewidth), d(dash), i(flatness), J/j(cap/join), M(miter)
-                // Note: q/Q excluded (need deferred depth tracking). g/G/k/K
-                // (gray/cmyk fill-color) also excluded - they mutate persistent
-                // colour state that must reach a later BT/Tj when found outside
-                // a q/Q scope (see is_color_op_bytes below); they fall through to
-                // the slow alpha-scan path so that check can see them.
                 if second_is_non_alpha
                     && matches!(
                         first_byte,
@@ -303,7 +278,6 @@ pub(super) fn scan_graphics_region<'a>(
                 }
                 let op = &data[op_start..i];
 
-                // Keyword operands — not operators
                 if op == b"true" || op == b"false" || op == b"null" {
                     *consecutive_errors = 0;
                     continue;
@@ -324,15 +298,11 @@ pub(super) fn scan_graphics_region<'a>(
                         operand_start = i;
                         continue;
                     }
-                    // Unmatched Q outside deferred — emit directly.
-                    // Q has no operands; NeedFullParse invokes full nom parser
-                    // for a trivial no-operand op (116K triggers for Penrose).
                     return ScanResult::SimpleOp {
                         op: Operator::RestoreState,
                         rest: &data[i..],
                     };
                 } else if deferred_depth > 0 {
-                    // Inside a deferred q block — check if this op needs flushing
                     if op == b"cm" || op == b"gs" || is_skippable_graphics_op_bytes(op) {
                         operand_start = i;
                         continue;
@@ -346,9 +316,6 @@ pub(super) fn scan_graphics_region<'a>(
                 } else if op == b"BI" {
                     return ScanResult::InlineImage { rest: &data[i..] };
                 } else if op == b"cm" {
-                    // ConcatMatrix: parse 6 floats inline to avoid nom overhead
-                    // (171K triggers/PDF for Murphy). Falls back to NeedFullParse
-                    // on malformed operands.
                     if let Some((a, b, c, d, e, f)) =
                         parse_six_floats(&data[operand_start..op_start])
                     {
@@ -362,10 +329,6 @@ pub(super) fn scan_graphics_region<'a>(
                         after_op: &data[i..],
                     };
                 } else if is_color_op_bytes(op) {
-                    // Outside any q/Q scope (deferred_depth == 0) nothing
-                    // will revert this colour change before the next BT -
-                    // route through the full parser so the handler applies
-                    // it to GraphicsState instead of silently dropping it.
                     return ScanResult::NeedFullParse {
                         operand_start: &data[operand_start..],
                         after_op: &data[i..],

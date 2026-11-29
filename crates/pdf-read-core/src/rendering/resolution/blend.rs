@@ -1,14 +1,3 @@
-//! Blend-mode resolution stage.
-//!
-//! Classifies the PDF blend-mode name (already on [`GraphicsState::blend_mode`]
-//! by the time the operator dispatcher runs) into either a tiny-skia native
-//! blend mode (the fast path) or a "simulated" marker that asks the backend
-//! to run the compositing op manually.
-//!
-//! Mirrors the existing `pdf_blend_mode_to_skia` helper in
-//! [`super::super::pdf_blend_mode_to_skia`], but produces a richer enum so
-//! backends never have to repeat the classification.
-
 use crate::content::graphics_state::GraphicsState;
 
 use super::resolved::BlendPlan;
@@ -20,7 +9,6 @@ impl BlendResolver {
         Self
     }
 
-    /// Resolve the current blend mode into a backend-ready plan.
     pub(crate) fn resolve(&self, gs: &GraphicsState) -> BlendPlan {
         match gs.blend_mode.as_str() {
             "Normal" => BlendPlan::Native(tiny_skia::BlendMode::SourceOver),
@@ -35,11 +23,6 @@ impl BlendResolver {
             "SoftLight" => BlendPlan::Native(tiny_skia::BlendMode::SoftLight),
             "Difference" => BlendPlan::Native(tiny_skia::BlendMode::Difference),
             "Exclusion" => BlendPlan::Native(tiny_skia::BlendMode::Exclusion),
-            // ISO 32000-1 §11.3.5 also defines `Hue`, `Saturation`, `Color`,
-            // and `Luminosity` non-separable modes. tiny-skia does not
-            // implement these; the existing renderer silently degrades to
-            // SourceOver. We surface the degradation explicitly so future
-            // backends can opt into simulation.
             "Hue" | "Saturation" | "Color" | "Luminosity" => {
                 BlendPlan::Native(tiny_skia::BlendMode::SourceOver)
             }
@@ -92,11 +75,6 @@ mod tests {
 
     #[test]
     fn non_separable_modes_degrade_to_source_over_today() {
-        // Hue / Saturation / Color / Luminosity require non-separable
-        // composition that tiny-skia does not implement. The resolver
-        // matches the existing renderer behaviour (silent degrade to
-        // SourceOver). A follow-up can switch these to BlendPlan::Simulated
-        // once a backend opts into per-mode simulation.
         for name in ["Hue", "Saturation", "Color", "Luminosity"] {
             let plan = BlendResolver::new().resolve(&gs_with(name));
             match plan {
@@ -108,8 +86,6 @@ mod tests {
 
     #[test]
     fn unknown_mode_defaults_to_source_over() {
-        // ISO 32000-1 §11.3.5: "If the value is not recognised, the result
-        // shall be the default behavior of Normal."
         let plan = BlendResolver::new().resolve(&gs_with("WhateverNotReal"));
         match plan {
             BlendPlan::Native(tiny_skia::BlendMode::SourceOver) => {}

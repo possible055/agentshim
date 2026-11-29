@@ -97,7 +97,6 @@ fn slash_switch_detection_separates_windows_switches_from_posix_paths() {
     }
 }
 
-/// ash passes `/E` through literally, so the Git-Bash-specific retry hint would be noise.
 #[test]
 fn msys_retry_hint_is_suppressed_for_the_ash_flavor() {
     let request = request("robocopy /E src dst");
@@ -137,7 +136,6 @@ pub(super) fn read_shell_child_pid(path: &std::path::Path) -> u32 {
 }
 
 pub(super) fn assert_shell_child_exited(runtime: &locate::BashRuntime, pid: u32) {
-    // MSYS shell PIDs are not Win32 PIDs; query them through the same shell runtime.
     let command = format!("if kill -0 {pid} 2>/dev/null; then printf alive; fi");
     agentshim_test_support::poll::poll_until_within(
         Duration::from_secs(5),

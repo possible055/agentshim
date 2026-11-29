@@ -1,5 +1,3 @@
-//! High-level PPT document API.
-
 use std::io::{Read, Seek};
 
 use crate::cfb::CfbReader;
@@ -7,10 +5,8 @@ use crate::cfb::CfbReader;
 use super::error::Result;
 use super::text::{SlideText, TextType, extract_slides_text};
 
-/// A parsed legacy PowerPoint document.
 #[derive(Debug)]
 pub struct PptDocument {
-    /// Text content extracted from each slide.
     pub slides: Vec<SlideText>,
 }
 
@@ -52,7 +48,6 @@ impl PptDocument {
         Some(out)
     }
 
-    /// Open a PPT file from a reader.
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let mut cfb = CfbReader::new(reader)?;
 
@@ -79,7 +74,6 @@ impl PptDocument {
         Ok(Self { slides })
     }
 
-    /// Convert to markdown.
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();

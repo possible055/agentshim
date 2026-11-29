@@ -37,9 +37,6 @@ pub fn read_pdf_images(
         check_pdf_cancellation(cancellation)?;
         let rendered = document.render_page_fit(page, RenderLimits::default())?;
 
-        // Base64 is 4 bytes per 3, so the encoded size is known from the PNG length
-        // before the encoding runs. Checking first means an oversized page never has two
-        // copies of itself alive at once.
         let encoded_len = rendered.png.len().div_ceil(3).saturating_mul(4);
         if payload_bytes.saturating_add(encoded_len) > MAX_IMAGE_BASE64_BYTES {
             if images.is_empty() {
@@ -50,13 +47,9 @@ pub fn read_pdf_images(
                     observed_bytes: Some(encoded_len as u64),
                 });
             }
-            // Whole pages only: half an image is not a smaller image, so the budget is
-            // spent on complete pages and the rest becomes a continuation.
             break;
         }
 
-        // Consume the PNG into the encoder so the raw bytes are freed as the encoded
-        // string is built, rather than both being held.
         let data = base64::engine::general_purpose::STANDARD.encode(rendered.png);
         payload_bytes += data.len();
         images.push(ToolImage {

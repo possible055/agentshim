@@ -227,20 +227,17 @@ update_json_package() {
     mv "$tmp_pkg" "$target_pkg"
 }
 
-# Update all Cargo manifests
 update_cargo_manifest "$manifest_path" "$version"
 update_cargo_manifest "$core_manifest_path" "$version"
 update_cargo_manifest "$napi_manifest_path" "$version"
 update_cargo_manifest "$test_support_manifest_path" "$version"
 update_local_dependency_version "$office_manifest_path" "agentshim-test-support" "$version"
 
-# Update DSH package manifests
 update_json_package "$dsh_package_path" "$version"
 for path in $platform_package_paths; do
     [ -n "$path" ] && update_json_package "$path" "$version"
 done
 
-# Sync Cargo workspace lockfile
 if ! cargo update --manifest-path "$manifest_path" --workspace; then
     echo "cargo update --workspace failed; inspect the working tree" >&2
     exit 1
@@ -256,18 +253,16 @@ if [ -n "$lock_before" ]; then
     fi
 fi
 
-# Sync pnpm workspace lockfile
 if ! (cd "$repository/adapters/dsh" && pnpm install); then
     echo "pnpm install in adapters/dsh failed" >&2
     exit 1
 fi
 
-# Validate Cargo crate versions
 metadata=$(cargo metadata --locked --no-deps --format-version 1) || {
     echo "cargo metadata --locked failed" >&2
     exit 1
 }
-for crate in agentshim agentshim-core agentshim-napi; do
+for crate in agentshim agentshim-core agentshim-napi agentshim-test-support; do
     crate_version=$(printf '%s\n' "$metadata" | sed -n "s/.*\"name\"[[:space:]]*:[[:space:]]*\"$crate\"[[:space:]]*,[[:space:]]*\"version\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | sed -n '1p')
     if [ "$crate_version" != "$version" ]; then
         echo "Cargo metadata reports $crate version $crate_version; expected $version" >&2
@@ -275,7 +270,6 @@ for crate in agentshim agentshim-core agentshim-napi; do
     fi
 done
 
-# Validate DSH package versions
 for json_file in "$dsh_package_path" $platform_package_paths; do
     if [ -n "$json_file" ]; then
         pkg_version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | sed -n '1p')
@@ -287,3 +281,4 @@ for json_file in "$dsh_package_path" $platform_package_paths; do
 done
 
 echo "Prepared agentshim and dsh-agentshim version $version."
+echo "If Cargo.lock changed, regenerate THIRD-PARTY-NOTICES with cargo-about 0.9.3 (cli feature): python3 scripts/generate-third-party-notices.py"

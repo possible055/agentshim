@@ -5,7 +5,6 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 
-/** Native API contract version; activation refuses mismatched addons. */
 export const REQUIRED_NATIVE_API_VERSION = 5
 
 export interface NativeFailure {
@@ -115,7 +114,6 @@ export interface NativeProcessStream {
 export interface NativeProcessOutcome {
   readonly text: string
   readonly childNonzero: boolean
-  /** Core exit label ("0", "42", "signal 9"); absent when the process never settled. */
   readonly exitCode?: string
   readonly stdout: NativeProcessStream
   readonly stderr: NativeProcessStream
@@ -127,29 +125,17 @@ export interface NativeProcessOutcome {
   readonly runnerFailed: boolean
 }
 
-/** One runner-failure evidence rule, mirroring the DSH sandbox contract. */
 export interface NativeRunnerFailureRule {
   readonly allowedExitCodes?: readonly number[]
   readonly fatalSignatures: readonly string[]
   readonly informationalLines?: readonly string[]
 }
 
-/**
- * Sandbox classification inputs for one confined spawn: the backend's denial
- * dialect and runner-failure rules, exactly as the official DSH sandbox
- * service produced them for the wrapped argv. The native engine is the
- * single classification authority; the adapter only consumes the outcome
- * flags.
- */
 export interface NativeSandboxAttribution {
   readonly denialSignatures?: readonly string[]
   readonly runnerFailureRules?: readonly NativeRunnerFailureRule[]
 }
 
-/**
- * Map a confinement decision's attribution to the native classification
- * inputs; `undefined` when the backend supplied no evidence rules at all.
- */
 export function nativeAttribution(attribution: SandboxAttribution | undefined): NativeSandboxAttribution | undefined {
   if (attribution === undefined) return undefined
   const denialSignatures = attribution.denialSignatures.length === 0
@@ -449,7 +435,6 @@ class NativeHostRuntimeAdapter implements NativeHostRuntime {
   }
 }
 
-/** Platform packages are the only supported native distribution channels. */
 const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
   'win32-x64-msvc': 'dsh-agentshim-win32-x64-msvc',
   'darwin-arm64': 'dsh-agentshim-darwin-arm64',
@@ -499,7 +484,6 @@ export function nativeLoadFailureError(failure: NativeLoadFailure): HarnessError
   return error
 }
 
-/** Load and validate the exact native engine API for this platform. */
 export function loadNativeAddon(): NativeLoadResult {
   const triple = nativePlatformTriple()
   if (PLATFORM_PACKAGES[triple] === undefined && process.env.AGENTSHIM_DSH_NATIVE_DLL === undefined) {
@@ -546,7 +530,6 @@ export function loadNativeAddon(): NativeLoadResult {
   }
 }
 
-/** Build the Engine's explicit child environment: scrubbed parent plus config overrides. */
 export function nativeEngineEnv(configEnv: Record<string, string>): Array<{ key: string; value: string }> {
   const merged: Record<string, string> = { ...scrubbedParentEnv(), ...configEnv }
   return Object.entries(merged).map(([key, value]) => ({ key, value }))

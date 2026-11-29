@@ -27,10 +27,6 @@ fn test_file_attachment_icon_default() {
     assert_eq!(default, FileAttachmentIcon::PaperclipTag);
 }
 
-// =========================================================================
-// ReplyType tests
-// =========================================================================
-
 #[test]
 fn test_reply_type_all_variants() {
     assert_eq!(ReplyType::Reply.pdf_name(), "R");
@@ -51,10 +47,6 @@ fn test_reply_type_default() {
     let default: ReplyType = Default::default();
     assert_eq!(default, ReplyType::Reply);
 }
-
-// =========================================================================
-// HighlightMode tests
-// =========================================================================
 
 #[test]
 fn test_highlight_mode_all_variants() {
@@ -81,10 +73,6 @@ fn test_highlight_mode_default() {
     let default: HighlightMode = Default::default();
     assert_eq!(default, HighlightMode::Invert);
 }
-
-// =========================================================================
-// WidgetFieldType tests
-// =========================================================================
 
 #[test]
 fn test_widget_field_type_default() {
@@ -133,16 +121,11 @@ fn test_widget_field_type_choice() {
 
 #[test]
 fn test_widget_field_type_variants() {
-    // Just verify construction works for all variants
     let _ = WidgetFieldType::Text;
     let _ = WidgetFieldType::Button;
     let _ = WidgetFieldType::Signature;
     let _ = WidgetFieldType::Unknown;
 }
-
-// =========================================================================
-// quad_points extended tests
-// =========================================================================
 
 #[test]
 fn test_quad_points_parse() {
@@ -158,7 +141,6 @@ fn test_quad_points_parse() {
 
 #[test]
 fn test_quad_points_parse_partial() {
-    // Less than 8 values should produce 0 quads (chunks_exact drops remainder)
     let flat: Vec<f64> = vec![1.0, 2.0, 3.0];
     let quads = quad_points::parse(&flat);
     assert!(quads.is_empty());
@@ -200,7 +182,6 @@ fn test_quad_points_roundtrip() {
 
 #[test]
 fn test_quad_points_bounding_rect_rotated() {
-    // A rotated quad where points are not axis-aligned
     let quad: [f64; 8] = [50.0, 0.0, 100.0, 50.0, 50.0, 100.0, 0.0, 50.0];
     let r = quad_points::bounding_rect(&quad);
     assert_eq!(r.x, 0.0);
@@ -209,15 +190,11 @@ fn test_quad_points_bounding_rect_rotated() {
     assert_eq!(r.height, 100.0);
 }
 
-// =========================================================================
-// Clone, Copy, Debug trait verification
-// =========================================================================
-
 #[test]
 fn test_annotation_subtype_clone_copy() {
     let subtype = AnnotationSubtype::Highlight;
     let cloned = subtype;
-    assert_eq!(subtype, cloned); // Copy trait
+    assert_eq!(subtype, cloned);
 }
 
 #[test]
@@ -232,6 +209,6 @@ fn test_annotation_subtype_hash() {
     let mut set = HashSet::new();
     set.insert(AnnotationSubtype::Text);
     set.insert(AnnotationSubtype::Link);
-    set.insert(AnnotationSubtype::Text); // Duplicate
+    set.insert(AnnotationSubtype::Text);
     assert_eq!(set.len(), 2);
 }

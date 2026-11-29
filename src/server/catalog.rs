@@ -436,8 +436,6 @@ fn cursor_bash_schema(
     default: u64,
     background_max: u64,
 ) -> Arc<JsonObject> {
-    // Cursor drops top-level unions when projecting MCP tools for the model.
-    // Runtime validation still enforces the three mutually exclusive request shapes.
     let mut properties = JsonObject::new();
     for variant in original["oneOf"].as_array().expect("Bash variants") {
         for (name, property) in variant["properties"].as_object().expect("Bash properties") {

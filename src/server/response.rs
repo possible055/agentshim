@@ -103,10 +103,6 @@ pub(super) fn parse_request<T: DeserializeOwned>(
         .map_err(|error| format!("invalid {tool} request: {error}"))
 }
 
-/// Which admission class a `bash` call belongs to has to be known before the request is parsed,
-/// because parsing happens after admission. This reads the one field that decides it, exactly as
-/// `BashRequest` does: literal `true`, nothing coerced. A disagreement with the parsed request is
-/// still caught later, so this only has to be honest, not authoritative.
 pub(super) fn requests_detach(arguments: Option<&JsonObject>) -> bool {
     arguments.is_some_and(|arguments| arguments.get("detach") == Some(&Value::Bool(true)))
 }
@@ -139,7 +135,7 @@ fn bounded_error_payload(
     let bounded = budget.bounded_diagnostic(message);
     let cancellation = CancellationToken::new();
     let structured = crate::output::tool_error_structure(code, retryable, &bounded, details);
-    if error_payload_fits(budget, code, retryable, &bounded, details, &cancellation) {
+    if error_payload_fits(budget, &bounded, &structured, &cancellation) {
         return (bounded, structured);
     }
     let marker = "...[truncated]";
@@ -150,21 +146,21 @@ fn bounded_error_payload(
         .collect::<Vec<_>>();
     let mut low = 0_usize;
     let mut high = boundaries.len();
-    let mut best = marker.to_owned();
+    let mut best = None;
     while low < high {
         let midpoint = low + (high - low) / 2;
         let end = boundaries[midpoint];
         let candidate = format!("{}{marker}", &bounded[..end]);
-        if error_payload_fits(budget, code, retryable, &candidate, details, &cancellation) {
-            best = candidate;
+        let structured = crate::output::tool_error_structure(code, retryable, &candidate, details);
+        if error_payload_fits(budget, &candidate, &structured, &cancellation) {
+            best = Some((candidate, structured));
             low = midpoint + 1;
         } else {
             high = midpoint;
         }
     }
-    let structured = crate::output::tool_error_structure(code, retryable, &best, details);
-    if error_payload_fits(budget, code, retryable, &best, details, &cancellation) {
-        return (best, structured);
+    if let Some(best) = best {
+        return best;
     }
     let structured = crate::output::tool_error_structure(code, retryable, marker, None);
     debug_assert!(budget.tool_result_fits(marker, Some(&structured), true));
@@ -173,15 +169,12 @@ fn bounded_error_payload(
 
 fn error_payload_fits(
     budget: &CallOutputBudget,
-    code: &'static str,
-    retryable: bool,
     message: &str,
-    details: Option<&Value>,
+    structured: &Value,
     cancellation: &CancellationToken,
 ) -> bool {
-    let structured = crate::output::tool_error_structure(code, retryable, message, details);
-    budget.tool_result_fits(message, Some(&structured), true)
-        && crate::output::structured_result_fits_model_budget(&structured, cancellation)
+    budget.tool_result_fits(message, Some(structured), true)
+        && crate::output::structured_result_fits_model_budget(structured, cancellation)
 }
 
 fn bound_detail_strings(value: &mut Value) {
@@ -189,7 +182,7 @@ fn bound_detail_strings(value: &mut Value) {
     const MARKER: &str = "...[truncated]";
     match value {
         Value::String(text) if text.len() > LIMIT => {
-            let end = floor_char_boundary(text, LIMIT - MARKER.len());
+            let end = text.floor_char_boundary(LIMIT - MARKER.len());
             text.truncate(end);
             text.push_str(MARKER);
         }
@@ -197,14 +190,6 @@ fn bound_detail_strings(value: &mut Value) {
         Value::Object(values) => values.values_mut().for_each(bound_detail_strings),
         _ => {}
     }
-}
-
-fn floor_char_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 fn class_retryable(error_class: &str) -> bool {
@@ -245,9 +230,6 @@ impl DiagnosticError for crate::tools::read::ReadError {
                 agentshim_pdf_read::PdfReadErrorKind::ResourceLimit => "resource_limit",
                 agentshim_pdf_read::PdfReadErrorKind::Processing => "pdf_processing",
                 agentshim_pdf_read::PdfReadErrorKind::Io => "io",
-                // The mode runtime ceiling cancels the same token the client uses, so
-                // the service decides which of the two it was; a core cancellation on
-                // its own is the client's.
                 agentshim_pdf_read::PdfReadErrorKind::Cancelled => "client_cancellation",
             },
             ReadError::Office(error) => match error.kind() {
@@ -273,8 +255,6 @@ impl DiagnosticError for crate::tools::read::ReadError {
     fn details(&self) -> Option<Value> {
         use crate::tools::read::ReadError;
         match self {
-            // Retrying the same parameters can never succeed, so the error is not
-            // retryable; the caller still needs the exact parameters that would work.
             ReadError::PdfImageRequired { pages, cursor } => Some(json!({
                 "retry_with": [{
                     "pdf_mode": "image",
@@ -298,8 +278,6 @@ impl DiagnosticError for crate::tools::read::ReadError {
                 }
                 Some(details)
             }
-            // A limit raised inside the parser carries the same shape as one raised by
-            // the tool, so the caller does not have to know which layer refused.
             ReadError::Pdf(error) => error.limit().map(|limit| {
                 json!({
                     "resource": limit.resource,
@@ -394,10 +372,6 @@ impl DiagnosticError for crate::tools::grep::GrepError {
         }
     }
 
-    /// `io` is retryable by default because most of it is transient. A single-file
-    /// skip that cannot change without a different target — binary, undecodable,
-    /// heap, capture, escaped, non-unicode — is not: advertising a retry invites
-    /// the model to spend its turns re-running a call that will fail the same way.
     fn retryable(&self) -> bool {
         use crate::tools::grep::GrepError;
         match self {
@@ -446,9 +420,6 @@ impl DiagnosticError for crate::tools::exec::ProcessError {
         }
     }
 
-    /// `io` is retryable by default because most of it is transient. A missing interpreter is
-    /// not: the answer is fixed for the life of this server instance, and advertising a retry
-    /// invites the model to spend its turns re-running a call that cannot start.
     fn retryable(&self) -> bool {
         use crate::tools::exec::ProcessError;
         match self {
@@ -547,9 +518,6 @@ pub(super) fn blocking_response<E: DiagnosticError>(
                 tracing::trace!(target: "agentshim", token_gate_path = "verified_renderer");
                 return result.into();
             }
-            // The wrapper reserve is added to the ceiling so the payload budget stays
-            // at TOOL_CONTENT_TOKEN_LIMIT, exactly as the retired evaluate_result API
-            // bounded it.
             match output_token_gate.project_result(
                 &result,
                 TOOL_CONTENT_TOKEN_LIMIT + CLIENT_WRAPPER_TOKEN_RESERVE,

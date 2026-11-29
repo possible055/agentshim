@@ -2,10 +2,6 @@ use super::*;
 
 #[test]
 fn test_deduplicate_spans_still_collapses_stroke_fill_narrow_glyphs() {
-    // Positive regression: stroke+fill single-glyph narrow spans at
-    // ~0 pt offset must still be collapsed by the geometric dedup
-    // phase. The ratio (0.30) comfortably catches real duplicates
-    // while preserving legitimate doublets.
     let mut extractor = TextExtractor::new();
 
     let narrow_at = |x: f32, seq: usize| TextSpan {
@@ -37,7 +33,6 @@ fn test_deduplicate_spans_still_collapses_stroke_fill_narrow_glyphs() {
         rtl_draw_logical: false,
     };
 
-    // Stroke pass + fill pass at ~2 % of advance apart.
     extractor.spans = vec![narrow_at(100.0, 0), narrow_at(100.05, 1)];
 
     extractor.deduplicate_overlapping_spans();
@@ -49,10 +44,6 @@ fn test_deduplicate_spans_still_collapses_stroke_fill_narrow_glyphs() {
     );
 }
 
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Column detection
-// ========================================================================
-
 #[test]
 fn test_detect_span_columns_empty() {
     let extractor = TextExtractor::new();
@@ -63,7 +54,6 @@ fn test_detect_span_columns_empty() {
 #[test]
 fn test_detect_span_columns_single_column() {
     let mut extractor = TextExtractor::new();
-    // Create spans all in one column
     for i in 0..10 {
         extractor.spans.push(TextSpan {
             provenance: None,
@@ -99,18 +89,13 @@ fn test_detect_span_columns_single_column() {
     assert_eq!(columns.len(), 1, "Should detect single column");
 }
 
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Sort by reading order
-// ========================================================================
-
 #[test]
 fn test_sort_by_reading_order() {
     let mut extractor = TextExtractor::new();
-    // Add chars in wrong order
     extractor.chars = vec![
         TextChar {
             char: 'B',
-            bbox: Rect::new(100.0, 680.0, 6.0, 12.0), // Lower on page
+            bbox: Rect::new(100.0, 680.0, 6.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -129,7 +114,7 @@ fn test_sort_by_reading_order() {
         },
         TextChar {
             char: 'A',
-            bbox: Rect::new(100.0, 700.0, 6.0, 12.0), // Higher on page
+            bbox: Rect::new(100.0, 700.0, 6.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -149,8 +134,6 @@ fn test_sort_by_reading_order() {
     ];
 
     extractor.sort_by_reading_order();
-    // PDF Y increases upward, so 700 is higher than 680
-    // Reading order: top first, so A (y=700) before B (y=680)
     assert_eq!(extractor.chars[0].char, 'A');
     assert_eq!(extractor.chars[1].char, 'B');
 }
@@ -161,7 +144,7 @@ fn test_sort_by_reading_order_same_line() {
     extractor.chars = vec![
         TextChar {
             char: 'B',
-            bbox: Rect::new(200.0, 700.0, 6.0, 12.0), // Right
+            bbox: Rect::new(200.0, 700.0, 6.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -180,7 +163,7 @@ fn test_sort_by_reading_order_same_line() {
         },
         TextChar {
             char: 'A',
-            bbox: Rect::new(100.0, 700.0, 6.0, 12.0), // Left
+            bbox: Rect::new(100.0, 700.0, 6.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -200,7 +183,6 @@ fn test_sort_by_reading_order_same_line() {
     ];
 
     extractor.sort_by_reading_order();
-    // Same line: left to right
     assert_eq!(extractor.chars[0].char, 'A');
     assert_eq!(extractor.chars[1].char, 'B');
 }
@@ -249,14 +231,9 @@ fn test_sort_by_reading_order_nan_values() {
         },
     ];
 
-    // Should not panic with NaN values
     extractor.sort_by_reading_order();
     assert_eq!(extractor.chars.len(), 2);
 }
-
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: merge_adjacent_spans
-// ========================================================================
 
 #[test]
 fn test_merge_adjacent_spans_same_line() {
@@ -297,7 +274,7 @@ fn test_merge_adjacent_spans_same_line() {
             text_rise: 0.0,
             artifact_type: None,
             text: "World".to_string(),
-            bbox: Rect::new(131.0, 700.0, 30.0, 12.0), // 1pt gap
+            bbox: Rect::new(131.0, 700.0, 30.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -371,7 +348,7 @@ fn test_merge_adjacent_spans_different_lines() {
             text_rise: 0.0,
             artifact_type: None,
             text: "World".to_string(),
-            bbox: Rect::new(100.0, 680.0, 30.0, 12.0), // Different line
+            bbox: Rect::new(100.0, 680.0, 30.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -450,7 +427,7 @@ fn test_merge_adjacent_spans_column_boundary() {
             text_rise: 0.0,
             artifact_type: None,
             text: "Right".to_string(),
-            bbox: Rect::new(300.0, 700.0, 30.0, 12.0), // Large gap (column boundary)
+            bbox: Rect::new(300.0, 700.0, 30.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -531,7 +508,7 @@ fn test_merge_whitespace_only_span() {
             mcid_scope: None,
             sequence: 1,
             split_boundary_before: false,
-            offset_semantic: true, // TJ offset space
+            offset_semantic: true,
             is_italic: false,
             is_monospace: false,
             char_spacing: 0.0,
@@ -587,10 +564,6 @@ fn test_merge_whitespace_only_span() {
     );
 }
 
-// ========================================================================
-// COVERAGE TESTS: TJ buffer with MCID
-// ========================================================================
-
 #[test]
 fn test_tj_buffer_with_mcid() {
     let state = crate::content::graphics_state::GraphicsStateStack::new();
@@ -598,10 +571,6 @@ fn test_tj_buffer_with_mcid() {
     assert!(buffer.is_empty());
     assert_eq!(buffer.mcid, Some(42));
 }
-
-// ========================================================================
-// COVERAGE TESTS: Marked content with BDC
-// ========================================================================
 
 #[test]
 fn test_bdc_with_mcid() {
@@ -664,15 +633,10 @@ fn test_emc_resets_mcid() {
 #[test]
 fn test_emc_with_empty_stack() {
     let mut extractor = TextExtractor::new();
-    // Should not panic
     extractor
         .execute_operator_public(Operator::EndMarkedContent)
         .unwrap();
 }
-
-// ========================================================================
-// COVERAGE TESTS: BDC with ActualText and Expansion
-// ========================================================================
 
 #[test]
 fn test_bdc_with_actual_text() {

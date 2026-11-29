@@ -249,8 +249,6 @@ async fn dropped_request_future_after_commit_still_arms_the_deadline() {
     assert_eq!(snapshot.cause, Some("timeout"));
 }
 
-/// Re-entrant shutdown: concurrent callers share one transaction and one report, the
-/// global token ends up cancelled, and roster admission closes for good.
 #[tokio::test]
 async fn shutdown_processes_is_idempotent_and_closes_admission() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -270,8 +268,6 @@ async fn shutdown_processes_is_idempotent_and_closes_admission() {
     );
 }
 
-/// The shutdown transaction waits for foreground owners inside its shared deadline: a
-/// held process permit keeps it pending, and releasing the permit lets it finish.
 #[tokio::test]
 async fn shutdown_waits_for_foreground_owners_to_release() {
     let fixture = tempfile::tempdir().expect("fixture");

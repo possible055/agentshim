@@ -1,8 +1,5 @@
 use super::*;
 
-/// A legacy-encoded file used to answer "No matches." for any pattern whose UTF-8
-/// bytes could not appear in it, which is every CJK pattern. The bytes now get decoded
-/// before the matcher sees them.
 #[test]
 fn legacy_encoded_files_are_searched_after_decoding() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -111,8 +108,6 @@ fn bom_takes_precedence_over_explicit_encoding() {
     );
 }
 
-/// An encoding detection cannot resolve must be reported, and the report must name the
-/// argument that makes the file reachable.
 #[test]
 fn undecodable_files_are_reported_with_a_fallback_hint() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -171,9 +166,6 @@ fn fallback_encoding_reaches_legacy_text_after_a_long_ascii_header() {
     );
 }
 
-/// One searcher serves every candidate a worker handles. A small text file disarms
-/// binary detection for its own slice search, and a binary file that follows must
-/// still be reported as binary rather than searched as text.
 #[test]
 fn a_binary_file_after_a_text_file_is_still_reported_as_binary() {
     let fixture = tempfile::tempdir().expect("fixture");

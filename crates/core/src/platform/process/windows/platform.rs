@@ -70,8 +70,6 @@ pub fn prepare_stdio(streams: Streams) -> io::Result<PreparedStdio> {
     let outputs = (0..streams.count())
         .map(|_| Pipe::stdout())
         .collect::<io::Result<Vec<_>>>()?;
-    // A merged topology points both child output handles at the same pipe, so the parent sees
-    // one interleaved stream in pipe-write order.
     let error_handle = outputs
         .last()
         .expect("at least one output pipe is created")
@@ -161,8 +159,10 @@ pub fn settle_threads_with_deadlines(
 }
 
 fn cancel_thread_io<T>(thread: &thread::JoinHandle<T>) {
-    // Safety: the raw handle is borrowed from the live join handle; failure is
-    // an expected outcome when the thread is not currently blocked on I/O.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the raw handle is borrowed from the live join handle; failure is an expected outcome when the thread is not currently blocked on I/O."
+    )]
     unsafe {
         CancelSynchronousIo(thread.as_raw_handle());
     }
@@ -334,8 +334,10 @@ fn append_ascii(output: &mut Vec<u16>, value: &str) {
 
 fn system_cmd() -> Result<PathBuf, ProcessError> {
     let mut buffer = vec![0_u16; 32_768];
-    // Safety: the buffer pointer and capacity match, and the call only writes
-    // UTF-16 units inside that buffer.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the buffer pointer and capacity match, and the call only writes UTF-16 units inside that buffer."
+    )]
     let length = unsafe {
         GetSystemDirectoryW(
             buffer.as_mut_ptr(),
@@ -438,12 +440,14 @@ fn environment_key_order(left: &OsStr, right: &OsStr) -> Ordering {
     let right = right.encode_wide().collect::<Vec<_>>();
     let left_length = i32::try_from(left.len()).unwrap_or(i32::MAX);
     let right_length = i32::try_from(right.len()).unwrap_or(i32::MAX);
-    // Safety: both buffers outlive the call with lengths matching their
-    // slices; `CompareStringOrdinal` only reads them and is otherwise
-    // side-effect free.
-    match unsafe {
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "both buffers outlive the call with lengths matching their slices; `CompareStringOrdinal` only reads them and is otherwise side-effect free."
+    )]
+    let order = unsafe {
         CompareStringOrdinal(left.as_ptr(), left_length, right.as_ptr(), right_length, 1)
-    } {
+    };
+    match order {
         CSTR_LESS_THAN => Ordering::Less,
         CSTR_EQUAL => Ordering::Equal,
         CSTR_GREATER_THAN => Ordering::Greater,
@@ -474,9 +478,16 @@ impl Pipe {
         };
         let mut read = null_mut();
         let mut write = null_mut();
-        // Safety: both out pointers are valid for the call, and the security
-        // attributes struct is fully initialized with its size.
-        if unsafe { CreatePipe(&raw mut read, &raw mut write, &raw const attributes, 0) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "both out pointers are valid for the call, and the security attributes struct is fully initialized with its size."
+            )]
+            unsafe {
+                CreatePipe(&raw mut read, &raw mut write, &raw const attributes, 0)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let read = OwnedHandle::new(read)?;
@@ -486,9 +497,16 @@ impl Pipe {
         } else {
             (read, write)
         };
-        // Safety: the parent end is owned by this function and the call only
-        // clears its inherit flag.
-        if unsafe { SetHandleInformation(parent.raw(), HANDLE_FLAG_INHERIT, 0) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the parent end is owned by this function and the call only clears its inherit flag."
+            )]
+            unsafe {
+                SetHandleInformation(parent.raw(), HANDLE_FLAG_INHERIT, 0)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(Self { parent, child })
@@ -503,8 +521,10 @@ pub struct AttributeList {
 impl AttributeList {
     pub fn new(handles: &[HANDLE]) -> io::Result<Self> {
         let mut bytes = 0_usize;
-        // Safety: a null attribute-list pointer is the documented sizing mode;
-        // the call only writes the required byte count.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "a null attribute-list pointer is the documented sizing mode; the call only writes the required byte count."
+        )]
         unsafe {
             InitializeProcThreadAttributeList(null_mut(), 1, 0, &raw mut bytes);
         }
@@ -514,25 +534,36 @@ impl AttributeList {
         let words = bytes.div_ceil(size_of::<usize>());
         let storage = vec![0_usize; words];
         let pointer = storage.as_ptr().cast_mut().cast::<c_void>();
-        // Safety: the storage buffer holds the byte count returned by the
-        // sizing call, so the pointer and buffer length are a valid pair.
-        if unsafe { InitializeProcThreadAttributeList(pointer, 1, 0, &raw mut bytes) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the storage buffer holds the byte count returned by the sizing call, so the pointer and buffer length are a valid pair."
+            )]
+            unsafe {
+                InitializeProcThreadAttributeList(pointer, 1, 0, &raw mut bytes)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let handles = handles.to_vec().into_boxed_slice();
         let list = Self { storage, handles };
-        // Safety: the attribute list was initialized above and the handle
-        // buffer pointer and size match the boxed slice stored in `list`.
-        if unsafe {
-            UpdateProcThreadAttribute(
-                list.as_ptr(),
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                list.handles.as_ptr().cast::<c_void>(),
-                mem::size_of_val(list.handles.as_ref()),
-                null_mut(),
-                null(),
-            )
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the attribute list was initialized above and the handle buffer pointer and size match the boxed slice stored in `list`."
+            )]
+            unsafe {
+                UpdateProcThreadAttribute(
+                    list.as_ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    list.handles.as_ptr().cast::<c_void>(),
+                    mem::size_of_val(list.handles.as_ref()),
+                    null_mut(),
+                    null(),
+                )
+            }
         } == 0
         {
             return Err(io::Error::last_os_error());
@@ -547,8 +578,10 @@ impl AttributeList {
 
 impl Drop for AttributeList {
     fn drop(&mut self) {
-        // Safety: the list was initialized in `new` and drop runs exactly
-        // once, so the pointer is valid and not double-deleted.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the list was initialized in `new` and drop runs exactly once, so the pointer is valid and not double-deleted."
+        )]
         unsafe {
             DeleteProcThreadAttributeList(self.as_ptr());
         }
@@ -578,9 +611,6 @@ impl Lifecycle {
         let thread = match OwnedHandle::new(info.hThread) {
             Ok(thread) => thread,
             Err(error) => {
-                // Safety: the process handle is owned by this scope; the child
-                // is still suspended, so termination reaps a not-yet-running
-                // process.
                 terminate_primary_and_wait(&process);
                 return Err(error);
             }
@@ -605,14 +635,25 @@ impl Lifecycle {
                 "invalid lifecycle transition to JobAssigned",
             ));
         }
-        // Safety: both null parameters are documented as optional defaults.
-        let job = OwnedHandle::new(unsafe { CreateJobObjectW(null(), null()) })?;
+        let job = OwnedHandle::new({
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "both null parameters are documented as optional defaults."
+            )]
+            unsafe {
+                CreateJobObjectW(null(), null())
+            }
+        })?;
         let limits = extended_job_limits(policy)?;
         set_job_information(job.raw(), JobObjectExtendedLimitInformation, &limits)?;
-        // Safety: an invalid file handle with a null existing port is the
-        // documented way to create a fresh completion port.
-        let completion = OwnedHandle::new(unsafe {
-            CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1)
+        let completion = OwnedHandle::new({
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "an invalid file handle with a null existing port is the documented way to create a fresh completion port."
+            )]
+            unsafe {
+                CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1)
+            }
         })?;
         let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
             CompletionKey: job.raw(),
@@ -627,16 +668,20 @@ impl Lifecycle {
         self.completion = Some(completion);
         #[cfg(test)]
         inject_failure(FailurePoint::JobReady)?;
-        // Safety: both handles are owned by this lifecycle and remain valid
-        // for the duration of the call.
-        if unsafe {
-            AssignProcessToJobObject(
-                self.job.as_ref().expect("job installed").raw(),
-                self.process
-                    .as_ref()
-                    .expect("primary process handle available")
-                    .raw(),
-            )
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "both handles are owned by this lifecycle and remain valid for the duration of the call."
+            )]
+            unsafe {
+                AssignProcessToJobObject(
+                    self.job.as_ref().expect("job installed").raw(),
+                    self.process
+                        .as_ref()
+                        .expect("primary process handle available")
+                        .raw(),
+                )
+            }
         } == 0
         {
             return Err(io::Error::last_os_error());
@@ -655,9 +700,16 @@ impl Lifecycle {
             .thread
             .as_ref()
             .ok_or_else(|| io::Error::other("primary thread handle is unavailable"))?;
-        // Safety: the thread handle is owned by this lifecycle and the state
-        // machine guarantees the thread is still suspended here.
-        if unsafe { ResumeThread(thread.raw()) } == u32::MAX {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the thread handle is owned by this lifecycle and the state machine guarantees the thread is still suspended here."
+            )]
+            unsafe {
+                ResumeThread(thread.raw())
+            }
+        } == u32::MAX
+        {
             return Err(io::Error::last_os_error());
         }
         self.thread = None;
@@ -670,8 +722,10 @@ impl Lifecycle {
             .process
             .as_ref()
             .ok_or_else(|| io::Error::other("primary process handle is unavailable"))?;
-        // Safety: the process handle is owned by this lifecycle; a zero
-        // timeout makes the call a non-blocking poll.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the process handle is owned by this lifecycle; a zero timeout makes the call a non-blocking poll."
+        )]
         let wait = unsafe { WaitForSingleObject(process.raw(), 0) };
         match wait {
             WAIT_OBJECT_0 => {}
@@ -679,9 +733,16 @@ impl Lifecycle {
             _ => return Err(io::Error::last_os_error()),
         }
         let mut code = 0_u32;
-        // Safety: the process handle is owned by this lifecycle and `code` is
-        // a valid out parameter for the duration of the call.
-        if unsafe { GetExitCodeProcess(process.raw(), &raw mut code) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the process handle is owned by this lifecycle and `code` is a valid out parameter for the duration of the call."
+            )]
+            unsafe {
+                GetExitCodeProcess(process.raw(), &raw mut code)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(Some(code))
@@ -693,17 +754,21 @@ impl Lifecycle {
             .job
             .as_ref()
             .ok_or_else(|| io::Error::other("job handle is unavailable"))?;
-        // Safety: the job handle is owned by this lifecycle and the accounting
-        // struct with its exact size is a valid out parameter.
-        if unsafe {
-            QueryInformationJobObject(
-                job.raw(),
-                JobObjectBasicAccountingInformation,
-                (&raw mut accounting).cast::<c_void>(),
-                u32::try_from(size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>())
-                    .map_err(|_| io::Error::other("job accounting size overflow"))?,
-                null_mut(),
-            )
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the job handle is owned by this lifecycle and the accounting struct with its exact size is a valid out parameter."
+            )]
+            unsafe {
+                QueryInformationJobObject(
+                    job.raw(),
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut accounting).cast::<c_void>(),
+                    u32::try_from(size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>())
+                        .map_err(|_| io::Error::other("job accounting size overflow"))?,
+                    null_mut(),
+                )
+            }
         } == 0
         {
             return Err(io::Error::last_os_error());
@@ -718,9 +783,10 @@ impl Lifecycle {
         let mut transferred = 0_u32;
         let mut key = 0_usize;
         let mut overlapped = null_mut();
-        // Safety: the completion handle is owned by this lifecycle and all
-        // four out pointers are valid for the duration of the call; the return
-        // value is intentionally ignored because this is a hint-only poll.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the completion handle is owned by this lifecycle and all four out pointers are valid for the duration of the call; the return value is intentionally ignored because this is a hint-only poll."
+        )]
         unsafe {
             GetQueuedCompletionStatus(
                 completion.raw(),
@@ -737,9 +803,16 @@ impl Lifecycle {
             .job
             .as_ref()
             .ok_or_else(|| io::Error::other("job handle is unavailable"))?;
-        // Safety: the job handle is owned by this lifecycle and the call
-        // terminates exactly the process tree assigned to that job.
-        if unsafe { TerminateJobObject(job.raw(), TERMINATION_EXIT_CODE) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the job handle is owned by this lifecycle and the call terminates exactly the process tree assigned to that job."
+            )]
+            unsafe {
+                TerminateJobObject(job.raw(), TERMINATION_EXIT_CODE)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error().into());
         }
         let started = Instant::now();
@@ -757,8 +830,6 @@ impl Lifecycle {
         self.state = LifecycleState::Complete;
     }
 
-    /// Hand the job over to a longer-lived owner. The lifecycle stops managing the tree, so
-    /// dropping it no longer terminates the processes inside the job.
     pub fn release_detached_handles(&mut self) -> (OwnedHandle, OwnedHandle) {
         let job = self.job.take().expect("job installed before release");
         let process = self
@@ -809,8 +880,10 @@ impl Drop for Lifecycle {
 }
 
 fn terminate_primary_and_wait(process: &OwnedHandle) {
-    // Safety: the process handle is owned by the caller and remains valid until
-    // the asynchronous termination request has reached a terminal state.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the process handle is owned by the caller and remains valid until the asynchronous termination request has reached a terminal state."
+    )]
     unsafe {
         TerminateProcess(process.raw(), TERMINATION_EXIT_CODE);
         WaitForSingleObject(
@@ -821,16 +894,20 @@ fn terminate_primary_and_wait(process: &OwnedHandle) {
 }
 
 fn set_job_information<T>(handle: HANDLE, class: i32, value: &T) -> io::Result<()> {
-    // Safety: the handle is a live job object and the value reference and its
-    // exact size are a valid pointer/length pair for the call.
-    if unsafe {
-        SetInformationJobObject(
-            handle,
-            class,
-            std::ptr::from_ref(value).cast::<c_void>(),
-            u32::try_from(size_of::<T>())
-                .map_err(|_| io::Error::other("job information size overflow"))?,
-        )
+    if {
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the handle is a live job object and the value reference and its exact size are a valid pointer/length pair for the call."
+        )]
+        unsafe {
+            SetInformationJobObject(
+                handle,
+                class,
+                std::ptr::from_ref(value).cast::<c_void>(),
+                u32::try_from(size_of::<T>())
+                    .map_err(|_| io::Error::other("job information size overflow"))?,
+            )
+        }
     } == 0
     {
         return Err(io::Error::last_os_error());
@@ -840,8 +917,10 @@ fn set_job_information<T>(handle: HANDLE, class: i32, value: &T) -> io::Result<(
 
 pub struct OwnedHandle(HANDLE);
 
-// Safety: the wrapper owns exactly one HANDLE, never shares it, and moves it
-// wholesale to a drain thread, so no two threads hold it simultaneously.
+#[expect(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the wrapper owns exactly one HANDLE, never shares it, and moves it wholesale to a drain thread, so no two threads hold it simultaneously."
+)]
 unsafe impl Send for OwnedHandle {}
 
 impl OwnedHandle {
@@ -860,16 +939,22 @@ impl OwnedHandle {
     pub fn into_file(self) -> File {
         let raw = self.0;
         mem::forget(self);
-        // Safety: `raw` came from the wrapper whose ownership was just
-        // forgotten, so the returned file becomes its single owner.
-        unsafe { File::from_raw_handle(raw as RawHandle) }
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "`raw` came from the wrapper whose ownership was just forgotten, so the returned file becomes its single owner."
+        )]
+        unsafe {
+            File::from_raw_handle(raw as RawHandle)
+        }
     }
 }
 
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
-        // Safety: the handle is owned by this wrapper and drop closes it
-        // exactly once.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "the handle is owned by this wrapper and drop closes it exactly once."
+        )]
         unsafe {
             CloseHandle(self.0);
         }

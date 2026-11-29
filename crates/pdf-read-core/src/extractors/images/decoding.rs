@@ -1,6 +1,5 @@
 use super::*;
 
-/// Extract an image from an XObject stream.
 pub fn extract_image_from_xobject(
     doc: Option<&crate::document::PdfDocument>,
     xobject: &crate::object::Object,
@@ -40,9 +39,6 @@ pub fn extract_image_from_xobject(
         .and_then(|obj| obj.as_integer())
         .unwrap_or(8) as u8;
 
-    // Declared geometry is attacker-controlled and is used to size buffers further down,
-    // so it is checked here, before anything is allocated from it. A dictionary claiming
-    // 100000x100000 costs nothing to write and 30 GB to honour.
     crate::budget::check_image_dimensions(width, height, bits_per_component)?;
 
     let color_space_obj = dict
@@ -68,12 +64,6 @@ pub fn extract_image_from_xobject(
         color_space_obj.clone()
     };
 
-    // For array-form color spaces (e.g. [/ICCBased <ref>], [/Indexed <base> <hi> <palette_ref>])
-    // the second element is commonly an indirect reference to the ICC profile
-    // stream / palette. `parse_color_space` only inspects the immediate
-    // `Object::Stream` dict, so an unresolved reference silently falls back to
-    // `N = 3` and a CMYK (N = 4) image is labelled as RGB. Resolve the stream
-    // reference here so the component count reflects the real profile.
     let resolved_color_space =
         if let (Some(doc_mut), Object::Array(arr)) = (doc, &resolved_color_space) {
             if arr.len() > 1 {
@@ -96,12 +86,6 @@ pub fn extract_image_from_xobject(
         };
 
     let color_space = parse_color_space(&resolved_color_space)?;
-    // For Indexed color spaces, resolve the base color space and palette now so we
-    // can expand indices to RGB after decoding the stream. Without this, raw
-    // Indexed pixel data (1 byte per pixel) is mislabelled as RGB (3 bytes per
-    // pixel) and ImageBuffer::from_raw rejects the wrong length. Fail fast if
-    // the palette cannot be resolved so the error points at the real root cause
-    // instead of the downstream "Invalid RGB image dimensions" symptom.
     let indexed_resolution: Option<IndexedResolution> = if color_space == ColorSpace::Indexed {
         let resolved = resolve_indexed_palette(doc, &resolved_color_space)?;
         if resolved.is_none() {
@@ -114,15 +98,6 @@ pub fn extract_image_from_xobject(
         None
     };
 
-    // For a plain (non-Indexed) `[/ICCBased <stream>]` colour space,
-    // capture the profile bytes so the CMM can convert through the
-    // document's actual source characterisation instead of the
-    // §10.3.5 additive-clamp fallback.
-    //
-    // When the image uses plain `/DeviceCMYK` with no ICC profile of
-    // its own, fall back to the document's `/OutputIntents` CMYK
-    // profile if one exists — the standard PDF/X assumption per
-    // ISO 32000-1:2008 §14.11.5.
     let direct_icc_profile = if matches!(color_space, ColorSpace::ICCBased(_)) {
         resolve_icc_profile_from_obj(doc, &resolved_color_space)
     } else if color_space == ColorSpace::DeviceCMYK {
@@ -131,9 +106,6 @@ pub fn extract_image_from_xobject(
         None
     };
 
-    // Per §8.6.5.8, an image dictionary may override the graphics-state
-    // rendering intent via `/Intent`. Unrecognised names fall through
-    // to `RelativeColorimetric`.
     let rendering_intent = dict
         .get("Intent")
         .and_then(|obj| obj.as_name())
@@ -187,8 +159,6 @@ pub fn extract_image_from_xobject(
             xobject.decode_stream_data()?
         };
         if let Some(ir) = indexed_resolution.as_ref() {
-            // Build a Transform if the Indexed base has a profile so
-            // palette entries render through the real CMM (when linked).
             let transform = ir
                 .base_profile
                 .clone()
@@ -208,21 +178,6 @@ pub fn extract_image_from_xobject(
             }
         } else {
             let pixel_format = color_space_to_pixel_format(&color_space);
-            // ISO 32000-1 §8.9.5.2: BitsPerComponent 16 stores each colour
-            // sample as a big-endian 16-bit value. The rest of the image
-            // pipeline (and the render target, an 8-bit tiny_skia pixmap)
-            // assumes 8-bit samples, so reduce each sample to 8 bits. Without
-            // this the raw buffer is twice the expected length; the lenient
-            // `ImageBuffer::from_raw` then builds an oversized image whose
-            // buffer the PNG encoder rejects with a panic (`assertion
-            // left == right failed: Invalid buffer length`).
-            //
-            // The reduction rounds `v * 255 / 65535` to the nearest 8-bit
-            // value rather than dropping the low byte (`v >> 8`, i.e. floor):
-            // truncation biases every sample downward by up to ~1 LSB, most
-            // visibly darkening near-white highlights. Full u16 precision
-            // through extraction is deferred (v0.3.72) — no current consumer
-            // benefits, as both the PNG path and the rasteriser are 8-bit.
             let pixels = if bits_per_component == 16 {
                 decoded_data
                     .chunks_exact(2)
@@ -233,12 +188,6 @@ pub fn extract_image_from_xobject(
                 && !is_ccitt
                 && decode_array_inverts_1bpc(dict.get("Decode"))
             {
-                // Fold a non-default /Decode [1 0] into the packed bits here,
-                // the same way the CCITT branch below folds it into
-                // `black_is_1`, so `to_dynamic_image` can unpack with fixed
-                // (non-inverted) bit semantics regardless of /Decode. Flipping
-                // every bit of a 1-bpp buffer is a plain byte-wise NOT; the
-                // unused row-padding bits get flipped too but are never read.
                 decoded_data.iter().map(|b| !b).collect()
             } else {
                 decoded_data
@@ -250,12 +199,6 @@ pub fn extract_image_from_xobject(
         }
     };
 
-    // JBIG2 decode produces 8-bit-per-channel pixels regardless of the
-    // XObject's BitsPerComponent (which is 1).  Override to 8 so that
-    // to_dynamic_image() does not try to CCITT-decompress the output.
-    // 16-bit samples were collapsed to their high byte above (and an Indexed
-    // base always expands to 8-bit RGB), so the stored pixels are 8-bit per
-    // component in those cases too.
     let effective_bpc = if is_jbig2 || bits_per_component == 16 {
         8
     } else {
@@ -263,9 +206,6 @@ pub fn extract_image_from_xobject(
     };
     let mut image = PdfImage::new(width, height, color_space, effective_bpc, data);
 
-    // Attach the ICC profile if we found one — prefer the direct ICCBased
-    // profile, then fall back to an Indexed base's profile so the CMM has
-    // something to work with for palette-backed CMYK/Lab images too.
     if let Some(p) = direct_icc_profile {
         image.set_icc_profile(p);
     } else if let Some(ir) = indexed_resolution.as_ref() {
@@ -282,14 +222,6 @@ pub fn extract_image_from_xobject(
             if ccitt_params.rows.is_none() {
                 ccitt_params.rows = Some(height);
             }
-            // ISO 32000-1 7.4.6 /BlackIs1 and 8.9.5.2 Table 90 /Decode both
-            // flip which sample bit means "black" for a 1-bit DeviceGray
-            // image, and they are independent, composable mechanisms: a
-            // producer that wants inverted polarity may set /BlackIs1 true
-            // *or* write /Decode [1 0] on the image XObject instead (both
-            // are seen in real-world scanned PDFs). Fold /Decode into the
-            // same inversion flag decompress_ccitt already honors so either
-            // one alone inverts and both together cancel out.
             if decode_array_inverts_1bpc(dict.get("Decode")) {
                 ccitt_params.black_is_1 = !ccitt_params.black_is_1;
             }
@@ -300,22 +232,6 @@ pub fn extract_image_from_xobject(
     Ok(image)
 }
 
-/// Extract and parse an `ICCBased` colour-space's profile stream.
-///
-/// Accepts either a fully-resolved `[/ICCBased <Stream>]` array (the
-/// stream is an `Object::Stream` directly), or a `[/ICCBased <Ref>]`
-/// array where the second element is a live reference — in that case
-/// `doc` must be supplied so we can dereference.
-///
-/// Returns `None` if:
-///   - `cs_obj` isn't an ICCBased array,
-///   - the profile stream can't be decoded,
-///   - the profile bytes fail ICC header validation, or
-///   - the declared `/N` disagrees with the profile header's
-///     colourSpace signature (PDF §8.6.5.5 mandates they match).
-///
-/// No error is returned — callers treat "no profile" as "fall back to
-/// device colour space" per §8.6.5.5's /Alternate clause.
 pub(crate) fn resolve_icc_profile_from_obj(
     doc: Option<&crate::document::PdfDocument>,
     cs_obj: &crate::object::Object,
@@ -329,8 +245,6 @@ pub(crate) fn resolve_icc_profile_from_obj(
         return None;
     }
 
-    // Second element should be a stream (already resolved by the caller
-    // in the common path) or a reference we still need to dereference.
     let profile_obj = match (&arr[1], doc) {
         (Object::Stream { .. }, _) => arr[1].clone(),
         (Object::Reference(r), Some(d)) => match d.load_object(*r) {
@@ -343,7 +257,6 @@ pub(crate) fn resolve_icc_profile_from_obj(
     let Object::Stream { dict, .. } = &profile_obj else {
         return None;
     };
-    // `N` is mandatory per PDF 32000-1 §8.6.5.5 Table 66.
     let n = dict
         .get("N")
         .and_then(|obj| obj.as_integer())

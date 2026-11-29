@@ -58,8 +58,6 @@ fn intersection_grid_keeps_superscripts_and_boundary_text_in_their_cells() {
         create_test_span("1", 37.0, 5.0, 2.0, 6.0),
         create_test_span("83", 45.0, 5.0, 21.0, 10.0),
         create_test_span("2", 66.0, 5.0, 2.0, 6.0),
-        // Its center is one point into the third cell but within SNAP_TOL
-        // of the second cell's right boundary.
         create_test_span("Europe", 66.0, 5.0, 10.0, 10.0),
     ];
 
@@ -80,18 +78,15 @@ fn intersection_grid_keeps_superscripts_and_boundary_text_in_their_cells() {
 
 #[test]
 fn test_is_regular_lattice() {
-    // Regular ~20pt pitch with one wider row-label gap on the left.
     let regular: Vec<ColumnCluster> = [113.0, 150.0, 170.0, 190.0, 210.0, 230.0]
         .iter()
         .map(|&x| col_at(x))
         .collect();
     assert!(is_regular_lattice(&regular));
 
-    // Fewer than 5 columns → not a lattice.
     let small: Vec<ColumnCluster> = [100.0, 200.0, 300.0].iter().map(|&x| col_at(x)).collect();
     assert!(!is_regular_lattice(&small));
 
-    // Irregular gaps (prose that happened to align) → rejected.
     let irregular: Vec<ColumnCluster> = [100.0, 140.0, 320.0, 330.0, 500.0, 505.0]
         .iter()
         .map(|&x| col_at(x))
@@ -115,8 +110,6 @@ fn test_quality_gate_admits_numeric_table_rejects_prose_split() {
         cells: cells.iter().map(|c| prose_cell(c)).collect(),
         is_header: false,
     };
-    // A dense numeric metrics table: ~all single-token numeric cells. Must
-    // PASS (the prose ratio excludes data values).
     let mut numeric = Table::new();
     numeric.col_count = 8;
     for r in [
@@ -149,7 +142,6 @@ fn test_quality_gate_admits_numeric_table_rejects_prose_split() {
         "dense numeric table must pass the spatial quality gate"
     );
 
-    // Prose accidentally split into single-word columns must still be REJECTED.
     let mut prose = Table::new();
     prose.col_count = 6;
     for _ in 0..3 {
@@ -169,7 +161,6 @@ fn test_looks_like_cjk_prose() {
         cells: cells.iter().map(|c| prose_cell(c)).collect(),
         is_header: false,
     };
-    // CJK prose mis-split into columns: a long ideograph/kana run in a cell.
     let mut prose = Table::new();
     prose.col_count = 2;
     prose.rows.push(row(&[
@@ -178,14 +169,12 @@ fn test_looks_like_cjk_prose() {
     ]));
     assert!(looks_like_cjk_prose(&prose));
 
-    // A genuine CJK data table — short label + number cells — is NOT prose.
     let mut table = Table::new();
     table.col_count = 2;
     table.rows.push(row(&["\u{58F2}\u{4E0A}", "1,234"]));
     table.rows.push(row(&["\u{5229}\u{76CA}", "567"]));
     assert!(!looks_like_cjk_prose(&table));
 
-    // Latin prose has no long CJK run.
     let mut latin = Table::new();
     latin.col_count = 2;
     latin.rows.push(row(&["Region", "North"]));
@@ -198,32 +187,24 @@ fn test_looks_like_bulleted_list_rejects_bullet_cells() {
         cells: cells.iter().map(|c| prose_cell(c)).collect(),
         is_header: false,
     };
-    // A bulleted list mis-fused into two columns: lone bullet markers in
-    // the first column → recognise as a list, not a table.
     let mut list = Table::new();
     list.col_count = 2;
     list.rows.push(row(&["\u{2022}", "Ship the API."]));
     list.rows.push(row(&["\u{2022}", "Write the docs."]));
     assert!(looks_like_bulleted_list(&list));
 
-    // A genuine two-column data table has no lone-bullet cell.
     let mut table = Table::new();
     table.col_count = 2;
     table.rows.push(row(&["Region", "Q1"]));
     table.rows.push(row(&["North", "120"]));
     assert!(!looks_like_bulleted_list(&table));
 
-    // A cell that merely *starts* with a dash but carries text (a value or
-    // a negative number) is not a bullet marker.
     let mut dash = Table::new();
     dash.col_count = 2;
     dash.rows.push(row(&["Delta", "-12"]));
     assert!(!looks_like_bulleted_list(&dash));
 }
 
-/// #09 prose gate: a wrapped paragraph mis-split into a table — a row
-/// crossing a sentence boundary ("...to 23,500. Stockout rate...") must
-/// be recognised as prose and rejected.
 #[test]
 fn test_looks_like_prose_paragraph_detects_sentence_crossing_row() {
     let mut t = Table::new();
@@ -240,10 +221,6 @@ fn test_looks_like_prose_paragraph_detects_sentence_crossing_row() {
     assert!(looks_like_prose_paragraph(&t));
 }
 
-/// Caseless scripts (Bengali here) have no capital-letter signal at all,
-/// so their sentence-final danda ('।') must be treated as a terminator
-/// in its own right. Real-world PDFs sometimes render the danda with a
-/// stray gap before it ("প্রাণী ।"), so the check must tolerate that.
 #[test]
 fn test_looks_like_prose_paragraph_detects_bengali_danda_crossing_row() {
     let mut t = Table::new();
@@ -260,8 +237,6 @@ fn test_looks_like_prose_paragraph_detects_bengali_danda_crossing_row() {
     assert!(looks_like_prose_paragraph(&t));
 }
 
-/// REGRESSION GUARD: a genuine data table (short value/label cells, no
-/// sentence crossing a row) must NOT be flagged as prose.
 #[test]
 fn test_looks_like_prose_paragraph_keeps_real_table() {
     let mut t = Table::new();
@@ -283,7 +258,7 @@ fn test_looks_like_prose_paragraph_keeps_real_table() {
 fn test_line_clustering_multiple_tables() {
     let lines = vec![
         make_rect_path(10.0, 100.0, 50.0, 20.0),
-        make_rect_path(10.0, 50.0, 50.0, 20.0), // Far away vertically
+        make_rect_path(10.0, 50.0, 50.0, 20.0),
     ];
     let config = TableDetectionConfig::default();
     let clusters = group_lines_into_clusters(&lines, &config);
@@ -297,8 +272,8 @@ fn test_line_clustering_multiple_tables() {
 #[test]
 fn test_line_clustering_horizontal_separation() {
     let lines = vec![
-        make_rect_path(10.0, 100.0, 50.0, 20.0), // Table 1: x=10..60
-        make_rect_path(80.0, 100.0, 50.0, 20.0), // Table 2: x=80..130 (20pt gap)
+        make_rect_path(10.0, 100.0, 50.0, 20.0),
+        make_rect_path(80.0, 100.0, 50.0, 20.0),
     ];
     let config = TableDetectionConfig::default();
     let clusters = group_lines_into_clusters(&lines, &config);

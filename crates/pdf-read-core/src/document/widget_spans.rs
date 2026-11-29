@@ -3,11 +3,6 @@ use super::preflight::*;
 use super::*;
 
 impl PdfDocument {
-    /// Extract widget annotation values as TextSpans positioned at their /Rect locations.
-    ///
-    /// Converts each widget annotation's field value into a `TextSpan` with the annotation's
-    /// bounding box. These spans merge naturally with content stream spans and get positioned
-    /// correctly by existing layout algorithms.
     pub(super) fn extract_widget_spans(&self, page_index: usize) -> Vec<TextSpan> {
         use crate::extractors::forms::field_flags;
         use crate::geometry::Rect;
@@ -21,7 +16,6 @@ impl PdfDocument {
             None => return Vec::new(),
         };
 
-        // Get /Annots array (may be direct or indirect)
         let annots_arr = match page_dict.get("Annots") {
             Some(Object::Array(arr)) => arr.clone(),
             Some(Object::Reference(r)) => match self.load_object(*r) {
@@ -32,7 +26,7 @@ impl PdfDocument {
         };
 
         let mut spans = Vec::new();
-        let base_sequence = 1_000_000; // high sequence number so widget spans sort after content spans at same Y
+        let base_sequence = 1_000_000;
 
         for (idx, annot_obj) in annots_arr.iter().enumerate() {
             let annot_ref = match annot_obj {
@@ -47,7 +41,6 @@ impl PdfDocument {
                 Err(_) => continue,
             };
 
-            // Only process Widget annotations
             let subtype = match dict.get("Subtype").and_then(|s| s.as_name()) {
                 Some(s) => s.to_string(),
                 None => continue,
@@ -56,15 +49,12 @@ impl PdfDocument {
                 continue;
             }
 
-            // Check /F flags — skip invisible/hidden/noview annotations
-            // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView
             if let Some(Object::Integer(f)) = dict.get("F") {
                 if *f & (0x1 | 0x2 | 0x20) != 0 {
                     continue;
                 }
             }
 
-            // Parse /Rect [x1, y1, x2, y2] → Rect { x, y, width, height }
             let rect = match dict.get("Rect") {
                 Some(Object::Array(arr)) if arr.len() == 4 => {
                     let mut coords = [0.0f32; 4];
@@ -88,7 +78,7 @@ impl PdfDocument {
                     let h = (coords[3] - coords[1]).abs();
                     if w < 0.1 || h < 0.1 {
                         continue;
-                    } // skip zero-area rects
+                    }
                     Rect::new(x, y, w, h)
                 }
                 Some(Object::Reference(r)) => match self.load_object(*r) {
@@ -122,14 +112,12 @@ impl PdfDocument {
                 _ => continue,
             };
 
-            // Get field type via /FT (with parent-chain inheritance)
             let ft = dict
                 .get("FT")
                 .and_then(|o| o.as_name())
                 .map(|s| s.to_string())
                 .or_else(|| self.resolve_inherited_ft(&dict));
 
-            // Get field flags /Ff (with parent-chain inheritance)
             let ff = dict
                 .get("Ff")
                 .and_then(|o| match o {
@@ -139,57 +127,29 @@ impl PdfDocument {
                 .or_else(|| self.resolve_inherited_ff(&dict));
             let ff = ff.unwrap_or(0);
 
-            // Determine display text based on field type
             let display_text = match ft.as_deref() {
                 Some("Tx") => {
-                    // Text field: use /V string value
                     if ff & field_flags::PASSWORD != 0 {
-                        // Password field: render as asterisks
                         Some("********".to_string())
                     } else {
                         let value = Self::parse_string_value_static(dict.get("V"))
                             .or_else(|| self.resolve_inherited_field_value(&dict));
                         match value {
-                            Some(v) if !v.trim().is_empty() => {
-                                // Bound the value to the widget's visual
-                                // capacity. Multi-line text-area fields
-                                // can hold scrollable content far larger
-                                // than the bbox visually renders; per
-                                // spec §12.7.4.3 `/V` is the field's
-                                // data, but `extract_text` semantics
-                                // target what would be visible on the
-                                // page. Truncate keeps the rendered
-                                // portion and drops the overflow.
-                                Some(Self::truncate_to_widget_capacity(
-                                    v.trim().to_string(),
-                                    &rect,
-                                ))
-                            }
-                            _ => {
-                                // Fallback: try AP stream text. Truncate
-                                // to bbox capacity — some PDFs reuse a
-                                // single Form XObject for many widgets'
-                                // `/AP /N`, pointing every widget's
-                                // appearance at the page-background
-                                // content; without the cap each widget
-                                // would extract that content once.
-                                self.extract_text_from_ap_stream(&dict).and_then(|t| {
-                                    let t = t.trim().to_string();
-                                    if t.is_empty() {
-                                        return None;
-                                    }
-                                    Some(Self::truncate_to_widget_capacity(t, &rect))
-                                })
-                            }
+                            Some(v) if !v.trim().is_empty() => Some(
+                                Self::truncate_to_widget_capacity(v.trim().to_string(), &rect),
+                            ),
+                            _ => self.extract_text_from_ap_stream(&dict).and_then(|t| {
+                                let t = t.trim().to_string();
+                                if t.is_empty() {
+                                    return None;
+                                }
+                                Some(Self::truncate_to_widget_capacity(t, &rect))
+                            }),
                         }
                     }
                 }
                 Some("Btn") => {
                     if ff & field_flags::PUSH_BUTTON != 0 {
-                        // Push button: caption is in /MK /CA per PDF Spec
-                        // ISO 32000-1:2008 §12.5.6.19 (Appearance Characteristics
-                        // Dictionary). Extracting it lets screen readers
-                        // text-extraction consumers see the button label.
                         dict.get("MK")
                             .and_then(|mk| mk.as_dict())
                             .and_then(|mk| Self::parse_string_value_static(mk.get("CA")))
@@ -202,7 +162,6 @@ impl PdfDocument {
                                 }
                             })
                     } else {
-                        // Checkbox or radio button
                         let value = Self::parse_string_value_static(dict.get("V"))
                             .or_else(|| self.resolve_inherited_field_value(&dict));
                         let is_checked = match &value {
@@ -213,24 +172,16 @@ impl PdfDocument {
                             None => false,
                         };
                         if is_checked {
-                            // A checked box is meaningful state worth surfacing.
                             Some("[x]".to_string())
                         } else {
-                            // An UNCHECKED box carries no text. Emitting "[ ]"
-                            // here injected noise that pdftotext/PyMuPDF never
-                            // produce — the dominant cause of pdf_oxide being
-                            // the sole outlier on AcroForm-heavy PDFs in the
-                            // cross-corpus sweep (CORPUS-1). Emit nothing.
                             None
                         }
                     }
                 }
                 Some("Ch") => {
-                    // Choice field: use /V selected value
                     let value = dict.get("V");
                     match value {
                         Some(Object::Array(arr)) => {
-                            // Multiple selections: join with ", "
                             let items: Vec<String> = arr
                                 .iter()
                                 .filter_map(|item| Self::parse_string_value_static(Some(item)))
@@ -253,43 +204,27 @@ impl PdfDocument {
                             }),
                     }
                 }
-                Some("Sig") => {
-                    // Signature field: skip (no user-visible text)
-                    None
-                }
-                _ => {
-                    // Unknown field type: try /V as text
-                    Self::parse_string_value_static(dict.get("V"))
-                        .or_else(|| self.resolve_inherited_field_value(&dict))
-                        .and_then(|v| {
-                            let t = v.trim().to_string();
-                            if t.is_empty() {
-                                None
-                            } else {
-                                Some(t)
-                            }
-                        })
-                }
+                Some("Sig") => None,
+                _ => Self::parse_string_value_static(dict.get("V"))
+                    .or_else(|| self.resolve_inherited_field_value(&dict))
+                    .and_then(|v| {
+                        let t = v.trim().to_string();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t)
+                        }
+                    }),
             };
 
             let text = match display_text {
                 Some(t) if !t.is_empty() => t,
-                _ => {
-                    // CORPUS-5: a widget with no extractable /V value (notably a
-                    // signature field, /FT /Sig) often carries its VISIBLE text
-                    // in the /AP/N appearance stream (e.g. "Firmato
-                    // elettronicamente da ..."). pdftotext / PyMuPDF surface it;
-                    // fall back to the appearance stream so it isn't dropped.
-                    // Fields that DO yield a /V value take the arm above, so this
-                    // never double-extracts.
-                    match self.extract_text_from_ap_stream(&dict) {
-                        Some(ap) if !ap.trim().is_empty() => ap.trim().to_string(),
-                        _ => continue,
-                    }
-                }
+                _ => match self.extract_text_from_ap_stream(&dict) {
+                    Some(ap) if !ap.trim().is_empty() => ap.trim().to_string(),
+                    _ => continue,
+                },
             };
 
-            // Parse font size from /DA string
             let font_size = {
                 let da = dict
                     .get("DA")
@@ -303,16 +238,12 @@ impl PdfDocument {
                     Some(da_str) => {
                         let size = Self::parse_font_size_from_da(&da_str);
                         if size <= 0.0 {
-                            // Auto-size: estimate from rect height
                             (rect.height * 0.7).clamp(6.0, 24.0)
                         } else {
                             size
                         }
                     }
-                    None => {
-                        // No DA at all: estimate from rect height
-                        (rect.height * 0.7).clamp(6.0, 24.0)
-                    }
+                    None => (rect.height * 0.7).clamp(6.0, 24.0),
                 }
             };
 
@@ -353,12 +284,6 @@ impl PdfDocument {
         spans
     }
 
-    /// Build TextSpan objects from the /Contents field of content-bearing annotations.
-    ///
-    /// Sticky note (/Subtype/Text), FreeText, Stamp, and markup annotations carry
-    /// human-readable text in their /Contents field. Widget annotations are already
-    /// handled by `extract_widget_spans`; Popup annotations hold no independent
-    /// content (their text belongs to the parent annotation).
     pub(super) fn annotation_content_spans(&self, page_index: usize) -> Vec<TextSpan> {
         use crate::geometry::Rect;
 
@@ -381,7 +306,7 @@ impl PdfDocument {
         };
 
         let mut spans: Vec<TextSpan> = Vec::new();
-        let base_sequence = 2_000_000usize; // sort after widget spans
+        let base_sequence = 2_000_000usize;
 
         for (idx, annot_obj) in annots_arr.iter().enumerate() {
             let annot_ref = match annot_obj {
@@ -402,24 +327,16 @@ impl PdfDocument {
             };
             let subtype_lc = subtype.to_ascii_lowercase();
 
-            // Skip Widget (handled by extract_widget_spans) and Popup (no independent content).
             if subtype_lc == "widget" || subtype_lc == "popup" {
                 continue;
             }
 
-            // Skip invisible / hidden / NoView annotations.
             if let Some(Object::Integer(f)) = dict.get("F") {
                 if *f & (0x1 | 0x2 | 0x20) != 0 {
                     continue;
                 }
             }
 
-            // Only FreeText and Stamp have /Contents representing visible page text.
-            // Text (sticky-note) /Contents is reviewer comment text shown in a pop-up
-            // window, not rendered on the page — exclude it to avoid injecting popup
-            // notes into the body text stream.
-            // For FreeText/Stamp: try /Contents first; fall back to AP stream so that
-            // Stamp annotations with empty /Contents but a rendered AP stream are included.
             let is_visible = matches!(subtype_lc.as_str(), "freetext" | "stamp");
             if !is_visible {
                 continue;
@@ -446,8 +363,6 @@ impl PdfDocument {
                 }
             };
 
-            // Use /Rect as the annotation's bounding box.
-            // /Rect may be a direct array or an indirect reference to an array.
             let rect_obj = match dict.get("Rect") {
                 Some(Object::Reference(r)) => match self.load_object(*r) {
                     Ok(o) => o,
@@ -524,7 +439,6 @@ impl PdfDocument {
         spans
     }
 
-    /// Walk /Parent chain to find inherited /Ff (field flags) value.
     pub(super) fn resolve_inherited_ff(
         &self,
         dict: &std::collections::HashMap<String, Object>,
@@ -558,12 +472,10 @@ impl PdfDocument {
         None
     }
 
-    /// Walk /Parent chain (and AcroForm) to find inherited /DA (Default Appearance) string.
     pub(super) fn resolve_inherited_da(
         &self,
         dict: &std::collections::HashMap<String, Object>,
     ) -> Option<String> {
-        // First check parent chain
         let mut parent_ref = match dict.get("Parent") {
             Some(Object::Reference(r)) => Some(*r),
             _ => None,
@@ -591,7 +503,6 @@ impl PdfDocument {
             }
         }
 
-        // Fall back to AcroForm-level /DA
         if let Some(trailer_dict) = self.trailer.as_dict() {
             if let Some(root_ref) = trailer_dict.get("Root").and_then(|o| o.as_reference()) {
                 if let Ok(root_obj) = self.load_object(root_ref) {

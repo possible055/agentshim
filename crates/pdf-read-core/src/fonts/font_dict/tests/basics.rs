@@ -2,8 +2,6 @@ use super::*;
 
 #[test]
 fn cipher_discriminator_flags_disagreeing_builtin_encoding() {
-    // A subset cipher: ASCII-letter codes resolve to unrelated glyphs, so
-    // they disagree with WinAnsi on every overlapping code (0/N agree).
     let cipher: HashMap<u8, char> = [(b'A', 'ñ'), (b'B', 'k'), (b'C', 'º'), (b'D', 'p')]
         .into_iter()
         .collect();
@@ -15,8 +13,6 @@ fn cipher_discriminator_flags_disagreeing_builtin_encoding() {
 
 #[test]
 fn cipher_discriminator_keeps_mostly_agreeing_builtin_encoding() {
-    // A real text encoding: agrees with the named base on most codes (a
-    // single non-standard slot is not enough to look like a cipher).
     let real: HashMap<u8, char> = [(b'A', 'A'), (b'B', 'B'), (b'C', 'C'), (0xCA, ' ')]
         .into_iter()
         .collect();
@@ -28,8 +24,6 @@ fn cipher_discriminator_keeps_mostly_agreeing_builtin_encoding() {
 
 #[test]
 fn cipher_discriminator_no_overlap_is_not_a_cipher() {
-    // No codes overlap the named base's mapped range → no evidence → not a
-    // cipher (preserve the prior overlay behaviour).
     let empty: HashMap<u8, char> = HashMap::new();
     assert!(!builtin_encoding_looks_like_cipher(
         &empty,
@@ -241,8 +235,7 @@ fn test_font_info_is_italic() {
 
 #[test]
 fn test_char_to_unicode_with_tounicode() {
-    // Create a simple CMap with one custom mapping
-    let cmap_data = b"beginbfchar\n<0041> <0058>\nendbfchar"; // Map 0x41 to 'X'
+    let cmap_data = b"beginbfchar\n<0041> <0058>\nendbfchar";
 
     let font = FontInfo {
         base_font: "CustomFont".to_string(),
@@ -286,9 +279,7 @@ fn test_char_to_unicode_with_tounicode() {
         cjk_substitution: None,
     };
 
-    // Should use ToUnicode mapping (priority)
     assert_eq!(font.char_to_unicode(0x41), Some("X".to_string()));
-    // Should fall back to standard encoding
     assert_eq!(font.char_to_unicode(0x42), Some("B".to_string()));
 }
 
@@ -342,7 +333,6 @@ fn test_char_to_unicode_standard_encoding() {
 
 #[test]
 fn test_char_to_unicode_identity() {
-    // Test Type0 font WITHOUT ToUnicode - should return U+FFFD per PDF Spec 9.10.2
     let font_type0 = FontInfo {
         base_font: "CIDFont".to_string(),
         subtype: "Type0".to_string(),
@@ -385,14 +375,12 @@ fn test_char_to_unicode_identity() {
         cjk_substitution: None,
     };
 
-    // Type0 without ToUnicode should use CID-as-Unicode fallback
     assert_eq!(font_type0.char_to_unicode(0x41), Some("A".to_string()));
     assert_eq!(
         font_type0.char_to_unicode(0x263A),
         Some("\u{263A}".to_string())
     );
 
-    // Test Type1 font WITH Identity encoding - should work correctly
     let font_type1 = FontInfo {
         base_font: "TimesRoman".to_string(),
         subtype: "Type1".to_string(),
@@ -435,64 +423,54 @@ fn test_char_to_unicode_identity() {
         cjk_substitution: None,
     };
 
-    // Simple fonts (Type1) CAN use Identity encoding for valid Unicode codes
     assert_eq!(font_type1.char_to_unicode(0x41), Some("A".to_string()));
     assert_eq!(font_type1.char_to_unicode(0x263A), Some("☺".to_string()));
 }
 
 #[test]
 fn test_lookup_predefined_cmap_adobe_gb1() {
-    // Test Adobe-GB1 (Simplified Chinese) CMap lookup
     let cid_system_info = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "GB1".to_string(),
         supplement: 2,
     });
 
-    // Test ASCII from CID (CID 34 -> 'A')
     assert_eq!(
         lookup_predefined_cmap("UniGB-UCS2-H", &cid_system_info, 34),
         Some(0x41)
     );
 
-    // Test known CJK mapping (CID 4559 -> U+4E2D "中")
     assert_eq!(
         lookup_predefined_cmap("UniGB-UCS2-H", &cid_system_info, 4559),
         Some(0x4E2D)
     );
 
-    // Test unknown CID
     assert_eq!(
         lookup_predefined_cmap("UniGB-UCS2-H", &cid_system_info, 50000),
         None
     );
 
-    // Test without CIDSystemInfo (should return None)
     assert_eq!(lookup_predefined_cmap("UniGB-UCS2-H", &None, 34), None);
 }
 
 #[test]
 fn test_lookup_predefined_cmap_adobe_japan1() {
-    // Test Adobe-Japan1 (Japanese) CMap lookup
     let cid_system_info = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "Japan1".to_string(),
         supplement: 4,
     });
 
-    // Test ASCII from CID (CID 34 -> 'A')
     assert_eq!(
         lookup_predefined_cmap("UniJIS-UCS2-H", &cid_system_info, 34),
         Some(0x41)
     );
 
-    // Test Hiragana from CID (CID 843 -> あ U+3042)
     assert_eq!(
         lookup_predefined_cmap("UniJIS-UCS2-H", &cid_system_info, 843),
         Some(0x3042)
     );
 
-    // Test unknown CID
     assert_eq!(
         lookup_predefined_cmap("UniJIS-UCS2-H", &cid_system_info, 50000),
         None
@@ -501,20 +479,17 @@ fn test_lookup_predefined_cmap_adobe_japan1() {
 
 #[test]
 fn test_lookup_predefined_cmap_adobe_cns1() {
-    // Test Adobe-CNS1 (Traditional Chinese) CMap lookup
     let cid_system_info = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "CNS1".to_string(),
         supplement: 3,
     });
 
-    // Test ASCII from CID (CID 34 -> 'A')
     assert_eq!(
         lookup_predefined_cmap("UniCNS-UCS2-H", &cid_system_info, 34),
         Some(0x41)
     );
 
-    // Test CJK from CID (CID 595 -> 一 U+4E00)
     assert_eq!(
         lookup_predefined_cmap("UniCNS-UCS2-H", &cid_system_info, 595),
         Some(0x4E00)
@@ -523,20 +498,17 @@ fn test_lookup_predefined_cmap_adobe_cns1() {
 
 #[test]
 fn test_lookup_predefined_cmap_adobe_korea1() {
-    // Test Adobe-Korea1 (Korean) CMap lookup
     let cid_system_info = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "Korea1".to_string(),
         supplement: 1,
     });
 
-    // Test ASCII from CID (CID 34 -> 'A')
     assert_eq!(
         lookup_predefined_cmap("UniKS-UCS2-H", &cid_system_info, 34),
         Some(0x41)
     );
 
-    // Test Hangul from CID (CID 1086 -> 가 U+AC00)
     assert_eq!(
         lookup_predefined_cmap("UniKS-UCS2-H", &cid_system_info, 1086),
         Some(0xAC00)
@@ -545,9 +517,6 @@ fn test_lookup_predefined_cmap_adobe_korea1() {
 
 #[test]
 fn test_lookup_predefined_cmap_adobe_arabic_persian() {
-    // Adobe-Arabic-1 / Adobe-Persian-1 CIDFonts without /ToUnicode (Nazanin,
-    // Yagut, Mitra, Lotus): §9.10.3 step-3 identity fallback over the Arabic
-    // block; without it these decode as Latin-Extended-B garbage.
     let arabic = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "Arabic".to_string(),
@@ -559,7 +528,6 @@ fn test_lookup_predefined_cmap_adobe_arabic_persian() {
         supplement: 0,
     });
 
-    // CID 0x0627 = ا (ARABIC LETTER ALEF), 0x0641 = ف (ARABIC LETTER FEH).
     assert_eq!(
         lookup_predefined_cmap("Identity-H", &arabic, 0x0627),
         Some(0x0627)
@@ -572,14 +540,12 @@ fn test_lookup_predefined_cmap_adobe_arabic_persian() {
 
 #[test]
 fn test_lookup_predefined_cmap_wrong_ordering() {
-    // Test that lookup fails if CIDSystemInfo ordering doesn't match
     let cid_system_info_wrong = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "WrongOrdering".to_string(),
         supplement: 1,
     });
 
-    // Should return None because ordering doesn't match
     assert_eq!(
         lookup_predefined_cmap("UniGB-UCS2-H", &cid_system_info_wrong, 34),
         None
@@ -658,7 +624,6 @@ fn test_glyph_name_to_unicode_punctuation() {
     assert_eq!(glyph_name_to_unicode("quotesingle"), Some('\''));
     assert_eq!(glyph_name_to_unicode("grave"), Some('`'));
     assert_eq!(glyph_name_to_unicode("hyphen"), Some('-'));
-    // Official AGL: "minus" maps to U+2212 (MINUS SIGN), not U+002D (HYPHEN-MINUS)
     assert_eq!(glyph_name_to_unicode("minus"), Some('−'));
 }
 
@@ -676,9 +641,8 @@ fn test_glyph_name_to_unicode_special() {
 fn test_glyph_name_to_unicode_quotes() {
     assert_eq!(glyph_name_to_unicode("quotesinglbase"), Some('‚'));
     assert_eq!(glyph_name_to_unicode("quotedblbase"), Some('„'));
-    // Official AGL uses proper curly quotes, not straight quotes
-    assert_eq!(glyph_name_to_unicode("quotedblleft"), Some('\u{201C}')); // LEFT DOUBLE QUOTATION MARK
-    assert_eq!(glyph_name_to_unicode("quotedblright"), Some('\u{201D}')); // RIGHT DOUBLE QUOTATION MARK
+    assert_eq!(glyph_name_to_unicode("quotedblleft"), Some('\u{201C}'));
+    assert_eq!(glyph_name_to_unicode("quotedblright"), Some('\u{201D}'));
     assert_eq!(glyph_name_to_unicode("quoteleft"), Some('\u{2018}'));
     assert_eq!(glyph_name_to_unicode("quoteright"), Some('\u{2019}'));
 }
@@ -708,14 +672,12 @@ fn test_glyph_name_to_unicode_ligatures() {
 
 #[test]
 fn test_glyph_name_to_unicode_uni_xxxx() {
-    // Test uni format (4 hex digits)
     assert_eq!(glyph_name_to_unicode("uni0041"), Some('A'));
     assert_eq!(glyph_name_to_unicode("uni2022"), Some('•'));
 }
 
 #[test]
 fn test_glyph_name_to_unicode_u_xxxx() {
-    // Test u format (variable hex digits)
     assert_eq!(glyph_name_to_unicode("u0041"), Some('A'));
     assert_eq!(glyph_name_to_unicode("u2022"), Some('•'));
 }

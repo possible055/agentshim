@@ -359,9 +359,6 @@ fn serial_and_parallel_candidate_traversal_are_equivalent() {
     assert_eq!(sorted_result_lines(&parallel), sorted_result_lines(&serial));
 }
 
-/// Production traversal prunes grep candidates to the glob's literal prefix, so a
-/// glob with a literal prefix and an equivalent glob without one must search the same
-/// candidates and produce the same output; neither may leak files the glob excludes.
 #[test]
 fn literal_prefix_glob_matches_full_traversal_candidates() {
     let (fixture, root) = fixture();

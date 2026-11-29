@@ -1,34 +1,26 @@
-//! Observation counters for the expandable data paths.
-//!
-//! These only observe; [`crate::budget`] enforces. The record points sit at the sites
-//! already proven to see every allocation, which is where the budget checks attach.
-
 #![warn(dead_code)]
 #![warn(clippy::all)]
 
 use std::cell::Cell;
 
-/// Counters accumulated on one thread between [`measure`] boundaries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PdfReadMetrics {
-    /// Total bytes produced by every stream decoder invocation.
     pub decoded_stream_bytes: u64,
-    /// Largest single decoder output.
+
     pub peak_decoded_stream_bytes: u64,
-    /// Number of decoder invocations.
+
     pub decoded_streams: u64,
-    /// High-water mark of the estimated live object cache.
+
     pub peak_object_cache_bytes: u64,
-    /// Objects admitted to the object cache.
+
     pub cached_objects: u64,
-    /// Operators produced by content stream parsing.
+
     pub content_operators: u64,
-    /// Width multiplied by height for every rasterised surface.
+
     pub render_pixels: u64,
-    /// Encoded PNG bytes produced by rendering.
+
     pub png_bytes: u64,
-    /// System font database loads. Process-wide and lazy, so the count is zero on every
-    /// call that never rasterises — including the first one.
+
     pub font_database_loads: u64,
 }
 
@@ -50,11 +42,6 @@ thread_local! {
     static CURRENT: Cell<PdfReadMetrics> = const { Cell::new(PdfReadMetrics::ZERO) };
 }
 
-/// Run `body` with fresh counters and return its value alongside what it consumed.
-///
-/// Nesting is supported: the outer scope's counters are restored afterwards. A panic
-/// inside `body` leaves the thread's counters zeroed rather than restored, which is
-/// acceptable because nothing routes control flow on them.
 pub fn measure<T>(body: impl FnOnce() -> T) -> (T, PdfReadMetrics) {
     let outer = CURRENT.with(|current| current.replace(PdfReadMetrics::ZERO));
     let value = body();
@@ -62,7 +49,6 @@ pub fn measure<T>(body: impl FnOnce() -> T) -> (T, PdfReadMetrics) {
     (value, inner)
 }
 
-/// Counters accumulated on this thread since the enclosing [`measure`] began.
 #[must_use]
 pub fn current() -> PdfReadMetrics {
     CURRENT.with(Cell::get)

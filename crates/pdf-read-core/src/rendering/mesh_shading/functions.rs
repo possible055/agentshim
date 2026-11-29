@@ -1,21 +1,11 @@
 use super::*;
 
-// ===========================================================================
-// PDF function evaluation (Types 0, 2, 3, 4) — used by `/Function`-driven
-// mesh colours and by Type 1 function-based shadings.
-// ===========================================================================
-
-/// Evaluate a PDF function object against `inputs`, returning the output
-/// components. Supports an array of 1-output functions plus function types
-/// 0 (sampled), 2 (exponential), 3 (stitching) and 4 (PostScript). Returns
-/// `None` for unsupported shapes so callers fall back to the raw inputs.
 pub(super) fn eval_pdf_function(
     func: &Object,
     doc: &PdfDocument,
     inputs: &[f32],
 ) -> Option<Vec<f32>> {
     if let Object::Array(arr) = func {
-        // An array of n single-output functions, one per colour component.
         let mut out = Vec::with_capacity(arr.len());
         for f in arr {
             let resolved = doc.resolve_object(f).ok()?;
@@ -36,7 +26,6 @@ pub(super) fn eval_pdf_function(
     }
 }
 
-/// Type 2 exponential interpolation: `f(x) = C0 + x^N (C1 - C0)`.
 pub(super) fn eval_type2(dict: &HashMap<String, Object>, inputs: &[f32]) -> Option<Vec<f32>> {
     let x = *inputs.first()?;
     let c0 = dict
@@ -63,8 +52,6 @@ pub(super) fn eval_type2(dict: &HashMap<String, Object>, inputs: &[f32]) -> Opti
     )
 }
 
-/// Type 3 stitching: select the sub-function whose sub-domain contains the
-/// input, remap the input through `/Encode`, and evaluate it.
 fn eval_type3(
     dict: &HashMap<String, Object>,
     doc: &PdfDocument,
@@ -89,13 +76,11 @@ fn eval_type3(
         .unwrap_or_default();
 
     let xc = x.clamp(d0.min(d1), d0.max(d1));
-    // Find the sub-function index `k`.
     let mut k = 0usize;
     while k < bounds.len() && xc >= bounds[k] {
         k += 1;
     }
     k = k.min(funcs.len() - 1);
-    // Sub-domain [lo, hi) for segment k.
     let lo = if k == 0 { d0 } else { bounds[k - 1] };
     let hi = if k < bounds.len() { bounds[k] } else { d1 };
     let (e0, e1) = (
@@ -111,7 +96,6 @@ fn eval_type3(
     eval_pdf_function(&sub, doc, &[xe])
 }
 
-/// Type 4 PostScript calculator function.
 fn eval_type4(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> Option<Vec<f32>> {
     let bytes = func.decode_stream_data().ok()?;
     let domain = pairs(dict.get("Domain"));
@@ -121,10 +105,6 @@ fn eval_type4(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
     Some(out.into_iter().map(|v| v as f32).collect())
 }
 
-/// Type 0 sampled function with multilinear interpolation. Supports up to 2
-/// input dimensions (enough for Type 1 shadings and 1-D `/Function` mesh
-/// colours). Bounded sample reads; returns `None` for out-of-support
-/// shapes.
 fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> Option<Vec<f32>> {
     let bytes = func.decode_stream_data().ok()?;
     let domain = pairs(dict.get("Domain"));
@@ -149,7 +129,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
         .and_then(|o| o.as_array())
         .map(|a| a.iter().map(num).collect())
         .unwrap_or_else(|| {
-            // Default Encode: [0 (Size_i - 1)] per input dimension.
             size.iter()
                 .flat_map(|&s| [0.0, (s.saturating_sub(1)) as f32])
                 .collect()
@@ -164,7 +143,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
         })
         .unwrap_or_else(|| range.iter().map(|r| (r[0] as f32, r[1] as f32)).collect());
 
-    // Encode each input to a continuous grid coordinate in [0, Size_i - 1].
     let mut e = [0.0f32; 2];
     for i in 0..m {
         let (d0, d1) = (domain[i][0] as f32, domain[i][1] as f32);
@@ -194,7 +172,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
         ((1u64 << bps) - 1) as f64
     };
 
-    // Fetch one output-sample vector at integer grid coordinates.
     let sample = |coord: &[usize; 2]| -> Vec<f32> {
         let mut flat = 0usize;
         let mut stride = 1usize;
@@ -211,7 +188,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
             .collect()
     };
 
-    // Multilinear interpolation over the 2^m surrounding grid corners.
     let corners = 1usize << m;
     let mut acc = vec![0.0f32; n];
     for c in 0..corners {
@@ -238,7 +214,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
         }
     }
 
-    // Map normalised samples through /Decode.
     Some(
         acc.iter()
             .enumerate()
@@ -250,8 +225,6 @@ fn eval_type0(func: &Object, dict: &HashMap<String, Object>, inputs: &[f32]) -> 
     )
 }
 
-/// Read `nbits` (≤32) MSB-first from an arbitrary bit offset. Returns
-/// `None` when the range exceeds the buffer.
 fn read_bits_at(bytes: &[u8], bit_off: usize, nbits: u32) -> Option<u32> {
     let nbits = nbits as usize;
     if nbits == 0 {
@@ -270,11 +243,6 @@ fn read_bits_at(bytes: &[u8], bit_off: usize, nbits: u32) -> Option<u32> {
     Some(value)
 }
 
-// ===========================================================================
-// Small numeric helpers.
-// ===========================================================================
-
-/// Numeric coercion for `Object` (Integer or Real → f32; else 0).
 pub(super) fn num(o: &Object) -> f32 {
     o.as_real()
         .map(|v| v as f32)
@@ -282,7 +250,6 @@ pub(super) fn num(o: &Object) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Flatten a `[min max min max ...]` array object into `[[min, max], ...]`.
 pub(super) fn pairs(o: Option<&Object>) -> Vec<[f64; 2]> {
     o.and_then(|o| o.as_array())
         .map(|a| {

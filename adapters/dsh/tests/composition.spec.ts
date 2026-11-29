@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { chmod, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -35,12 +36,8 @@ import {
   waitForBackgroundOutput,
   waitForJobTerminal,
 } from './helpers/composition.ts'
-import { sleep, waitForCondition } from './helpers/wait.ts'
+import { waitForCondition } from './helpers/wait.ts'
 
-// Composition tests that drive the native engine: tool execution, background job
-// registration and teardown, sandbox confinement, attachment delivery, and
-// cancellation. Assembly-only coverage lives in assembly.spec.ts; both files share
-// the staged-addon harness in helpers/composition.ts.
 
 const samplePdf = fileURLToPath(new URL('./fixtures/sample.pdf', import.meta.url))
 
@@ -204,8 +201,6 @@ describe('DSH native contracts', () => {
     expect(snapshot.detail).toContain('timed_out')
     const marker = join(root, 'timeout-marker.txt')
     const first = (await readFile(marker)).length
-    // The timed-out tree must stop writing: observe the marker instead of
-    // trusting a fixed 150 ms settle pause.
     await waitForCondition(async () => (await readFile(marker)).length === first, 5_000, 'the timed-out tree to stop writing')
   })
 
@@ -682,11 +677,9 @@ describe('DSH native contracts', () => {
     const ctx = await mountComposition(root, { env: { FIXTURE_REPORT: '', FIXTURE_BOOT_FILE: '' } })
     const { agent } = await mintStandardAgent(ctx, 'cancel', root)
     const controller = new AbortController()
-    const pending = executeTool(ctx, agent, 'bash', { command: 'sleep 8', description: 'Run slow command' }, { signal: controller.signal })
-    // The abort has to land once the call is in flight; "in flight" has no
-    // observable event from outside the tool registry.
-    // sleep-allow: mid-call abort trigger
-    setTimeout(() => controller.abort(), 100)
+    const pending = executeTool(ctx, agent, 'bash', { command: 'printf started > started.txt; sleep 8', description: 'Run slow command' }, { signal: controller.signal })
+    await waitForCondition(() => existsSync(join(root, 'started.txt')), 5_000, 'the foreground command to start')
+    controller.abort()
     const result = await pending
     expect(result.isError).toBe(true)
     expect(result.error?.info).toMatchObject({ name: 'AbortError', code: TOOL_ABORTED })
@@ -718,11 +711,8 @@ describe('DSH native contracts', () => {
       },
     })
     const { agent } = await mintStandardAgent(ctx, 'unload-call', root)
-    const pending = executeTool(ctx, agent, 'bash', { command: 'sleep 8', description: 'Run slow command' })
-    // The dispose has to race an in-flight call; "the call started" has no
-    // observable event from outside.
-    // sleep-allow: in-flight setup before teardown
-    await sleep(100)
+    const pending = executeTool(ctx, agent, 'bash', { command: 'printf started > started.txt; sleep 8', description: 'Run slow command' })
+    await waitForCondition(() => existsSync(join(root, 'started.txt')), 5_000, 'the foreground command to start')
     const fiber = pluginFibers.at(-1)
     expect(fiber).toBeDefined()
     await fiber!.dispose()
@@ -763,7 +753,6 @@ describe('DSH native contracts', () => {
     expect(fallbackMap.get('tool:bash_status')).toBe(1605)
     expect(pwshSectionOrder(fallbackCtx)).toBe(1010)
 
-    // Dynamic getSectionOrder resolution
     const mockCtx = {
       get: () => ({
         getSectionOrder: (key: string) => {

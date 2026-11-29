@@ -303,8 +303,6 @@ mod tests {
         fs::write(fixture.path().join("ignored/hidden.rs"), "ignored").expect("ignored");
         let root = access(fixture.path());
         let cancellation = CancellationToken::new();
-        // A budget wide enough for the whole result set keeps every match on one
-        // page, so the comparison sees each mode's full ordering.
         let wide_budget = crate::output::TestCallBudget {
             page_bytes: 2 * 1024 * 1024,
             wire_bytes: 2 * 1024 * 1024,
@@ -348,9 +346,6 @@ mod tests {
         }
     }
 
-    /// Production traversal prunes to the pattern's literal prefix, so a fully literal
-    /// pattern, a partially literal one, and a pattern without any literal prefix must
-    /// all produce the same result set on a fixture where they match the same files.
     #[test]
     fn literal_prefix_patterns_match_full_traversal_results() {
         let fixture = tempfile::tempdir().expect("fixture");
@@ -364,9 +359,6 @@ mod tests {
         fs::write(fixture.path().join("other/c.rs"), "source").expect("c");
         let root = access(fixture.path());
         let cancellation = CancellationToken::new();
-        // The three patterns differ in how far they let the traversal prune, but in
-        // this fixture they all select only src/deep/a.rs. Pruning must not change the
-        // ancestor gitignore policy or leak pruned subtrees into the result set.
         let mut expected = None;
         for traversal in [GlobTraversal::Serial, GlobTraversal::ParallelBatched] {
             for pattern in ["src/deep/*.rs", "src/*ep/*.rs", "**/deep/*.rs"] {
@@ -387,8 +379,6 @@ mod tests {
                 assert!(!output.contains("ignored.rs"), "pattern={pattern}");
             }
         }
-        // A prefix naming a nonexistent directory yields the same empty result the
-        // full traversal would, with no new error surface.
         let mut expected_missing = None;
         for pattern in ["src/missing/*.rs", "**/missing/*.rs"] {
             let output = execute_with_traversal(

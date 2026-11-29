@@ -106,7 +106,7 @@ fn mixed_workload_resource_soak() {
             "outcomes": outcomes,
         }));
         samples.push(sample.resources);
-        wait_for_next_burst_epoch(iteration, iterations);
+        wait_for_next_burst_epoch(iteration, iterations, std::slice::from_mut(&mut session));
     }
 
     let server_exit_status = session.close();
@@ -204,8 +204,6 @@ fn detached_job_status_retention_and_termination_soak() {
             .is_empty(),
         "controlled descendants survived the 16-owner termination"
     );
-    // Event-driven settle: wait until every terminated tree's handles have drained
-    // instead of assuming 2.1 s is always enough.
     poll_until_within(
         Duration::from_secs(10),
         "terminated trees to drain their handles",
@@ -220,8 +218,6 @@ fn detached_job_status_retention_and_termination_soak() {
     let mut samples = Vec::with_capacity(iterations);
     let mut ids = VecDeque::with_capacity(iterations);
     for iteration in 0..iterations {
-        // The previous churn job reported completion, but its pipes and handles drain
-        // asynchronously; wait for the observable signal instead of a fixed pause.
         poll_until_within(
             Duration::from_secs(5),
             "the previous churn tree to drain",

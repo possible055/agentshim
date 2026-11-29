@@ -3,11 +3,11 @@ from typing import Any
 
 
 class UnsupportedError(RuntimeError):
-    """The target does not implement this tool or workload."""
+    pass
 
 
 class SkipTargetError(RuntimeError):
-    """The target cannot be started for this run and should be skipped."""
+    pass
 
 
 class TargetAdapter(ABC):
@@ -17,15 +17,15 @@ class TargetAdapter(ABC):
 
     @abstractmethod
     def start(self) -> None:
-        """Starts the server/runtime process."""
+        pass
 
     @abstractmethod
     def stop(self) -> None:
-        """Gracefully stops and terminates all associated processes."""
+        pass
 
     @abstractmethod
     def get_root_pids(self) -> set[int]:
-        """Returns the root PID(s) of this target for resource tracking."""
+        pass
 
     def supports_pdf_read(self) -> bool:
         return False
@@ -52,7 +52,7 @@ class TargetAdapter(ABC):
         pages: str | None = None,
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
-        """Invokes the file read tool."""
+        pass
 
     @abstractmethod
     def invoke_grep(
@@ -66,7 +66,7 @@ class TargetAdapter(ABC):
         limit: int | None = None,
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
-        """Invokes the file search/grep tool."""
+        pass
 
     @abstractmethod
     def invoke_glob(
@@ -76,7 +76,7 @@ class TargetAdapter(ABC):
         limit: int | None = None,
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
-        """Invokes the file pattern matching/find tool."""
+        pass
 
     @abstractmethod
     def invoke_bash(
@@ -85,4 +85,4 @@ class TargetAdapter(ABC):
         timeout_ms: int | None = None,
         timeout_s: float = 60.0,
     ) -> dict[str, Any]:
-        """Invokes the shell/command execution tool."""
+        pass

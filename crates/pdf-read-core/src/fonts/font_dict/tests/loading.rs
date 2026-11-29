@@ -1,7 +1,5 @@
 use super::*;
 
-/// Build a minimal ToUnicode CMap stream that maps codes 0x0041–0x005A
-/// (hex 2-byte keys) to U+0041–U+005A (A–Z).
 fn make_tounicode_az() -> Vec<u8> {
     let stream = concat!(
         "/CIDInit /ProcSet findresource begin\n",
@@ -18,7 +16,7 @@ fn make_tounicode_az() -> Vec<u8> {
         "<0000> <FFFF>\n",
         "endcodespacerange\n",
         "26 beginbfchar\n",
-        "<0041> <0041>\n", // A
+        "<0041> <0041>\n",
         "<0042> <0042>\n",
         "<0043> <0043>\n",
         "<0044> <0044>\n",
@@ -43,7 +41,7 @@ fn make_tounicode_az() -> Vec<u8> {
         "<0057> <0057>\n",
         "<0058> <0058>\n",
         "<0059> <0059>\n",
-        "<005A> <005A>\n", // Z
+        "<005A> <005A>\n",
         "endbfchar\n",
         "endcmap\n",
         "CMapName currentdict /CMap defineresource pop\n",
@@ -53,7 +51,6 @@ fn make_tounicode_az() -> Vec<u8> {
     stream.as_bytes().to_vec()
 }
 
-/// Build a minimal ToUnicode CMap that maps code 0x0001 to U+0007 (BEL).
 fn make_tounicode_bel() -> Vec<u8> {
     let stream = concat!(
         "/CIDInit /ProcSet findresource begin\n",
@@ -70,7 +67,7 @@ fn make_tounicode_bel() -> Vec<u8> {
         "<0000> <FFFF>\n",
         "endcodespacerange\n",
         "1 beginbfchar\n",
-        "<0001> <0007>\n", // BEL control character
+        "<0001> <0007>\n",
         "endbfchar\n",
         "endcmap\n",
         "CMapName currentdict /CMap defineresource pop\n",
@@ -80,7 +77,6 @@ fn make_tounicode_bel() -> Vec<u8> {
     stream.as_bytes().to_vec()
 }
 
-/// Construct a minimal Type0 FontInfo with the given ToUnicode stream and CIDSystemInfo.
 fn make_type0_font(
     to_unicode_stream: Option<Vec<u8>>,
     encoding_name: &str,
@@ -89,10 +85,6 @@ fn make_type0_font(
     FontInfo {
         base_font: "TestType0Font".to_string(),
         subtype: "Type0".to_string(),
-        // Mirror the real parser (`parse_encoding`): a `/Identity-H` or
-        // `/Identity-V` encoding name resolves to `Encoding::Identity`, not
-        // `Encoding::Standard("Identity-H")` — production never produces the
-        // latter for an Identity name, so tests must not either (#504).
         encoding: match encoding_name {
             "Identity-H" | "Identity-V" => Encoding::Identity,
             name => Encoding::Standard(name.to_string()),
@@ -136,17 +128,6 @@ fn make_type0_font(
     }
 }
 
-/// Fix A — ToUnicode present but code not covered → U+FFFD (no Priority-3 fallback).
-///
-/// A Type0 font with Adobe-GB1 ordering, a *non-Identity* predefined-CMap
-/// encoding (`UniGB-UCS2-H` → `Encoding::Standard`), and a ToUnicode CMap
-/// covering only A–Z. The Fix-A guard is deliberately scoped to
-/// non-Identity Type0 fonts (Identity fonts map CID→Unicode directly
-/// have a valid CMap-miss fallback), so the encoding here must be a real
-/// predefined CMap — not Identity-H — for this guard to apply in
-/// production. Querying code 0x0061 (not in the ToUnicode CMap) must
-/// return U+FFFD, NOT the CJK character the Priority-3 predefined CMap
-/// lookup would otherwise produce.
 #[test]
 fn test_fix_a_tounicode_present_miss_returns_fffd_not_cjk() {
     let cid_system_info = Some(CIDSystemInfo {
@@ -156,9 +137,6 @@ fn test_fix_a_tounicode_present_miss_returns_fffd_not_cjk() {
     });
     let font = make_type0_font(Some(make_tounicode_az()), "UniGB-UCS2-H", cid_system_info);
 
-    // Code 0x0061 ('a') is NOT in the ToUnicode CMap (which only covers A–Z).
-    // The Priority-3 predefined CMap for Adobe-GB1 would map CID 97 to some
-    // Latin character. With Fix A, the function must return U+FFFD instead.
     let result = font.char_to_unicode(0x0061);
     assert_eq!(
         result,
@@ -167,21 +145,10 @@ fn test_fix_a_tounicode_present_miss_returns_fffd_not_cjk() {
              not fall through to predefined CMap"
     );
 
-    // Codes that ARE in the CMap (A–Z) must still work correctly.
     assert_eq!(font.char_to_unicode(0x0041), Some("A".to_string()));
     assert_eq!(font.char_to_unicode(0x005A), Some("Z".to_string()));
 }
 
-/// Fix A — ToUnicode absent, Priority-3 predefined CMap is triggered.
-///
-/// A Type0 font with Adobe-Japan1 ordering and NO ToUnicode CMap.
-/// Querying CID 843 must return U+3042 (あ) via the predefined CMap.
-///
-/// `Identity-H` resolves to `Encoding::Identity` (as in production);
-/// combined with a non-Identity CIDSystemInfo ordering (Japan1) and no
-/// ToUnicode CMap, the lookup routes through the predefined-CMap path
-/// (`lookup_predefined_cmap`) rather than treating the CID as a raw
-/// Unicode code point.
 #[test]
 fn test_fix_a_no_tounicode_priority3_triggered() {
     let cid_system_info = Some(CIDSystemInfo {
@@ -189,11 +156,8 @@ fn test_fix_a_no_tounicode_priority3_triggered() {
         ordering: "Japan1".to_string(),
         supplement: 4,
     });
-    // Identity-H with a non-Identity (Japan1) ordering: CIDs route through
-    // lookup_predefined_cmap, NOT treated as raw Unicode code points.
     let font = make_type0_font(None, "Identity-H", cid_system_info);
 
-    // CID 843 maps to U+3042 (あ) per the Adobe-Japan1 collection.
     let result = font.char_to_unicode(843);
     assert_eq!(
         result,
@@ -202,9 +166,6 @@ fn test_fix_a_no_tounicode_priority3_triggered() {
     );
 }
 
-/// Fix C — OOB CID guard: CID well beyond the Adobe-GB1 maximum → None.
-///
-/// lookup_predefined_cmap with an OOB CID must return None without panicking.
 #[test]
 fn test_fix_c_oob_cid_returns_none() {
     let cid_system_info = Some(CIDSystemInfo {
@@ -212,16 +173,12 @@ fn test_fix_c_oob_cid_returns_none() {
         ordering: "GB1".to_string(),
         supplement: 2,
     });
-    // CID 99_999 is far beyond CID_MAX_GB1 (30_283).
-    // The function takes u16, so we use the max u16 value (65535) which still
-    // exceeds CID_MAX_GB1.
     let result = lookup_predefined_cmap("UniGB-UCS2-H", &cid_system_info, 65535);
     assert_eq!(
         result, None,
         "OOB CID (65535 > CID_MAX_GB1 30283) must return None"
     );
 
-    // Same for Japan1.
     let cid_japan = Some(CIDSystemInfo {
         registry: "Adobe".to_string(),
         ordering: "Japan1".to_string(),
@@ -234,16 +191,10 @@ fn test_fix_c_oob_cid_returns_none() {
     );
 }
 
-/// Fix B — C0 control character filter: ToUnicode mapping to U+0007 (BEL) → U+FFFD.
-///
-/// A ToUnicode CMap that explicitly maps code 0x0001 to U+0007 (BEL).
-/// The function must return U+FFFD, not the BEL character.
 #[test]
 fn test_fix_b_control_char_filter_returns_fffd() {
     let font = make_type0_font(Some(make_tounicode_bel()), "Identity-H", None);
 
-    // Code 0x0001 maps to U+0007 (BEL) in the ToUnicode CMap.
-    // Fix B must intercept this and return U+FFFD.
     let result = font.char_to_unicode(0x0001);
     assert_eq!(
         result,
@@ -252,8 +203,6 @@ fn test_fix_b_control_char_filter_returns_fffd() {
     );
 }
 
-/// A ToUnicode CMap that maps only code 0x0041 → U+005A ('Z'); every other
-/// code is absent.
 fn make_tounicode_single_z() -> Vec<u8> {
     concat!(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n",
@@ -268,8 +217,6 @@ fn make_tounicode_single_z() -> Vec<u8> {
     .to_vec()
 }
 
-/// A structurally-valid `/ToUnicode` CMap with zero `bfchar`/`bfrange` entries:
-/// present but maps nothing. Must count as *absent*.
 fn make_tounicode_empty() -> Vec<u8> {
     concat!(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n",
@@ -283,20 +230,12 @@ fn make_tounicode_empty() -> Vec<u8> {
     .to_vec()
 }
 
-/// With a present-but-incomplete `/ToUnicode` on an Identity-H Type0 font, a
-/// drawn CID absent from it has no Unicode anywhere in the file, so it must
-/// decode to U+FFFD rather than a numeric *guess* — the CID read as a code
-/// point, or the GID via the standard glyph-name table → AGL. Both guess
-/// paths are exercised: 0x0100 (CID-as-char) and 0x003A (gid 0x3A = "colon");
-/// `cid_to_gid_map` is set so the gid→glyph-name path is actually reachable.
 #[test]
 fn test_type0_tounicode_gap_returns_fffd_not_guess() {
     let mut font = make_type0_font(Some(make_tounicode_single_z()), "Identity-H", None);
     font.cid_to_gid_map = Some(CIDToGIDMap::Identity);
 
-    // Mapped code decodes via ToUnicode (proves the CMap is authoritative).
     assert_eq!(font.char_to_unicode(0x0041), Some("Z".to_string()));
-    // Uncovered CIDs are unmapped, not guessed.
     assert_eq!(
         font.char_to_unicode(0x0100),
         Some("\u{FFFD}".to_string()),
@@ -309,8 +248,6 @@ fn test_type0_tounicode_gap_returns_fffd_not_guess() {
     );
 }
 
-/// Without a `/ToUnicode`, the CID-as-Unicode heuristic still applies — many
-/// generators assign CID == Unicode — so this path must not regress to U+FFFD.
 #[test]
 fn test_type0_no_tounicode_keeps_cid_as_unicode() {
     let mut font = make_type0_font(None, "Identity-H", None);
@@ -318,9 +255,6 @@ fn test_type0_no_tounicode_keeps_cid_as_unicode() {
     assert_eq!(font.char_to_unicode(0x0100), Some("\u{0100}".to_string()));
 }
 
-/// For an Identity-ordered font with a present-but-incomplete `/ToUnicode`, an
-/// uncovered CID decodes to U+FFFD (honest gap) rather than the CID-as-Unicode guess —
-/// except whitespace (0x20 → space), which is retained so word boundaries survive.
 #[test]
 fn test_type0_identity_uncovered_cid_is_fffd_keeps_space() {
     let csi = CIDSystemInfo {
@@ -331,19 +265,16 @@ fn test_type0_identity_uncovered_cid_is_fffd_keeps_space() {
     let mut font = make_type0_font(Some(make_tounicode_single_z()), "Identity-H", Some(csi));
     font.cid_to_gid_map = Some(CIDToGIDMap::Identity);
 
-    // Mapped code still resolves via ToUnicode.
     assert_eq!(
         font.char_to_unicode(0x0041),
         Some("Z".to_string()),
         "ToUnicode hit"
     );
-    // Whitespace is retained even when uncovered (word boundaries survive).
     assert_eq!(
         font.char_to_unicode(0x0020),
         Some(" ".to_string()),
         "space retained"
     );
-    // Any other uncovered CID → U+FFFD, not a CID-as-Unicode guess.
     assert_eq!(
         font.char_to_unicode(0x0043),
         Some("\u{FFFD}".to_string()),
@@ -351,11 +282,6 @@ fn test_type0_identity_uncovered_cid_is_fffd_keeps_space() {
     );
 }
 
-/// A present-but-*empty* `/ToUnicode` (0 bfchar/bfrange) maps nothing, so it must count
-/// as absent and an Identity-ordered font must recover its text via CID-as-Unicode. The
-/// `CIDToGIDMap` here remaps each letter to a low *punctuation* GID, so the GID→standard-
-/// glyph-name→AGL guess (if it ran) would yield `J)'(i#`; CID-as-Unicode must win instead.
-/// This is the faithful subset case the `CIDToGIDMap::Identity` variant can't reproduce.
 #[test]
 fn test_type0_identity_empty_tounicode_keeps_cid_as_unicode() {
     let csi = CIDSystemInfo {
@@ -365,8 +291,6 @@ fn test_type0_identity_empty_tounicode_keeps_cid_as_unicode() {
     };
     let mut font = make_type0_font(Some(make_tounicode_empty()), "Identity-H", Some(csi));
 
-    // Each letter CID remaps to a punctuation GID (0x21..=0x26 → exclam/quotedbl/…),
-    // which gid_to_standard_glyph_name → AGL would otherwise turn into a wrong char.
     let letters = [
         (0x004A, "J"),
         (0x0075, "u"),
@@ -391,10 +315,6 @@ fn test_type0_identity_empty_tounicode_keeps_cid_as_unicode() {
     }
 }
 
-/// #504: `make_type0_font` must mirror the real `parse_encoding`
-/// mapping. A direct guard so a future revert of the helper is caught
-/// tightly (the Fix-A/B tests above only assert it *indirectly* via
-/// `char_to_unicode` outcomes).
 #[test]
 fn test_make_type0_font_encoding_matches_parser() {
     assert!(
@@ -418,14 +338,8 @@ fn test_make_type0_font_encoding_matches_parser() {
     }
 }
 
-/// Type0/CID fonts read ascent/descent from the CIDFont descendant's FontDescriptor
-/// (§9.7.4 / Table 117), not from the Type0 wrapper (which has no top-level
-/// /FontDescriptor). Verify that `FontInfo::from_dict` on a Type0 font with a
-/// descendant FontDescriptor that carries Ascent=800 / Descent=-200 yields
-/// ascent ≈ 0.8 and descent ≈ -0.2 (both normalised from 1/1000-em to fraction-of-em).
 #[test]
 fn test_type0_ascent_descent_from_descendant_descriptor() {
-    // Build an inline CIDFont dictionary with a FontDescriptor containing Ascent/Descent.
     let mut desc: HashMap<String, Object> = HashMap::new();
     desc.insert(
         "Type".to_string(),
@@ -434,7 +348,6 @@ fn test_type0_ascent_descent_from_descendant_descriptor() {
     desc.insert("Ascent".to_string(), Object::Integer(800));
     desc.insert("Descent".to_string(), Object::Integer(-200));
 
-    // Build the CIDFont dictionary (inline, no object references needed).
     let mut cidfont: HashMap<String, Object> = HashMap::new();
     cidfont.insert("Type".to_string(), Object::Name("Font".to_string()));
     cidfont.insert(
@@ -458,7 +371,6 @@ fn test_type0_ascent_descent_from_descendant_descriptor() {
     );
     cidfont.insert("FontDescriptor".to_string(), Object::Dictionary(desc));
 
-    // Wrap the CIDFont in the Type0 outer font dictionary.
     let mut type0: HashMap<String, Object> = HashMap::new();
     type0.insert("Type".to_string(), Object::Name("Font".to_string()));
     type0.insert("Subtype".to_string(), Object::Name("Type0".to_string()));
@@ -491,13 +403,6 @@ fn test_type0_ascent_descent_from_descendant_descriptor() {
     );
 }
 
-// =========================================================================
-// Item 1 (v0.3.58) — decimal-point / punctuation glyph recovery.
-// =========================================================================
-
-/// A minimal in-memory PDF so `parse_encoding` (which takes `&PdfDocument`)
-/// can run in a unit test. The encoding dict and /Differences array below
-/// use only inline objects, so the document is never actually dereferenced.
 fn minimal_pdf_doc() -> crate::document::PdfDocument {
     let pdf = b"%PDF-1.4\n\
             1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
@@ -514,7 +419,6 @@ fn minimal_pdf_doc() -> crate::document::PdfDocument {
     crate::document::PdfDocument::from_bytes(pdf.to_vec()).expect("minimal PDF should parse")
 }
 
-/// A synthetic CMMI-like encoding dict that parks `/period` at code 58.
 fn cmmi_like_encoding_obj() -> Object {
     let mut enc: HashMap<String, Object> = HashMap::new();
     enc.insert(
@@ -529,7 +433,6 @@ fn cmmi_like_encoding_obj() -> Object {
     Object::Dictionary(enc)
 }
 
-/// Task 1 verify: the /Differences glyph name survives parse time.
 #[test]
 fn test_diff_glyph_names_retains_period_for_code_58() {
     let doc = minimal_pdf_doc();
@@ -542,7 +445,6 @@ fn test_diff_glyph_names_retains_period_for_code_58() {
     );
 }
 
-/// Task 2 verify: the closed-set AGL punctuation helper.
 #[test]
 fn test_punctuation_unicode_for_glyph_name_closed_set() {
     assert_eq!(punctuation_unicode_for_glyph_name("period"), Some("."));
@@ -552,32 +454,25 @@ fn test_punctuation_unicode_for_glyph_name_closed_set() {
         punctuation_unicode_for_glyph_name("minus"),
         Some("\u{2212}")
     );
-    // Anything outside the closed set → None (no over-generalisation).
     assert_eq!(punctuation_unicode_for_glyph_name("colon"), None);
     assert_eq!(punctuation_unicode_for_glyph_name("logicalnot"), None);
     assert_eq!(punctuation_unicode_for_glyph_name("A"), None);
 }
 
-/// Task 2 verify: the non-sensible-symbol predicate.
 #[test]
 fn test_is_non_sensible_symbol() {
-    // Wrong symbols that should trigger recovery.
-    assert!(is_non_sensible_symbol("\u{00AC}")); // ¬ logicalnot
-    assert!(is_non_sensible_symbol("\u{2192}")); // → rightwards arrow
-    assert!(is_non_sensible_symbol("\u{2212}")); // − minus sign (math operator)
-                                                 // Sensible punctuation / digits / letters → false.
+    assert!(is_non_sensible_symbol("\u{00AC}"));
+    assert!(is_non_sensible_symbol("\u{2192}"));
+    assert!(is_non_sensible_symbol("\u{2212}"));
     assert!(!is_non_sensible_symbol("."));
     assert!(!is_non_sensible_symbol(","));
     assert!(!is_non_sensible_symbol("-"));
     assert!(!is_non_sensible_symbol("5"));
     assert!(!is_non_sensible_symbol("A"));
-    // Empty / multi-char never qualifies.
     assert!(!is_non_sensible_symbol(""));
     assert!(!is_non_sensible_symbol("ff"));
 }
 
-/// Build a CMMI-like simple font with the given ToUnicode CMap bytes and a
-/// `/Differences 58 /period` side map (and matching Custom encoding entry).
 fn cmmi_like_font(to_unicode: Option<&[u8]>, custom_char_for_58: char) -> FontInfo {
     let mut diff_glyph_names: HashMap<u8, String> = HashMap::new();
     diff_glyph_names.insert(58, "period".to_string());
@@ -586,49 +481,34 @@ fn cmmi_like_font(to_unicode: Option<&[u8]>, custom_char_for_58: char) -> FontIn
     make_font(|f| {
         f.base_font = "SQLQIW+CMMI10".to_string();
         f.subtype = "Type1".to_string();
-        f.flags = Some(4); // symbolic
+        f.flags = Some(4);
         f.encoding = Encoding::Custom(custom_map);
         f.to_unicode = to_unicode.map(|b| LazyCMap::new(b.to_vec()));
         f.diff_glyph_names = diff_glyph_names;
     })
 }
 
-/// Task 3 verify (Interception A): a non-sensible ToUnicode hit (U+00AC) for
-/// a `/period`-named code is recovered to `.`.
 #[test]
 fn test_interception_a_tounicode_non_sensible_symbol_recovered() {
-    // ToUnicode maps 0x3A → U+00AC (¬), a non-sensible symbol for /period.
     let cmap = b"beginbfchar\n<003A> <00AC>\nendbfchar";
     let font = cmmi_like_font(Some(cmap), '.');
     assert_eq!(font.char_to_unicode(0x3A), Some(".".to_string()));
 }
 
-/// Task 4 verify (Interception B): no ToUnicode, Custom encoding resolves 58
-/// to a wrong symbol, but the /Differences /period name overrides to `.`.
 #[test]
 fn test_interception_b_custom_encoding_punctuation_override() {
-    // Custom map deliberately resolves code 58 to ¬ (the wrong symbol);
-    // diff_glyph_names[58] = "period" must win.
     let font = cmmi_like_font(None, '\u{00AC}');
     assert_eq!(font.char_to_unicode(0x3A), Some(".".to_string()));
 }
 
-/// Task 5 regression guard: correctly-mapped fonts and genuine symbols are
-/// untouched by the punctuation-recovery interceptions.
 #[test]
 fn test_punctuation_recovery_regression_guard() {
-    // (a) A correctly-mapped period via ToUnicode (0x2E → U+002E) with no
-    //     special glyph name stays `.` — the hit is already sensible so
-    //     Interception A never fires.
     let cmap_ok = b"beginbfchar\n<002E> <002E>\nendbfchar";
     let font_ok = make_font(|f| {
         f.to_unicode = Some(LazyCMap::new(cmap_ok.to_vec()));
     });
     assert_eq!(font_ok.char_to_unicode(0x2E), Some(".".to_string()));
 
-    // (b) A genuine `logicalnot` glyph (¬) must stay ¬: its /Differences
-    //     name is NOT in the punctuation closed set, so neither
-    //     interception fires even though the resolved char is a symbol.
     let cmap_not = b"beginbfchar\n<0021> <00AC>\nendbfchar";
     let mut diff_glyph_names: HashMap<u8, String> = HashMap::new();
     diff_glyph_names.insert(0x21, "logicalnot".to_string());
@@ -641,11 +521,6 @@ fn test_punctuation_recovery_regression_guard() {
     assert_eq!(font_not.char_to_unicode(0x21), Some("\u{00AC}".to_string()));
 }
 
-/// Build a synthetic single-page PDF whose object 4 is a Type0 font with
-/// the given base name, /Encoding name, descendant /CIDSystemInfo
-/// Ordering, and (optionally) an extra raw entry spliced into the
-/// descendant's FontDescriptor (e.g. `/FontFile3 99 0 R` pointing at a
-/// non-existent object to model a present-but-unextractable program).
 fn build_predefined_cidfont_pdf(
     base_font: &str,
     encoding_name: &str,
@@ -706,8 +581,6 @@ fn build_predefined_cidfont_pdf(
     pdf
 }
 
-/// Parse object 4 of a [`build_predefined_cidfont_pdf`] document through
-/// the real `FontInfo::from_dict` path and return the resulting FontInfo.
 fn parse_predefined_cidfont(
     base_font: &str,
     encoding_name: &str,
@@ -722,8 +595,6 @@ fn parse_predefined_cidfont(
     FontInfo::from_dict(&font_obj, &doc).expect("FontInfo::from_dict")
 }
 
-/// Control: an Identity-H predefined name with no font program is flagged
-/// for substitution under the collection derived from the name.
 #[test]
 fn cjk_substitution_flags_identity_h_predefined_name() {
     let info = parse_predefined_cidfont("Ryumin-Light", "Identity-H", "Japan1", "");
@@ -733,11 +604,6 @@ fn cjk_substitution_flags_identity_h_predefined_name() {
     );
 }
 
-/// A descriptor that *declares* a font program (here a /FontFile3 whose
-/// target object doesn't exist, so extraction fails) must NOT be
-/// substituted: the document intended to embed outlines and the decode
-/// failure should surface as a warning, not be masked by a silent
-/// sans-serif substitution.
 #[test]
 fn cjk_substitution_declined_when_font_program_key_present_but_unextractable() {
     let info =
@@ -752,10 +618,6 @@ fn cjk_substitution_declined_when_font_program_key_present_but_unextractable() {
     );
 }
 
-/// Non-Identity predefined CMaps (90ms-RKSJ-H, GBK-EUC-H, …) carry raw
-/// legacy multi-byte codes, not CIDs. Until a charcode→CID CMap pass is
-/// wired, such fonts must not be substituted — interpreting a Shift-JIS
-/// code as an Adobe-Japan1 CID paints wrong glyphs with no diagnostic.
 #[test]
 fn cjk_substitution_requires_identity_cmap_encoding() {
     let info = parse_predefined_cidfont("Ryumin-Light-90ms-RKSJ-H", "90ms-RKSJ-H", "Japan1", "");
@@ -765,10 +627,6 @@ fn cjk_substitution_requires_identity_cmap_encoding() {
     );
 }
 
-/// When the descendant's /CIDSystemInfo names a known collection that
-/// disagrees with the one derived from the base-font name, the explicit
-/// CIDSystemInfo wins — it is authoritative for CID semantics per
-/// ISO 32000-1 §9.7.3.
 #[test]
 fn cjk_substitution_prefers_cid_system_info_ordering_over_name() {
     let info = parse_predefined_cidfont("Ryumin-Light", "Identity-H", "GB1", "");
@@ -779,8 +637,6 @@ fn cjk_substitution_prefers_cid_system_info_ordering_over_name() {
     );
 }
 
-/// An Identity (or unknown) Ordering carries no collection semantics; the
-/// name-derived collection remains the best available signal.
 #[test]
 fn cjk_substitution_keeps_name_collection_for_identity_ordering() {
     let info = parse_predefined_cidfont("Ryumin-Light", "Identity-H", "Identity", "");

@@ -7,10 +7,6 @@ use super::paragraph::{BreakType, ParagraphContent, Run, RunContent};
 use super::styles::StyleSheet;
 use super::table::Table;
 
-// ---------------------------------------------------------------------------
-// Plain text extraction
-// ---------------------------------------------------------------------------
-
 impl DocxDocument {
     pub(crate) fn markdown_header_footer_units(&self) -> (Vec<String>, Vec<String>) {
         let context = MarkdownCtx {
@@ -31,12 +27,6 @@ impl DocxDocument {
         Some(markdown)
     }
 
-    /// Convert the document to Markdown.
-    ///
-    /// Includes headers and footers around the body so a downstream
-    /// renderer (PDF, HTML, search index) sees the full visible content
-    /// of every page. Without this, simple-but-meaningful artefacts like
-    /// `My header` / `My footer` are silently dropped.
     #[cfg(test)]
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
@@ -68,11 +58,6 @@ impl DocxDocument {
     }
 }
 
-/// Split parsed `HeaderFooter` entries into headers vs footers and
-/// return them as deduplicated markdown-string vectors. Role is read
-/// directly from each entry's `is_header` field (set at parse time),
-/// so this is correct regardless of how many sections the document
-/// has or how the entries are interleaved.
 fn split_headers_footers(doc: &DocxDocument, ctx: &MarkdownCtx) -> (Vec<String>, Vec<String>) {
     let mut headers: Vec<String> = Vec::new();
     let mut footers: Vec<String> = Vec::new();
@@ -139,10 +124,6 @@ fn plain_text_run(run: &Run, out: &mut String) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Markdown extraction
-// ---------------------------------------------------------------------------
-
 struct MarkdownCtx<'a> {
     styles: Option<&'a StyleSheet>,
     numbering: Option<&'a NumberingDefinitions>,
@@ -155,7 +136,6 @@ fn markdown_blocks(elements: &[BlockElement], ctx: &MarkdownCtx, out: &mut Strin
         }
         match elem {
             BlockElement::Paragraph(p) => {
-                // Determine heading level from outline_level or style
                 let heading_level = p
                     .properties
                     .as_ref()
@@ -168,7 +148,6 @@ fn markdown_blocks(elements: &[BlockElement], ctx: &MarkdownCtx, out: &mut Strin
                     })
                     .map(|lvl| (lvl as usize) + 1);
 
-                // Check for numbering
                 let list_prefix = p.properties.as_ref().and_then(|pp| {
                     let nr = pp.numbering_ref.as_ref()?;
                     let numbering = ctx.numbering?;
@@ -188,7 +167,6 @@ fn markdown_blocks(elements: &[BlockElement], ctx: &MarkdownCtx, out: &mut Strin
                     Some(format!("{indent}{marker}"))
                 });
 
-                // Heading prefix
                 if let Some(level) = heading_level {
                     let hashes = "#".repeat(level.min(9));
                     out.push_str(&hashes);
@@ -197,7 +175,6 @@ fn markdown_blocks(elements: &[BlockElement], ctx: &MarkdownCtx, out: &mut Strin
                     out.push_str(prefix);
                 }
 
-                // Render paragraph content with inline formatting
                 for content in &p.content {
                     match content {
                         ParagraphContent::Run(run) => markdown_run(run, out),
@@ -224,7 +201,6 @@ fn markdown_blocks(elements: &[BlockElement], ctx: &MarkdownCtx, out: &mut Strin
                 }
                 out.push('\n');
 
-                // Add extra newline after headings for readability
                 if heading_level.is_some() {
                     out.push('\n');
                 }
@@ -253,7 +229,6 @@ fn markdown_run(run: &Run, out: &mut String) {
         .and_then(|rp| rp.strike.or(rp.dstrike))
         .unwrap_or(false);
 
-    // Collect text content
     let mut text = String::new();
     for content in &run.content {
         match content {
@@ -273,7 +248,6 @@ fn markdown_run(run: &Run, out: &mut String) {
         return;
     }
 
-    // Apply inline formatting wrappers
     if strike {
         out.push_str("~~");
     }
@@ -314,7 +288,6 @@ fn markdown_table(table: &Table, _ctx: &MarkdownCtx, out: &mut String) {
         return;
     }
 
-    // Collect all cell texts
     let mut row_texts: Vec<Vec<String>> = Vec::new();
     let mut max_cols = 0usize;
 
@@ -330,14 +303,12 @@ fn markdown_table(table: &Table, _ctx: &MarkdownCtx, out: &mut String) {
         row_texts.push(cells);
     }
 
-    // Pad rows to max_cols
     for row in &mut row_texts {
         while row.len() < max_cols {
             row.push(String::new());
         }
     }
 
-    // Output header row
     if let Some(first) = row_texts.first() {
         out.push('|');
         for cell in first {
@@ -347,14 +318,12 @@ fn markdown_table(table: &Table, _ctx: &MarkdownCtx, out: &mut String) {
         }
         out.push('\n');
 
-        // Separator row
         out.push('|');
         for _ in 0..max_cols {
             out.push_str(" --- |");
         }
         out.push('\n');
 
-        // Data rows
         for row in row_texts.iter().skip(1) {
             out.push('|');
             for cell in row {

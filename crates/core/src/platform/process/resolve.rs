@@ -36,8 +36,6 @@ impl ProcessResolver {
     }
 
     fn from_search_path(entries: Vec<PathBuf>) -> Self {
-        // Relative PATH entries resolve against the request cwd, so their canonical form is
-        // not knowable at capture time and per-program caching would be cwd-dependent.
         let cacheable = entries.iter().all(|entry| entry.is_absolute());
         let search_path = entries
             .into_iter()
@@ -119,8 +117,6 @@ impl ProcessResolver {
         )))
     }
 
-    /// Only successful PATH searches are cached, so a tool installed mid-session is still
-    /// found on a later call.
     fn cache_key(&self, program: &str) -> Option<String> {
         if !self.cacheable {
             return None;
@@ -174,11 +170,6 @@ fn has_separator(program: &str) -> bool {
     program.contains('/') || program.contains('\\')
 }
 
-/// A failed candidate. `probed` distinguishes "the file is there but unusable" from "the
-/// metadata probe saw nothing", which is what lets the PATH search continue without the
-/// second `exists()` stat the guard used to perform. The guard keys on the probe outcome
-/// rather than on `ErrorKind::NotFound` so that an unreadable PATH directory keeps being
-/// skipped instead of aborting the whole search.
 struct CandidateFailure {
     probed: bool,
     error: ProcessError,
@@ -243,8 +234,6 @@ fn resolve_candidate(
             candidate.display()
         )))
     })?;
-    // `absolute` deliberately keeps the requested file name rather than the canonical one so
-    // multicall proxies such as `cargo -> rustup` still launch under their invoked identity.
     let absolute = match canonical_parent {
         Some(canonical) => canonical.join(file_name),
         None => fs::canonicalize(parent)

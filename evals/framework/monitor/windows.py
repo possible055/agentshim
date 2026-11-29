@@ -66,7 +66,7 @@ class ThreadEntry32(ctypes.Structure):
 
 def _file_time_ms(ft: FileTime) -> float:
     val = (int(ft.high) << 32) | int(ft.low)
-    return val / 10000.0  # 100ns units to ms
+    return val / 10000.0
 
 
 class WindowsMonitor(BaseMonitor):

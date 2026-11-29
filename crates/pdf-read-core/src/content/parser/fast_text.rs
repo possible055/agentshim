@@ -1,17 +1,11 @@
 use super::*;
 
-/// Fast parser for a single operator inside a BT/ET text block.
-///
-/// Returns `Some((remaining_input, operator))` on success, `None` on failure
-/// (caller should fall back to the generic `parse_operator_with_operands`).
 pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)> {
     let mut pos = 0;
-    // Small inline operand stack (max 8 operands for any PDF operator)
     let mut operands: [Option<FastOperand>; 8] = [None, None, None, None, None, None, None, None];
     let mut op_count: usize = 0;
 
     loop {
-        // Skip whitespace
         while pos < input.len() && is_whitespace(input[pos]) {
             pos += 1;
         }
@@ -21,14 +15,12 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
 
         let b = input[pos];
         match b {
-            // Number operand
             b'0'..=b'9' | b'.' | b'+' | b'-' => {
-                // Quick check: a lone '-' or '+' followed by non-digit is not a number
                 if (b == b'-' || b == b'+')
                     && (pos + 1 >= input.len()
                         || (!input[pos + 1].is_ascii_digit() && input[pos + 1] != b'.'))
                 {
-                    return None; // fallback
+                    return None;
                 }
                 if let Some((num, consumed)) = parse_float_fast(&input[pos..]) {
                     if op_count < 8 {
@@ -40,7 +32,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                     return None;
                 }
             }
-            // Literal string
             b'(' => {
                 if let Some((bytes, end)) = parse_literal_string_fast(input, pos) {
                     if op_count < 8 {
@@ -52,11 +43,9 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                     return None;
                 }
             }
-            // Hex string
             b'<' => {
-                // Check it's not a dict <<
                 if pos + 1 < input.len() && input[pos + 1] == b'<' {
-                    return None; // dict — fall back to generic parser
+                    return None;
                 }
                 if let Some((bytes, end)) = parse_hex_string_fast(input, pos) {
                     if op_count < 8 {
@@ -68,7 +57,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                     return None;
                 }
             }
-            // Name
             b'/' => {
                 let (name, end) = parse_name_fast(input, pos);
                 if op_count < 8 {
@@ -77,7 +65,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                 }
                 pos = end;
             }
-            // Array (for TJ)
             b'[' => {
                 if let Some((elements, end)) = parse_tj_array_fast(input, pos) {
                     if op_count < 8 {
@@ -89,7 +76,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                     return None;
                 }
             }
-            // Operator name
             c if c.is_ascii_alphabetic() || c == b'\'' || c == b'"' || c == b'*' => {
                 let op_start = pos;
                 while pos < input.len()
@@ -103,13 +89,10 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                 let op_bytes = &input[op_start..pos];
                 let rest = &input[pos..];
 
-                // Keywords that are operands, not operators
                 if op_bytes == b"true" || op_bytes == b"false" || op_bytes == b"null" {
-                    // These are operand values — skip them (rare in text blocks)
                     continue;
                 }
 
-                // Match operator and build typed variant
                 let operator = match op_bytes {
                     b"ET" => Operator::EndText,
                     b"BT" => Operator::BeginText,
@@ -120,8 +103,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                         };
                         let size = match &operands[1] {
                             Some(FastOperand::Number(n)) => *n,
-                            // Font name might be in slot 0 and size in slot 1,
-                            // but if only one operand, try it as the font name
                             _ => 12.0,
                         };
                         Operator::Tf { font, size }
@@ -397,8 +378,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                         Operator::SetExtGState { dict_name }
                     }
                     b"Do" => {
-                        // See the nom-parser "Do" arm in `build_operator` for why
-                        // this reads the last operand, not operands[0].
                         let name = match &operands[op_count.saturating_sub(1)] {
                             Some(FastOperand::Name(n)) => n.clone(),
                             _ => String::new(),
@@ -434,7 +413,6 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                         Operator::SetFlatness { tolerance }
                     }
                     _ => {
-                        // Unknown operator inside BT/ET — fall back to generic parser
                         return None;
                     }
                 };
@@ -442,19 +420,8 @@ pub(super) fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)
                 return Some((rest, operator));
             }
             _ => {
-                // Unknown byte — fall back to generic parser
                 return None;
             }
         }
     }
 }
-
-// Byte classification for fast graphics scanning.
-// 0 = skip (whitespace, digits, dot, sign) — bulk-skippable
-// 1 = alpha/quote/star — operator start
-// 2 = '(' — literal string start
-// 3 = '<' — hex string or dict start
-// 4 = '[' — array start
-// 5 = '/' — name start
-// 6 = '%' — comment start
-// 7 = other (unknown byte)

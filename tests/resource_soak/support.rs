@@ -240,11 +240,26 @@ pub(super) fn warm_up_count(iterations: usize) -> usize {
     }
 }
 
-pub(super) fn wait_for_next_burst_epoch(iteration: usize, iterations: usize) {
+pub(super) fn wait_for_next_burst_epoch(
+    iteration: usize,
+    iterations: usize,
+    sessions: &mut [Session],
+) {
     if iteration < iterations {
-        // Aligns each iteration with a distinct production burst epoch; the gate's
-        // epoch clock is internal, so there is no external event to poll.
-        thread::sleep(Duration::from_millis(BURST_QUIET_MS)); // sleep-allow: burst-epoch pacing has no observable event
+        agentshim_test_support::poll::hold_until(
+            Instant::now() + Duration::from_millis(BURST_QUIET_MS),
+            "a server exited before the next burst epoch",
+            || {
+                sessions.iter_mut().all(|session| {
+                    session
+                        .transport
+                        .child
+                        .try_wait()
+                        .expect("poll server")
+                        .is_none()
+                })
+            },
+        );
     }
 }
 
@@ -512,7 +527,10 @@ pub(super) mod platform {
     }
 
     pub fn sample(server_pid: u32) -> io::Result<Sample> {
-        // SAFETY: The PID comes from a live Child and the returned handle is checked and closed.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The PID comes from a live Child and the returned handle is checked and closed."
+        )]
         let process = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
@@ -539,49 +557,89 @@ pub(super) mod platform {
                 descendants: descendant_pids(server_pid)?,
             })
         })();
-        // SAFETY: process is a valid owned handle returned by OpenProcess.
-        unsafe { CloseHandle(process) };
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "process is a valid owned handle returned by OpenProcess."
+        )]
+        unsafe {
+            CloseHandle(process)
+        };
         result
     }
 
     fn sample_process(process: HANDLE) -> io::Result<(u64, u64)> {
-        // SAFETY: The zeroed C structure is initialized with its size before the API call.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The zeroed C structure is initialized with its size before the API call."
+        )]
         let mut counters: ProcessMemoryCounters = unsafe { mem::zeroed() };
         counters.cb =
             u32::try_from(mem::size_of::<ProcessMemoryCounters>()).expect("counter structure size");
-        // SAFETY: process is valid and counters points to writable memory of the declared size.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "process is valid and counters points to writable memory of the declared size."
+        )]
         let memory_ok = unsafe { K32GetProcessMemoryInfo(process, &raw mut counters, counters.cb) };
         if memory_ok == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut handles = 0_u32;
-        // SAFETY: process is valid and handles points to a writable u32.
-        if unsafe { GetProcessHandleCount(process, &raw mut handles) } == 0 {
+        if {
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "process is valid and handles points to a writable u32."
+            )]
+            unsafe {
+                GetProcessHandleCount(process, &raw mut handles)
+            }
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok((counters.working_set_size as u64, u64::from(handles)))
     }
 
     fn process_entries() -> io::Result<Vec<(u32, u32, u32)>> {
-        // SAFETY: The API has no borrowed pointer arguments and the handle is checked and closed.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The API has no borrowed pointer arguments and the handle is checked and closed."
+        )]
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: The zeroed C structure receives its required size before enumeration.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The zeroed C structure receives its required size before enumeration."
+        )]
         let mut entry: ProcessEntry32W = unsafe { mem::zeroed() };
         entry.size =
             u32::try_from(mem::size_of::<ProcessEntry32W>()).expect("process entry structure size");
         let mut entries = Vec::new();
-        // SAFETY: snapshot and entry are valid for the duration of enumeration.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "snapshot and entry are valid for the duration of enumeration."
+        )]
         let mut has_entry = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
         while has_entry {
             entries.push((entry.process_id, entry.parent_process_id, entry.threads));
-            // SAFETY: snapshot and entry remain valid for the next enumeration call.
-            has_entry = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+            has_entry = {
+                #[expect(
+                    clippy::undocumented_unsafe_blocks,
+                    reason = "snapshot and entry remain valid for the next enumeration call."
+                )]
+                unsafe {
+                    Process32NextW(snapshot, &raw mut entry)
+                }
+            } != 0;
         }
-        // SAFETY: snapshot is a valid owned handle.
-        unsafe { CloseHandle(snapshot) };
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "snapshot is a valid owned handle."
+        )]
+        unsafe {
+            CloseHandle(snapshot)
+        };
         Ok(entries)
     }
 

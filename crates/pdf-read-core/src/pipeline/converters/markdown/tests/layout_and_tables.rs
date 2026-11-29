@@ -1,8 +1,5 @@
 use super::*;
 
-/// WS2.5: a list item whose bullet sits further right than the top-level
-/// markers gets a 2-space indent per level; a flat list is unindented
-/// (byte-identical to before).
 #[test]
 fn md_nested_list_indents_by_marker_x() {
     let config = TextPipelineConfig::default();
@@ -42,15 +39,12 @@ fn md_nested_list_indents_by_marker_x() {
     );
 }
 
-/// WS2.4: multi-level numbered section titles promote to headings at their
-/// dot-depth; list markers and non-headings do not.
 #[test]
 fn md_numbered_heading_promotion() {
     let f = MarkdownOutputConverter::numbered_heading_level;
     assert_eq!(f("2.1.3 Results and discussion"), Some(3));
     assert_eq!(f("2.1 Method"), Some(2));
-    assert_eq!(f("4.2.1.5 Deep"), Some(4)); // 3 dots → level 4
-                                            // Not headings:
+    assert_eq!(f("4.2.1.5 Deep"), Some(4));
     assert_eq!(
         f("1. First list item"),
         None,
@@ -62,13 +56,8 @@ fn md_numbered_heading_promotion() {
     assert_eq!(f("2020.05.13"), None, "date-like, no alpha title");
 }
 
-// ---- Heading size-ratio promotion: body text must not be over-promoted ----
-
 #[test]
 fn heading_ratio_does_not_promote_body_text() {
-    // A document with a single clear heading (14pt) over 10pt body. The body
-    // spans (10pt) must never be promoted to a heading — only the 14pt title,
-    // which the size-ratio heuristic recovers.
     let converter = MarkdownOutputConverter::new();
     let mut config = TextPipelineConfig::default();
     config.output.detect_headings = true;
@@ -91,7 +80,6 @@ fn heading_ratio_does_not_promote_body_text() {
         ));
     }
     let md = converter.convert(&spans, &config).unwrap();
-    // No body line should have become a heading (no stray leading '#').
     for line in md.lines() {
         if line.starts_with('#') {
             assert!(
@@ -102,20 +90,13 @@ fn heading_ratio_does_not_promote_body_text() {
     }
 }
 
-// ---- WS2.7 footnote detection ----
-
 #[test]
 fn footnote_marker_with_matching_bottom_def_emits_reference() {
-    // Body text ending in a raised superscript "1" plus a page-bottom
-    // definition line "1 Smith et al. 2019" → inline `[^1]` and a
-    // trailing `[^1]: …` definition.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
         make_span_w("As shown", 0.0, 700.0, 60.0, 11.0, FontWeight::Normal),
-        // raised (y 702 > 700) and small (7pt < 0.75×11)
         make_span_w("1", 60.0, 702.0, 5.0, 7.0, FontWeight::Normal),
-        // page-bottom definition block (bottom 18% band)
         make_span_w("1", 0.0, 50.0, 5.0, 7.0, FontWeight::Normal),
         make_span_w(
             "Smith et al. 2019",
@@ -139,9 +120,6 @@ fn footnote_marker_with_matching_bottom_def_emits_reference() {
 
 #[test]
 fn footnote_symbol_marker_with_matching_def_emits_sequential_id() {
-    // A symbol marker (`*`) is confirmed by a matching bottom def and
-    // assigned the sequential id `1`. Also guards the noise-filter: a
-    // lone `*` span must survive because it is a confirmed marker.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
@@ -170,9 +148,6 @@ fn footnote_symbol_marker_with_matching_def_emits_sequential_id() {
 
 #[test]
 fn footnote_superscript_without_matching_def_left_unchanged() {
-    // A raised superscript "1" whose only bottom block starts with a
-    // DIFFERENT token ("2") must not be rewritten — neither half is
-    // confirmed, so no footnote syntax is emitted at all.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
@@ -188,17 +163,12 @@ fn footnote_superscript_without_matching_def_left_unchanged() {
 
 #[test]
 fn footnote_ordinal_superscript_not_treated_as_footnote() {
-    // "May 5th" with a superscript ordinal "th" must never be treated
-    // as a footnote: the token is letters, not a digit/symbol, so it
-    // is never even a candidate marker.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
         make_span_w("May", 0.0, 700.0, 30.0, 11.0, FontWeight::Normal),
         make_span_w("5", 30.0, 700.0, 8.0, 11.0, FontWeight::Normal),
         make_span_w("th", 38.0, 702.0, 8.0, 7.0, FontWeight::Normal),
-        // a bottom block that would confirm a real footnote is present
-        // but cannot match a letter-token "th".
         make_span_w("1", 0.0, 50.0, 5.0, 7.0, FontWeight::Normal),
         make_span_w("Footer note", 10.0, 50.0, 90.0, 7.0, FontWeight::Normal),
     ];
@@ -208,8 +178,6 @@ fn footnote_ordinal_superscript_not_treated_as_footnote() {
 
 #[test]
 fn md_wrapped_hyphen_line_joins_without_space() {
-    // A line that wraps mid-word at a hyphen joins WITHOUT a space, and the hyphen
-    // goes with it: it belongs to the line break, not to the word.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
@@ -224,9 +192,6 @@ fn md_wrapped_hyphen_line_joins_without_space() {
     );
 }
 
-/// The other half of the rule: a hyphen the author wrote survives the same wrap.
-/// This is the case that keeps `pre-training` and `self-attention` intact on the
-/// academic PDFs the read path is aimed at.
 #[test]
 fn md_wrapped_hyphen_keeps_an_authored_compound() {
     let converter = MarkdownOutputConverter::new();
@@ -251,7 +216,6 @@ fn md_wrapped_hyphen_keeps_an_authored_compound() {
 
 #[test]
 fn md_wrapped_plain_line_keeps_space() {
-    // Guard: a normal (non-hyphen) wrap still gets its joining space.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
     let spans = vec![
@@ -264,15 +228,8 @@ fn md_wrapped_plain_line_keeps_space() {
 
 #[test]
 fn md_rtl_interword_punct_separator_is_kept_and_not_paragraph_broken() {
-    // A right-to-left line emits the comma/period between two words as its
-    // own space-bearing span (" ,"). It must (a) survive the noise filter
-    // so the flanking words are NOT glued, and (b) not be treated as a
-    // same-baseline column gap that shatters the line into one paragraph
-    // per word. Mirrors the wiki-cat-he front-matter line
-    // `…הטורפים, ממשפחת…`.
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
-    // RTL reading order steps left (decreasing x), same baseline.
     let spans = vec![
         make_span_w("הטורפים", 200.0, 100.0, 60.0, 13.0, FontWeight::Normal),
         make_span_w(" ,", 190.0, 100.0, 7.0, 13.0, FontWeight::Normal),
@@ -329,10 +286,8 @@ fn test_bold_text() {
 fn test_whitespace_bold_conservative() {
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
-    // Whitespace-only bold should not have markers in conservative mode
     let spans = vec![make_span("   ", 0.0, 100.0, 12.0, FontWeight::Bold)];
     let result = converter.convert(&spans, &config).unwrap();
-    // Should not contain bold markers
     assert!(!result.contains("**"));
 }
 
@@ -367,10 +322,6 @@ fn test_convert_with_tables_renders_markdown_table() {
     assert!(result.contains("| 1 |"));
 }
 
-// ============================================================================
-// render_table_markdown() tests
-// ============================================================================
-
 #[test]
 fn test_render_table_markdown_empty() {
     let table = Table::new();
@@ -391,7 +342,6 @@ fn test_render_table_markdown_single_row_no_header() {
         .render_table_markdown(&table, &crate::pipeline::TextPipelineConfig::default());
     assert!(result.contains("| A |"));
     assert!(result.contains("| B |"));
-    // First row treated as header by default in markdown
     assert!(result.contains("---|"));
 }
 
@@ -410,7 +360,6 @@ fn test_render_table_markdown_with_colspan() {
 
     let result = MarkdownOutputConverter::new()
         .render_table_markdown(&table, &crate::pipeline::TextPipelineConfig::default());
-    // Colspan cell should produce extra | separators
     assert!(result.contains("| Wide |"));
     assert!(result.contains("---|---|"));
 }
@@ -478,15 +427,10 @@ fn test_render_table_markdown_multiple_header_rows() {
 
     let result = MarkdownOutputConverter::new()
         .render_table_markdown(&table, &crate::pipeline::TextPipelineConfig::default());
-    // Separator should appear after last header row (row_idx == 1)
     let lines: Vec<&str> = result.lines().collect();
-    assert_eq!(lines.len(), 4); // H1, H2, separator, D1
+    assert_eq!(lines.len(), 4);
     assert!(lines[2].contains("---|"));
 }
-
-// ============================================================================
-// span_in_table() tests
-// ============================================================================
 
 #[test]
 fn test_span_in_table_match() {
@@ -512,13 +456,12 @@ fn test_span_in_table_no_match() {
 fn test_span_in_table_none_bbox() {
     let span = make_span("text", 50.0, 70.0, 12.0, FontWeight::Normal);
 
-    let table = Table::new(); // No bbox
+    let table = Table::new();
     assert_eq!(span_in_table(&span, &[table]), None);
 }
 
 #[test]
 fn test_span_in_table_tolerance() {
-    // Span at bbox edge minus tolerance (2.0)
     let span = make_span("text", 8.5, 48.5, 12.0, FontWeight::Normal);
 
     let mut table = Table::new();
@@ -544,25 +487,17 @@ fn test_span_in_table_multiple_tables() {
     assert_eq!(span_in_table(&span, &[t1, t2]), Some(1));
 }
 
-// ============================================================================
-// convert_with_tables() integration tests
-// ============================================================================
-
 #[test]
 fn test_convert_with_tables_mixed_content() {
     let converter = MarkdownOutputConverter::new();
     let config = TextPipelineConfig::default();
 
-    // Text before the table
     let mut span_before = make_span("Before table", 10.0, 200.0, 12.0, FontWeight::Normal);
     span_before.reading_order = 0;
 
-    // Text after the table (lower Y = later in reading order)
     let mut span_after = make_span("After table", 10.0, 20.0, 12.0, FontWeight::Normal);
     span_after.reading_order = 2;
 
-    // Text inside table region whose text matches table cell content
-    // (not an orphan — absorbed by the table rendering).
     let mut span_in_table = make_span("Val", 50.0, 70.0, 12.0, FontWeight::Normal);
     span_in_table.reading_order = 1;
 
@@ -628,7 +563,3 @@ fn test_convert_with_tables_multiple_tables() {
     assert!(result.contains("| T1 |"), "Should contain first table");
     assert!(result.contains("| T2 |"), "Should contain second table");
 }
-
-// ============================================================================
-// Issue #182: Bullet detection tests
-// ============================================================================

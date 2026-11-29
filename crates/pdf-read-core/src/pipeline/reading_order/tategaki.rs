@@ -1,28 +1,9 @@
-//! Tategaki (vertical writing) reading-order strategy.
-//!
-//! Right-to-left across columns, top-to-bottom within each column —
-//! the layout convention for vertical Chinese, Japanese, and Korean
-//! text. Spans whose horizontal X centers cluster together belong to
-//! the same column.
-//!
-//! This strategy is dispatched by [`crate::pipeline::TextPipeline::process`]
-//! when the per-span `wmode` tag indicates a vertical-majority page. The four
-//! horizontal LTR strategies (Simple, Geometric, XYCut, StructureTree)
-//! are left unchanged; tategaki always wins when the page is vertical.
-
 use crate::error::Result;
 use crate::layout::TextSpan;
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
 
 use super::{ReadingOrderContext, ReadingOrderStrategy};
 
-/// Right-to-left, top-to-bottom reading order for vertical writing
-/// (CJK tategaki).
-///
-/// Delegates to `crate::utils::sort_vertical_tategaki`: spans are
-/// clustered into columns by X-center proximity (single-linkage, median
-/// span width as the tolerance), then ordered rightmost column first,
-/// top-to-bottom within each column.
 pub struct TategakiStrategy;
 
 impl ReadingOrderStrategy for TategakiStrategy {
@@ -66,9 +47,6 @@ mod tests {
         }
     }
 
-    /// Two columns: A,B,C at x=500 (right), D,E,F at x=300 (left).
-    /// Reading order must be the right column top-down first, then
-    /// the left column top-down.
     #[test]
     fn tategaki_two_columns_right_to_left_top_to_bottom() {
         let spans = vec![
@@ -86,7 +64,6 @@ mod tests {
         assert_eq!(combined, "ABCDEF");
     }
 
-    /// A single column produces a top-down sequence.
     #[test]
     fn tategaki_single_column_top_to_bottom() {
         let spans = vec![
@@ -101,15 +78,12 @@ mod tests {
         assert_eq!(combined, "ABC");
     }
 
-    /// X-centers chaining within the tolerance form ONE column
-    /// (single-linkage), read top-to-bottom — the input class that made
-    /// the old banded/pairwise comparator non-transitive and panicked.
     #[test]
     fn tategaki_chained_centers_total_order() {
         let spans: Vec<TextSpan> = (0..64)
             .map(|i| {
                 let x = i as f32 * 10.0;
-                let y = ((i * 37) % 64) as f32 * 7.0; // distinct, scrambled
+                let y = ((i * 37) % 64) as f32 * 7.0;
                 mk(&format!("s{i}"), x, y)
             })
             .collect();
@@ -124,8 +98,6 @@ mod tests {
         );
     }
 
-    /// Non-finite coordinates must not panic the sort, and every span
-    /// must survive.
     #[test]
     fn tategaki_nan_coordinates_do_not_panic() {
         let mut spans: Vec<TextSpan> = (0..32)

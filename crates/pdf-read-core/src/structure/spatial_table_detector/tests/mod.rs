@@ -79,27 +79,6 @@ fn make_rect_path(x: f32, y: f32, w: f32, h: f32) -> crate::elements::PathConten
     crate::elements::PathContent::rect(x, y, w, h)
 }
 
-// -----------------------------------------------------------------
-// validate_table_structure_internal: split-column-group tests
-//
-// These exercise has_split_modal_column_groups, the structural
-// check that replaced the row-density gate. The detector rejects
-// grids whose modal rows partition into two or more disconnected
-// column-co-occurrence components. make_split_grid models the
-// false-positive shape (two prose flows mis-clustered into one
-// grid); make_grouped_grid models the sparse grouped-row-header
-// shape from the scientific-table regression class; the real
-// failure may also involve upstream column over-counting, while
-// this unit fixture pins the validator-level property that sparse
-// modal rows with connected populated columns are accepted.
-// -----------------------------------------------------------------
-
-/// Build a minimal GridStructure with `num_rows` rows and
-/// `num_cols` columns, where every row populates exactly
-/// `populated_per_row` cells (the first N columns). Numeric
-/// fields of `ColumnCluster` / `RowCluster` are arbitrary —
-/// `validate_table_structure_internal` reads only
-/// `grid.columns.len()` and the emptiness of each cell.
 fn make_uniform_grid(num_cols: usize, num_rows: usize, populated_per_row: usize) -> GridStructure {
     let columns = (0..num_cols)
         .map(|_| ColumnCluster {
@@ -137,13 +116,6 @@ fn make_uniform_grid(num_cols: usize, num_rows: usize, populated_per_row: usize)
     }
 }
 
-/// Build a GridStructure modelling two adjacent text flows
-/// mis-clustered into one candidate grid. The first `num_cols / 2`
-/// columns form the "left flow"; the remaining columns form the
-/// "right flow". Rows alternate between populating only the left
-/// flow and only the right flow. All rows have the same populated
-/// cardinality (`num_cols / 2`), so the regular-row-ratio gate
-/// passes at 1.00. `num_cols` must be even.
 fn make_split_grid(num_cols: usize, num_rows: usize) -> GridStructure {
     assert!(
         num_cols.is_multiple_of(2),
@@ -188,16 +160,6 @@ fn make_split_grid(num_cols: usize, num_rows: usize) -> GridStructure {
     }
 }
 
-/// Build a GridStructure modelling a hierarchical scientific table.
-/// `total_cols` columns; the first `group_cols` are populated only
-/// in the first row of each group of `group_size` consecutive rows;
-/// the remaining columns are populated in every row. Models the
-/// failure shape from arxiv_2510.24670v2: grouped row-headers above
-/// dense data columns. The over-counting that the maintainer
-/// described occurs upstream of this fixture; here we model the
-/// post-clustering grid the validator actually sees. Numeric
-/// cluster fields are arbitrary, matching the convention used by
-/// `make_uniform_grid` and `make_split_grid`.
 fn make_grouped_grid(
     total_cols: usize,
     num_rows: usize,
@@ -248,27 +210,14 @@ fn make_grouped_grid(
     }
 }
 
-// ========================================================================
-// consolidate_adjacent_table_fragments (#485 / #486 / #487 regression)
-// ========================================================================
-
-/// Build a minimal Table with a bbox and col_count for consolidation tests.
 fn make_fragment(x: f32, y: f32, width: f32, height: f32, cols: u32) -> Table {
     let mut t = Table::new();
     t.bbox = Some(Rect::new(x, y, width, height));
     t.col_count = cols as usize;
-    // Push one empty row so consolidation has something to extend; the
-    // row count grows as fragments get merged.
     t.rows.push(TableRow::new(false));
     t
 }
 
-// ========================================================================
-// cell_span_separator (#485 / #487 regression)
-// ========================================================================
-
-/// Helper to construct a TextSpan with just the fields the separator
-/// rule actually reads: bbox, font_size, and text.
 fn ts(text: &str, x: f32, y: f32, width: f32, fs: f32) -> TextSpan {
     TextSpan {
         provenance: None,

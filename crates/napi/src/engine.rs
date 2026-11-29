@@ -56,8 +56,6 @@ pub struct NativeToolTextResult {
 
 #[napi]
 pub struct Engine {
-    /// `None` after `close`: dropping the state releases the repository capability,
-    /// file access, and runtime resources the engine owned.
     state: Arc<std::sync::RwLock<Option<Arc<EngineState>>>>,
 }
 
@@ -70,8 +68,6 @@ impl Engine {
             .ok_or_else(|| Error::new(napi::Status::GenericFailure, "engine is closed"))
     }
 
-    /// Run one operation against the live engine state; a closed engine yields
-    /// the host's failure-shaped result instead of throwing.
     fn settled<R>(
         &self,
         tool: &'static str,
@@ -84,8 +80,6 @@ impl Engine {
         }
     }
 
-    /// Shared body for the two prepare endpoints, which differ only in the
-    /// request type they resolve against the prepared-handle registry.
     fn prepare_prepared<F>(
         &self,
         call_id: String,
@@ -173,8 +167,10 @@ unsafe extern "C" fn start_native_cleanup(
     hook: napi::sys::napi_async_cleanup_hook_handle,
     data: *mut c_void,
 ) {
-    // Safety: the data pointer came from `Box::into_raw` in
-    // `register_native_cleanup` and Node invokes the hook exactly once.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the data pointer came from `Box::into_raw` in `register_native_cleanup` and Node invokes the hook exactly once."
+    )]
     let cleanup = unsafe { Box::from_raw(data.cast::<NativeCleanupHook>()) };
     let engines = cleanup.lifetime.begin_cleanup();
     let hook = hook as usize;
@@ -183,9 +179,7 @@ unsafe extern "C" fn start_native_cleanup(
         .spawn(move || {
             let settled = cleanup.lifetime.wait_for_cleanup(&engines);
             complete_native_cleanup(settled, || {
-                // Safety: the handle was issued by the runtime that invoked this hook,
-                // and removing it from the draining thread is the documented way to
-                // complete an async cleanup hook.
+                #[expect(clippy::undocumented_unsafe_blocks, reason = "the handle was issued by the runtime that invoked this hook, and removing it from the draining thread is the documented way to complete an async cleanup hook.")]
                 unsafe {
                     napi::sys::napi_remove_async_cleanup_hook(
                         hook as napi::sys::napi_async_cleanup_hook_handle,
@@ -195,9 +189,10 @@ unsafe extern "C" fn start_native_cleanup(
         });
     if let Err(error) = drain {
         complete_native_cleanup(false, || {
-            // Safety: the handle was issued by the runtime that invoked this hook,
-            // and completing immediately is the only available fail-safe after
-            // the cleanup thread could not be created.
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the handle was issued by the runtime that invoked this hook, and completing immediately is the only available fail-safe after the cleanup thread could not be created."
+            )]
             unsafe {
                 napi::sys::napi_remove_async_cleanup_hook(
                     hook as napi::sys::napi_async_cleanup_hook_handle,
@@ -229,14 +224,12 @@ fn write_cleanup_diagnostic(arguments: std::fmt::Arguments<'_>) {
 }
 
 fn register_native_cleanup(env: &Env, lifetime: Arc<NativeHostLifetime>) -> Result<()> {
-    // napi-rs' safe wrapper completes the hook when its callback returns. This
-    // hook must stay pending while cancellation drains native work, so it owns
-    // the raw remove handle and completes from the draining thread instead.
     let cleanup = Box::new(NativeCleanupHook { lifetime });
     let cleanup = Box::into_raw(cleanup);
-    // Safety: `env.raw()` belongs to the live environment on this thread, the
-    // callback/data pairing matches the registration contract, and the failure
-    // path retakes the boxed payload before returning.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "`env.raw()` belongs to the live environment on this thread, the callback/data pairing matches the registration contract, and the failure path retakes the boxed payload before returning."
+    )]
     let status = unsafe {
         napi::sys::napi_add_async_cleanup_hook(
             env.raw(),
@@ -246,9 +239,15 @@ fn register_native_cleanup(env: &Env, lifetime: Arc<NativeHostLifetime>) -> Resu
         )
     };
     if status != napi::sys::Status::napi_ok {
-        // Safety: registration failed, so the hook will never run and the box
-        // was not consumed.
-        drop(unsafe { Box::from_raw(cleanup) });
+        drop({
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "registration failed, so the hook will never run and the box was not consumed."
+            )]
+            unsafe {
+                Box::from_raw(cleanup)
+            }
+        });
         return Err(Error::new(
             napi::Status::GenericFailure,
             format!("failed to register native cleanup: {status:?}"),
@@ -289,8 +288,6 @@ impl Engine {
             agentshim_core::path::RepositoryRoot::open(&root)
                 .map_err(|error| Error::new(napi::Status::GenericFailure, error.to_string()))?,
         );
-        // The capture root may sit inside the repository; wholesale listing of its
-        // contents is suppressed while exact-granted artifacts stay readable.
         let capture_containment = std::fs::canonicalize(&config.capture_root)
             .unwrap_or_else(|_| config.capture_root.clone());
         let access = Arc::new(
@@ -366,10 +363,6 @@ impl Engine {
         )
     }
 
-    /// Probe the bash runtime once at load time so a missing GNU bash surfaces
-    /// at plugin installation instead of mid-task. The result is cached on the
-    /// engine's locator, so the first `bash` tool call reuses it without
-    /// re-probing.
     #[napi]
     pub fn verify_bash(&self) -> Result<NativeVoidResult> {
         self.settled(
@@ -392,8 +385,6 @@ impl Engine {
         )
     }
 
-    /// Resolve one `run_program` launch to its final argv without spawning, so
-    /// the host can wrap that argv in a sandbox before spawning.
     #[napi]
     pub fn prepare_run_program(
         &self,
@@ -405,7 +396,6 @@ impl Engine {
         })
     }
 
-    /// Resolve one foreground bash launch to its final argv without spawning.
     #[napi]
     pub fn prepare_bash(
         &self,
@@ -417,10 +407,6 @@ impl Engine {
         })
     }
 
-    /// Spawn one prepared launch. `wrapped_argv` replaces the prepared argv
-    /// wholesale when a sandbox wrapped it; `None` runs the resolved argv as-is.
-    /// `attribution` classifies the settled outcome against the sandbox
-    /// backend's denial dialect and runner-failure rules.
     #[napi(ts_return_type = "Promise<NativeProcessOutcomeResult>")]
     pub fn spawn_prepared(
         &self,
@@ -450,8 +436,6 @@ impl Engine {
         )
     }
 
-    /// One real core read, computed on the blocking pool against this Engine's
-    /// repository capability and page budget.
     #[napi(ts_return_type = "Promise<NativeToolTextResult>")]
     pub fn read_text(&self, env: Env, call_id: String, args: ReadArgs) -> Result<Unknown<'static>> {
         self.tool_text_promise(env, "read", move |state| {
@@ -459,7 +443,6 @@ impl Engine {
         })
     }
 
-    /// One real core grep against this Engine's repository and page budget.
     #[napi(ts_return_type = "Promise<NativeToolTextResult>")]
     pub fn grep_text(&self, env: Env, call_id: String, args: GrepArgs) -> Result<Unknown<'static>> {
         self.tool_text_promise(env, "grep", move |state| {
@@ -467,7 +450,6 @@ impl Engine {
         })
     }
 
-    /// One real core glob against this Engine's repository and page budget.
     #[napi(ts_return_type = "Promise<NativeToolTextResult>")]
     pub fn glob_text(&self, env: Env, call_id: String, args: GlobArgs) -> Result<Unknown<'static>> {
         self.tool_text_promise(env, "glob", move |state| {
@@ -475,11 +457,6 @@ impl Engine {
         })
     }
 
-    /// Spawn one prepared bash launch as a background job. The spawn is
-    /// synchronous: a failure to launch throws immediately and no handle is
-    /// returned. `wrapped_argv` replaces the prepared argv when a sandbox wrapped
-    /// it; `None` runs the resolved argv as-is. The handle owns the process tree,
-    /// durable capture, and live buffer.
     #[napi]
     pub fn start_background_prepared(
         &self,
@@ -507,8 +484,6 @@ impl Engine {
         )
     }
 
-    /// Stop admission, cancel foreground and background work, and await settlement.
-    /// Async, idempotent, and safe to call from any Engine state.
     #[napi(ts_return_type = "Promise<NativeVoidResult>")]
     pub fn close(&self, env: Env) -> Result<Unknown<'static>> {
         let state = Arc::clone(&self.state);

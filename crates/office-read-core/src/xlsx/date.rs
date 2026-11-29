@@ -2,22 +2,20 @@ use std::fmt;
 
 use super::styles::StyleSheet;
 
-/// A date/time value converted from an Excel serial number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DateTimeValue {
-    /// Year component (e.g., 2024).
     pub year: i32,
-    /// Month component (1–12).
+
     pub month: u32,
-    /// Day component (1–31).
+
     pub day: u32,
-    /// Hour component (0–23).
+
     pub hour: u32,
-    /// Minute component (0–59).
+
     pub minute: u32,
-    /// Second component (0–59).
+
     pub second: u32,
-    /// Millisecond component (0–999).
+
     pub millisecond: u32,
 }
 
@@ -36,38 +34,24 @@ impl fmt::Display for DateTimeValue {
 }
 
 impl DateTimeValue {
-    /// Format as ISO 8601 string.
     pub fn to_iso_string(&self) -> String {
         self.to_string()
     }
 
-    /// Convert an Excel serial number to a date/time value.
-    ///
-    /// Excel stores dates as floating-point days since a base date:
-    /// - 1900 system (default): Day 1 = Jan 1, 1900
-    /// - 1904 system (Mac): Day 0 = Jan 1, 1904
-    ///
-    /// The 1900 system has a known bug: serial 60 = Feb 29, 1900 (which doesn't exist).
-    /// Serials 1-59 correspond to Jan 1 – Feb 28, 1900.
-    /// Serials >= 61 are off by one day compared to reality.
     pub fn from_serial(serial: f64, date1904: bool) -> Option<Self> {
         if serial < 0.0 {
             return None;
         }
 
-        // Split into integer days and fractional time
         let day_serial = serial.trunc() as i64;
         let time_frac = serial - serial.trunc();
 
         let (year, month, day) = if date1904 {
-            // 1904 system: day 0 = Jan 1, 1904
             serial_to_date_1904(day_serial)?
         } else {
-            // 1900 system: day 1 = Jan 1, 1900
             serial_to_date_1900(day_serial)?
         };
 
-        // Convert fractional day to hours/minutes/seconds
         let total_seconds = (time_frac * 86400.0).round() as u64;
         let hour = (total_seconds / 3600) as u32;
         let minute = ((total_seconds % 3600) / 60) as u32;
@@ -86,30 +70,25 @@ impl DateTimeValue {
     }
 }
 
-/// Days in each month for non-leap and leap years.
 const DAYS_IN_MONTH: [[u32; 12]; 2] = [
-    [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], // non-leap
-    [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], // leap
+    [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+    [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
 ];
 
 fn is_leap_year(y: i32) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
 
-/// Convert 1900-system serial to (year, month, day).
 fn serial_to_date_1900(serial: i64) -> Option<(i32, u32, u32)> {
     if serial < 1 {
         return None;
     }
-    // Handle the Lotus 1-2-3 bug: serial 60 = Feb 29, 1900 (fictitious)
     if serial == 60 {
         return Some((1900, 2, 29));
     }
 
-    // Adjust for the bug: serials >= 61 are one day ahead
     let adjusted = if serial > 60 { serial - 1 } else { serial };
 
-    // Day 1 = Jan 1, 1900 → convert to 0-based days since Jan 1, 1900
     let mut remaining = adjusted - 1;
 
     let mut year = 1900i32;
@@ -137,12 +116,10 @@ fn serial_to_date_1900(serial: i64) -> Option<(i32, u32, u32)> {
     Some((year, month, day))
 }
 
-/// Convert 1904-system serial to (year, month, day).
 fn serial_to_date_1904(serial: i64) -> Option<(i32, u32, u32)> {
     if serial < 0 {
         return None;
     }
-    // Day 0 = Jan 1, 1904
     let mut remaining = serial;
     let mut year = 1904i32;
 
@@ -170,8 +147,6 @@ fn serial_to_date_1904(serial: i64) -> Option<(i32, u32, u32)> {
     Some((year, month, day))
 }
 
-/// Built-in number format IDs that represent dates/times.
-/// These are the standard Excel built-in date format IDs.
 pub fn is_date_format_id(id: u32) -> bool {
     matches!(
         id,
@@ -179,21 +154,15 @@ pub fn is_date_format_id(id: u32) -> bool {
     )
 }
 
-/// Check if a custom number format string indicates a date/time format.
-///
-/// Scans for date/time tokens (y, m, d, h, s, AM/PM) while ignoring
-/// escaped characters and quoted sections.
 pub fn is_date_format_string(format: &str) -> bool {
     let mut chars = format.chars().peekable();
     let mut has_date_token = false;
 
     while let Some(c) = chars.next() {
         match c {
-            // Skip escaped character
             '\\' => {
                 chars.next();
             }
-            // Skip quoted section
             '"' => {
                 for ch in chars.by_ref() {
                     if ch == '"' {
@@ -201,7 +170,6 @@ pub fn is_date_format_string(format: &str) -> bool {
                     }
                 }
             }
-            // Skip bracketed sections like [Red], [$-409]
             '[' => {
                 for ch in chars.by_ref() {
                     if ch == ']' {
@@ -209,15 +177,12 @@ pub fn is_date_format_string(format: &str) -> bool {
                     }
                 }
             }
-            // Date/time tokens
             'y' | 'Y' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' => {
                 has_date_token = true;
             }
-            // 'm' is ambiguous (month or minute) — consider it date-like
             'm' | 'M' => {
                 has_date_token = true;
             }
-            // AM/PM marker
             'A' | 'a' if (chars.peek() == Some(&'M') || chars.peek() == Some(&'m')) => {
                 has_date_token = true;
             }
@@ -228,7 +193,6 @@ pub fn is_date_format_string(format: &str) -> bool {
     has_date_token
 }
 
-/// Check if a cell should be treated as a date cell given its style.
 pub fn is_date_cell(style_index: Option<u32>, styles: Option<&StyleSheet>) -> bool {
     let Some(idx) = style_index else {
         return false;
@@ -240,12 +204,10 @@ pub fn is_date_cell(style_index: Option<u32>, styles: Option<&StyleSheet>) -> bo
         return false;
     };
 
-    // Check built-in date format IDs first
     if is_date_format_id(fmt_id) {
         return true;
     }
 
-    // Check custom format string
     if let Some(fmt_str) = styles.number_format_for(idx) {
         return is_date_format_string(fmt_str);
     }
@@ -259,7 +221,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_1900_basic() {
-        // Serial 1 = Jan 1, 1900
         let dt = DateTimeValue::from_serial(1.0, false).unwrap();
         assert_eq!(dt.year, 1900);
         assert_eq!(dt.month, 1);
@@ -268,7 +229,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_1900_feb28() {
-        // Serial 59 = Feb 28, 1900
         let dt = DateTimeValue::from_serial(59.0, false).unwrap();
         assert_eq!(dt.year, 1900);
         assert_eq!(dt.month, 2);
@@ -277,7 +237,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_1900_bug_feb29() {
-        // Serial 60 = Feb 29, 1900 (the Lotus 1-2-3 bug)
         let dt = DateTimeValue::from_serial(60.0, false).unwrap();
         assert_eq!(dt.year, 1900);
         assert_eq!(dt.month, 2);
@@ -286,7 +245,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_1900_mar1() {
-        // Serial 61 = Mar 1, 1900
         let dt = DateTimeValue::from_serial(61.0, false).unwrap();
         assert_eq!(dt.year, 1900);
         assert_eq!(dt.month, 3);
@@ -295,7 +253,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_2024_jan_15() {
-        // Jan 15, 2024 = serial 45306
         let dt = DateTimeValue::from_serial(45306.0, false).unwrap();
         assert_eq!(dt.year, 2024);
         assert_eq!(dt.month, 1);
@@ -304,7 +261,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_with_time() {
-        // Serial 45306.5 = Jan 15, 2024 at 12:00:00
         let dt = DateTimeValue::from_serial(45306.5, false).unwrap();
         assert_eq!(dt.year, 2024);
         assert_eq!(dt.month, 1);
@@ -316,7 +272,6 @@ mod tests {
 
     #[test]
     fn serial_to_date_1904_system() {
-        // Day 0 in 1904 system = Jan 1, 1904
         let dt = DateTimeValue::from_serial(0.0, true).unwrap();
         assert_eq!(dt.year, 1904);
         assert_eq!(dt.month, 1);
@@ -374,7 +329,6 @@ mod tests {
 
     #[test]
     fn date_format_ignores_quoted() {
-        // Quoted text should not trigger date detection
         assert!(!is_date_format_string("\"day\""));
         assert!(!is_date_format_string("#,##0.00\" days\""));
     }

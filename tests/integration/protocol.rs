@@ -235,22 +235,39 @@ fn sample_server_resources(pid: u32) -> (u64, u32) {
         ) -> i32;
     }
 
-    // Safety: the PID belongs to the live child owned by `session`.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the PID belongs to the live child owned by `session`."
+    )]
     let process =
         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
     assert!(!process.is_null(), "open server process");
-    // Safety: the zeroed C structure receives its size before the API call.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the zeroed C structure receives its size before the API call."
+    )]
     let mut counters: ProcessMemoryCounters = unsafe { mem::zeroed() };
     counters.cb = u32::try_from(mem::size_of::<ProcessMemoryCounters>()).expect("counter size");
-    // Safety: the handle is live and the output pointer remains valid for the call.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the handle is live and the output pointer remains valid for the call."
+    )]
     let memory_result = unsafe { K32GetProcessMemoryInfo(process, &raw mut counters, counters.cb) };
     assert_ne!(memory_result, 0);
     let mut handles = 0_u32;
-    // Safety: the handle is live and `handles` is a writable output parameter.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the handle is live and `handles` is a writable output parameter."
+    )]
     let handle_result = unsafe { GetProcessHandleCount(process, &raw mut handles) };
     assert_ne!(handle_result, 0);
-    // Safety: this function owns the query handle and closes it exactly once.
-    unsafe { CloseHandle(process) };
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "this function owns the query handle and closes it exactly once."
+    )]
+    unsafe {
+        CloseHandle(process)
+    };
     (counters.working_set_size as u64, handles)
 }
 

@@ -4,9 +4,6 @@ use agentshim::{
 };
 use serde_json::{Value, json};
 
-/// Descriptions are written for a model that can only act on what it can observe, so a
-/// server-side setting it cannot read must never appear in one: naming it says "the
-/// behaviour of omitting this argument is unknowable to you".
 #[test]
 fn descriptions_never_reference_server_environment() {
     for scope in [ReadScope::Normal, ReadScope::Unrestricted] {
@@ -18,11 +15,6 @@ fn descriptions_never_reference_server_environment() {
     }
 }
 
-/// The descriptions instruct the caller to copy continuation values out of the response
-/// verbatim, which is only true while the renderers still emit those exact field names.
-/// Both ends are pinned to the same constants, so renaming one without the other fails
-/// here rather than silently leaving the caller following an instruction that no longer
-/// matches any output.
 #[test]
 fn descriptions_quote_real_continuation_markers() {
     for scope in [ReadScope::Normal, ReadScope::Unrestricted] {
@@ -65,9 +57,6 @@ fn descriptions_quote_real_continuation_markers() {
     }
 }
 
-/// Every tool description, argument description, and title as one string. Scanning the
-/// whole catalog rather than walking it field by field keeps the check total: a leak into
-/// a field nobody thought to visit still fails.
 fn serialized_catalog(scope: ReadScope) -> String {
     serde_json::to_string(&AgentShim::tools_result_for(scope)).expect("serialize tools")
 }

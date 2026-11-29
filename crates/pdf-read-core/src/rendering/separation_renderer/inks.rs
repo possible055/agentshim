@@ -1,14 +1,5 @@
 use super::*;
 
-/// Collect all ink names present on a page.
-///
-/// CMYK is always returned regardless of whether the page actually uses
-/// CMYK content; unused process plates are filtered out by the per-plate
-/// short-circuit in [`render_separations`].
-///
-/// Spot inks come from [`PdfDocument::get_page_inks_deep`], which walks
-/// the page's content stream into nested Form XObjects (§8.10) so spots
-/// declared in form-local resources are discovered.
 pub(super) fn collect_page_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<String>> {
     let mut inks = vec![
         "Cyan".to_string(),
@@ -27,8 +18,6 @@ pub(super) fn collect_page_inks(doc: &PdfDocument, page_num: usize) -> Result<Ve
     Ok(inks)
 }
 
-/// Walk the content stream (and any Form XObjects it references) and
-/// collect every ink name that could possibly appear on the page.
 pub(super) fn collect_referenced_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<String>> {
     let resources = doc.get_page_resources(page_num)?;
     let color_spaces = load_color_spaces(doc, &resources)?;
@@ -112,13 +101,6 @@ pub(super) fn scan_operators_for_inks(
                                         )?;
                                     }
                                 } else if subtype == Some("Image") {
-                                    // §8.9: image XObjects carry their own
-                                    // /ColorSpace declaration and contribute
-                                    // their colorants without needing a
-                                    // colour-setting operator in the content
-                                    // stream. Surface those inks so the
-                                    // per-plate short-circuit doesn't drop
-                                    // the image's plates as empty.
                                     let resolved = resolve_image_color_space(
                                         dict,
                                         color_spaces,
@@ -158,8 +140,6 @@ pub(super) fn scan_operators_for_inks(
                                                 }
                                             }
                                         }
-                                        // RGB / Gray / Unknown contribute no
-                                        // plates per the renderer's policy.
                                         _ => {}
                                     }
                                 }
@@ -181,7 +161,6 @@ pub(super) fn inks_from_space(
     doc: &PdfDocument,
     out: &mut Vec<String>,
 ) {
-    // Honour DefaultCMYK/RGB/Gray remap (RED #2 — see resolve_color_space).
     let space = resolve_color_space(space_name, color_spaces, resources, doc);
     match space {
         ResolvedSpace::Cmyk | ResolvedSpace::IccCmyk => {
@@ -192,9 +171,6 @@ pub(super) fn inks_from_space(
             }
         }
         ResolvedSpace::Separation(name) => {
-            // §8.6.6.4: /All marks every output separation — list CMYK so the
-            // per-plate short-circuit in render_separations doesn't skip them.
-            // /None paints nothing and never names a plate.
             if name == "All" {
                 for ink in ["Cyan", "Magenta", "Yellow", "Black"] {
                     if !out.iter().any(|s| s == ink) {

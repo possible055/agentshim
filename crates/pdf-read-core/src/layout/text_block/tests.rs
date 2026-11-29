@@ -1,9 +1,5 @@
 use super::*;
 
-// The provenance fact reaches every JSON/serde binding (WASM, Go, Ruby,
-// Java's structured extraction, ...) through span serialization: present as
-// a stable label when known, omitted when absent so existing output is
-// byte-identical.
 #[test]
 fn provenance_serializes_as_stable_label_and_omits_when_absent() {
     let mut span = TextSpan {
@@ -79,7 +75,6 @@ fn test_text_span_is_monospace_set() {
     };
     assert!(span.is_monospace);
 
-    // to_chars should propagate is_monospace
     let chars = span.to_chars();
     for c in &chars {
         assert!(
@@ -124,11 +119,9 @@ fn test_to_chars_uses_char_widths_when_available() {
     };
     let chars = span.to_chars();
     assert_eq!(chars.len(), 2);
-    // First char: x=10, width=10
     assert!((chars[0].bbox.x - 10.0).abs() < 0.001);
     assert!((chars[0].bbox.width - 10.0).abs() < 0.001);
     assert!((chars[0].advance_width - 10.0).abs() < 0.001);
-    // Second char: x=20, width=20
     assert!((chars[1].bbox.x - 20.0).abs() < 0.001);
     assert!((chars[1].bbox.width - 20.0).abs() < 0.001);
     assert!((chars[1].advance_width - 20.0).abs() < 0.001);
@@ -139,12 +132,10 @@ fn test_to_chars_falls_back_to_uniform_when_no_widths() {
     let span = TextSpan {
         text: "AB".to_string(),
         bbox: Rect::new(10.0, 20.0, 30.0, 12.0),
-        // char_widths left empty (default)
         ..TextSpan::default()
     };
     let chars = span.to_chars();
     assert_eq!(chars.len(), 2);
-    // Uniform division: 30.0 / 2 = 15.0 each
     assert!((chars[0].bbox.width - 15.0).abs() < 0.001);
     assert!((chars[1].bbox.width - 15.0).abs() < 0.001);
     assert!((chars[0].bbox.x - 10.0).abs() < 0.001);
@@ -156,12 +147,11 @@ fn test_to_chars_handles_mismatched_widths_gracefully() {
     let span = TextSpan {
         text: "ABC".to_string(),
         bbox: Rect::new(0.0, 0.0, 30.0, 12.0),
-        char_widths: vec![5.0, 10.0], // only 2 widths for 3 chars
+        char_widths: vec![5.0, 10.0],
         ..TextSpan::default()
     };
     let chars = span.to_chars();
     assert_eq!(chars.len(), 3);
-    // Should fall back to uniform: 30.0 / 3 = 10.0 each
     assert!((chars[0].bbox.width - 10.0).abs() < 0.001);
     assert!((chars[1].bbox.width - 10.0).abs() < 0.001);
     assert!((chars[2].bbox.width - 10.0).abs() < 0.001);
@@ -169,33 +159,25 @@ fn test_to_chars_handles_mismatched_widths_gracefully() {
 
 #[test]
 fn test_to_chars_prefers_char_x_offsets_over_widths() {
-    // char_x_offsets carry positions that DIVERGE from a prefix-sum of
-    // char_widths (simulating TJ-kerning drift). to_chars must honor the
-    // offsets for origin_x / bbox.x while still taking widths from
-    // char_widths (the unchanged Indic-guarded model).
     let span = TextSpan {
         text: "AB".to_string(),
         bbox: Rect::new(10.0, 20.0, 30.0, 12.0),
         char_widths: vec![10.0, 20.0],
-        char_x_offsets: vec![10.0, 25.0], // NOT 10.0, 20.0 (prefix-sum)
+        char_x_offsets: vec![10.0, 25.0],
         ..TextSpan::default()
     };
     let chars = span.to_chars();
     assert_eq!(chars.len(), 2);
-    // Positions come from char_x_offsets, not the prefix-sum of widths.
     assert!((chars[0].origin_x - 10.0).abs() < 0.001);
     assert!((chars[0].bbox.x - 10.0).abs() < 0.001);
     assert!((chars[1].origin_x - 25.0).abs() < 0.001);
     assert!((chars[1].bbox.x - 25.0).abs() < 0.001);
-    // Widths remain sourced from char_widths (unchanged model).
     assert!((chars[0].bbox.width - 10.0).abs() < 0.001);
     assert!((chars[1].bbox.width - 20.0).abs() < 0.001);
 }
 
 #[test]
 fn test_to_chars_empty_offsets_is_byte_identical_fallback() {
-    // Empty char_x_offsets (the default) must produce exactly the legacy
-    // char_widths path — same positions and widths.
     let with_offsets = TextSpan {
         text: "AB".to_string(),
         bbox: Rect::new(10.0, 20.0, 30.0, 12.0),
@@ -218,24 +200,21 @@ fn test_to_chars_empty_offsets_is_byte_identical_fallback() {
         assert!((ca.bbox.x - cb.bbox.x).abs() < 1e-6);
         assert!((ca.bbox.width - cb.bbox.width).abs() < 1e-6);
     }
-    // And it matches the documented legacy positions.
     assert!((a[0].bbox.x - 10.0).abs() < 0.001);
     assert!((a[1].bbox.x - 20.0).abs() < 0.001);
 }
 
 #[test]
 fn test_to_chars_offset_count_mismatch_falls_back() {
-    // Offsets that do not cover every glyph must be ignored (legacy path).
     let span = TextSpan {
         text: "ABC".to_string(),
         bbox: Rect::new(0.0, 0.0, 30.0, 12.0),
         char_widths: vec![10.0, 10.0, 10.0],
-        char_x_offsets: vec![0.0, 15.0], // 2 offsets for 3 chars
+        char_x_offsets: vec![0.0, 15.0],
         ..TextSpan::default()
     };
     let chars = span.to_chars();
     assert_eq!(chars.len(), 3);
-    // Falls through to char_widths prefix-sum: 0, 10, 20.
     assert!((chars[0].bbox.x - 0.0).abs() < 0.001);
     assert!((chars[1].bbox.x - 10.0).abs() < 0.001);
     assert!((chars[2].bbox.x - 20.0).abs() < 0.001);
@@ -247,8 +226,6 @@ fn test_to_chars_out_of_bounds_offsets_fall_back_to_span_geometry() {
         text: "1".to_string(),
         bbox: Rect::new(216.0, 315.0, 4.0, 7.0),
         char_widths: vec![4.0],
-        // A repeated digit elsewhere on the same baseline was incorrectly
-        // stamped onto this superscript run.
         char_x_offsets: vec![252.0],
         ..TextSpan::default()
     };
@@ -262,8 +239,6 @@ fn test_to_chars_out_of_bounds_offsets_fall_back_to_span_geometry() {
 
 #[test]
 fn text_rise_zero_serde_omitted() {
-    // A default (on-baseline) span must NOT serialize a `text_rise` key, so
-    // existing fixtures stay byte-identical now that the field exists.
     let span = TextSpan {
         text: "x".to_string(),
         ..TextSpan::default()
@@ -274,7 +249,6 @@ fn text_rise_zero_serde_omitted() {
         "zero text_rise must be omitted from serialized output: {json}"
     );
 
-    // A non-zero rise IS serialized (the rejoin signal must survive a round-trip).
     let raised = TextSpan {
         text: "2".to_string(),
         text_rise: 0.33,

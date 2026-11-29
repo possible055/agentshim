@@ -19,16 +19,10 @@ pub const MIN_PDF_IMAGE_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PDF_IMAGE_MEMORY_BYTES: usize = 192 * 1024 * 1024;
 pub const MEMORY_PERMIT_BYTES: usize = 1024;
 pub const MEMORY_GROWTH_BYTES: usize = 1024 * 1024;
-/// PDF work is expensive enough that one call at a time is the whole admission policy.
-/// Not configurable in this version: there is no demonstrated need to tune it, and an
-/// environment variable would be one more way to defeat the resource contract.
+
 pub const MAX_PDF_CALLS: usize = 1;
 pub const PDF_GATE_WAIT: Duration = Duration::from_millis(300);
-/// Wall-clock ceilings for the PDF work inside `execute_prepared`, excluding queue time.
-///
-/// Byte ceilings bound how much one call may allocate, not how long it may run. With a
-/// single-slot gate, "runs forever" is identical to "no other PDF read can ever start",
-/// so a time bound is required for the gate to mean anything.
+
 pub const PDF_TEXT_RUNTIME_LIMIT: Duration = Duration::from_secs(5);
 pub const PDF_IMAGE_RUNTIME_LIMIT: Duration = Duration::from_secs(10);
 pub const OFFICE_RUNTIME_LIMIT: Duration = Duration::from_secs(5);
@@ -44,20 +38,14 @@ pub const PDF_TEXT_MEMORY_BYTES_ENV: &str = "AGENTSHIM_PDF_TEXT_MEMORY_BYTES";
 pub const PDF_IMAGE_MEMORY_BYTES_ENV: &str = "AGENTSHIM_PDF_IMAGE_MEMORY_BYTES";
 pub const RESPECT_GITIGNORE_ENV: &str = "AGENTSHIM_RESPECT_GITIGNORE";
 
-/// Default shelf matching the `tool_timeout_sec = 600` documented in every example. The
-/// server's own execution ceiling stays below this by the cleanup deadline plus protocol
-/// slack so a client configured at the shelf always receives the server's Timeout response
-/// before its `tool_timeout_sec` fires.
 pub const DEFAULT_TOOL_TIMEOUT_SHELF: Duration = Duration::from_secs(600);
-/// Minimum shelf that leaves at least one second of execution time after the cleanup
-/// deadline and protocol slack are subtracted.
+
 pub const MIN_TOOL_TIMEOUT_SHELF: Duration = Duration::from_secs(15);
 pub const MAX_TOOL_TIMEOUT_SHELF: Duration = Duration::from_secs(3600);
 pub const DEFAULT_BACKGROUND_JOB_TIMEOUT_MAX: Duration = Duration::from_mins(30);
 pub const MIN_BACKGROUND_JOB_TIMEOUT_MAX: Duration = Duration::from_secs(600);
 pub const MAX_BACKGROUND_JOB_TIMEOUT_MAX: Duration = Duration::from_secs(14400);
-/// The floor stays at one second so integration tests can exercise the idle watchdog
-/// quickly; the watchdog is opt-in, so the low bound costs nothing in production.
+
 pub const MIN_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_IDLE_TIMEOUT: Duration = Duration::from_hours(24);
 
@@ -78,15 +66,12 @@ pub struct RuntimeConfig {
     pub memory_bytes: usize,
     pub tool_timeout_shelf: Duration,
     pub background_job_timeout_max: Duration,
-    /// Optional host idle-watchdog deadline. `None` disables the watchdog.
+
     pub idle_timeout: Option<Duration>,
     pub respect_gitignore: bool,
 }
 
 impl RuntimeConfig {
-    /// Build production defaults for an embedded host without consulting the
-    /// process environment. Embedders may adjust the returned value from their
-    /// own typed configuration before constructing [`crate::runtime::RuntimeResources`].
     #[must_use]
     pub fn for_host_defaults() -> Self {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
@@ -114,12 +99,6 @@ impl RuntimeConfig {
         }
     }
 
-    /// Resolve bounded runtime parallelism, including the optional worker override.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid input when either runtime environment override is outside its
-    /// documented integer range.
     pub fn from_env() -> io::Result<Self> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let default_workers = default_worker_lanes(available);
@@ -181,8 +160,6 @@ impl RuntimeConfig {
         let windows_job_limits = crate::platform::process::WindowsJobLimits::from_env()?;
         #[cfg(not(windows))]
         let windows_job_limits = crate::platform::process::WindowsJobLimits::default();
-        // A per-call reservation larger than the pool it is drawn from could never be
-        // satisfied, so the call would fail at admission on every attempt.
         for (environment, bytes) in [
             (PDF_TEXT_MEMORY_BYTES_ENV, pdf_text_memory_bytes),
             (PDF_IMAGE_MEMORY_BYTES_ENV, pdf_image_memory_bytes),
@@ -262,8 +239,6 @@ pub fn parse_tool_memory_bytes(
     )
 }
 
-/// The grep/glob helper fixes one 8 MiB–1 GiB range for every caller, which cannot
-/// express the narrower per-mode PDF ranges; reusing it would silently widen them.
 pub fn parse_memory_bytes_in_range(
     value: Option<&OsStr>,
     environment: &str,
@@ -369,8 +344,6 @@ pub fn parse_background_job_timeout_max(value: Option<&OsStr>) -> io::Result<Dur
     }
 }
 
-/// Parse the idle-watchdog deadline. Unset disables the watchdog; a set value outside
-/// the documented range fails startup rather than arming a mis-sized watchdog.
 pub fn parse_idle_timeout(value: Option<&OsStr>) -> io::Result<Option<Duration>> {
     match value {
         None => Ok(None),

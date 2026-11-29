@@ -3,56 +3,18 @@ use super::preflight::*;
 use super::*;
 
 impl PdfDocument {
-    /// Extract path (vector graphics) content from a page.
-    ///
-    /// This extracts all vector graphics operations from the page's content stream,
-    /// including lines, curves, rectangles, and shapes.
-    ///
-    /// # Arguments
-    ///
-    /// * `page_index` - Zero-based page index
-    ///
-    /// # Returns
-    ///
-    /// A vector of `PathContent` objects representing all paths on the page.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # use pdf_oxide::document::PdfDocument;
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut doc = PdfDocument::open("example.pdf")?;
-    ///
-    /// // Extract paths from first page
-    /// let paths = doc.extract_paths(0)?;
-    ///
-    /// for path in paths {
-    ///     println!("Path with {} operations, bbox: {:?}",
-    ///         path.operations.len(), path.bbox);
-    ///     if path.has_stroke() {
-    ///         println!(" Stroked with width: {}", path.stroke_width);
-    ///     }
-    ///     if path.has_fill() {
-    ///         println!(" Filled");
-    ///     }
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
     pub fn extract_paths(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
         use crate::content::{parse_content_stream_paths_only, Operator};
         use crate::elements::{LineCap, LineJoin};
         use crate::extractors::paths::{FillRule, PathExtractor, PathGraphicsStateStack};
         use crate::layout::Color;
 
-        // Get page object and content stream
         let page = self.get_page(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
         })?;
 
-        // Get content stream data — skip page on decode failure (Annex I)
         let content_data = match self.get_page_content_data(page_index) {
             Ok(data) => data,
             Err(e) => {
@@ -80,7 +42,6 @@ impl PdfDocument {
         let mut extractor = PathExtractor::new();
         let mut state_stack = PathGraphicsStateStack::new();
 
-        // Resolve and set page resources for XObject processing
         if let Some(resources) = page_dict.get("Resources") {
             let resolved_resources = if let Some(ref_obj) = resources.as_reference() {
                 self.load_object(ref_obj)?
@@ -90,10 +51,8 @@ impl PdfDocument {
             extractor.set_resources(resolved_resources);
         }
 
-        // Process each operator
         for op in operators {
             match op {
-                // Graphics state operators
                 Operator::SaveState => {
                     state_stack.save();
                 }
@@ -104,12 +63,10 @@ impl PdfDocument {
                 Operator::Cm { a, b, c, d, e, f } => {
                     let state = state_stack.current_mut();
                     let new_matrix = crate::content::Matrix { a, b, c, d, e, f };
-                    // PDF spec ISO 32000-1:2008 §8.3.4: cm concatenates as M_cm × CTM
                     state.ctm = new_matrix.multiply(&state.ctm);
                     extractor.set_ctm(state.ctm);
                 }
 
-                // Color operators (stroke)
                 Operator::SetStrokeRgb { r, g, b } => {
                     state_stack.current_mut().stroke_color_rgb = (r, g, b);
                     extractor.set_stroke_color(Color::new(r, g, b));
@@ -124,7 +81,6 @@ impl PdfDocument {
                     extractor.set_stroke_color(Color::new(r, g, b));
                 }
 
-                // Color operators (fill)
                 Operator::SetFillRgb { r, g, b } => {
                     state_stack.current_mut().fill_color_rgb = (r, g, b);
                     extractor.set_fill_color(Color::new(r, g, b));
@@ -139,7 +95,6 @@ impl PdfDocument {
                     extractor.set_fill_color(Color::new(r, g, b));
                 }
 
-                // Line style operators
                 Operator::SetLineWidth { width } => {
                     state_stack.current_mut().line_width = width;
                     extractor.set_line_width(width);
@@ -163,7 +118,6 @@ impl PdfDocument {
                     extractor.set_line_join(join);
                 }
 
-                // Path construction operators
                 Operator::MoveTo { x, y } => {
                     extractor.move_to(x, y);
                 }
@@ -198,7 +152,6 @@ impl PdfDocument {
                     extractor.close_path();
                 }
 
-                // Path painting operators
                 Operator::Stroke => {
                     extractor.stroke();
                 }
@@ -215,7 +168,6 @@ impl PdfDocument {
                     extractor.end_path();
                 }
 
-                // Clipping operators
                 Operator::ClipNonZero => {
                     extractor.clip_non_zero();
                 }
@@ -223,7 +175,6 @@ impl PdfDocument {
                     extractor.clip_even_odd();
                 }
 
-                // XObject processing
                 Operator::Do { name } => {
                     if let Err(e) =
                         self.process_form_xobject_paths(&name, &mut extractor, &mut state_stack)
@@ -236,13 +187,6 @@ impl PdfDocument {
                     }
                 }
 
-                // Marked content operators — maintain the active Optional
-                // Content Group (PDF "layer") so each finalized path gets
-                // tagged with the OCG it was emitted under. Per ISO 32000-1
-                // §14.6, every `BDC`/`BMC` must be balanced by an `EMC`,
-                // so we always push (with `None` for non-`/OC` tags) and
-                // always pop — keeps the stack depth in sync with the
-                // marked-content nesting.
                 Operator::BeginMarkedContent { .. } => {
                     extractor.push_oc_layer(None);
                 }
@@ -258,7 +202,6 @@ impl PdfDocument {
                     extractor.pop_oc_layer();
                 }
 
-                // Skip other operators (text, images, etc.)
                 _ => {}
             }
         }
@@ -266,25 +209,6 @@ impl PdfDocument {
         Ok(extractor.finish())
     }
 
-    /// Resolve a `BDC /OC <properties>` property operand to the human-readable
-    /// layer name of the Optional Content it refers to (PDF spec
-    /// ISO 32000-1:2008 §8.11, §14.6).
-    ///
-    /// `properties` is the operand parsed by `Operator::BeginMarkedContentDict`
-    /// — per spec it is either:
-    ///
-    /// 1. An inline dictionary: an OCG (or OCMD) — read its name directly.
-    /// 2. A name (e.g. `/MC0`) that references `<resources> /Properties
-    ///    <name>` → an OCG or OCMD dictionary → read its name.
-    ///
-    /// `resources` is the resource dictionary currently in scope: the page
-    /// `/Resources` at page level, or the active Form XObject's own
-    /// `/Resources` when extracting inside an XObject (§14.6.2, §8.10.1).
-    ///
-    /// Returns `None` for malformed PDFs, missing `/Resources /Properties`
-    /// entries, or optional-content objects without a resolvable name.
-    /// Callers treat `None` as "path belongs to no named layer" — extraction
-    /// continues normally.
     pub(super) fn resolve_oc_layer_name(
         &self,
         resources: Option<&crate::object::Object>,
@@ -292,14 +216,10 @@ impl PdfDocument {
     ) -> Option<String> {
         const OC_NAME_MAX_DEPTH: u8 = 8;
 
-        // Case 1: inline dictionary — the property list itself is the OCG (or
-        // OCMD) dictionary.
         if let Some(dict) = properties.as_dict() {
             return self.read_oc_name(dict, OC_NAME_MAX_DEPTH);
         }
 
-        // Case 2: name reference (e.g. `/MC0`) — resolve through the current
-        // resource dict's `/Properties` subdictionary.
         let prop_name = properties.as_name()?;
         let resources_obj = self.deref_object(resources?)?;
         let properties_dict = resources_obj.as_dict()?.get("Properties")?;
@@ -309,21 +229,6 @@ impl PdfDocument {
         self.read_oc_name(target_obj.as_dict()?, OC_NAME_MAX_DEPTH)
     }
 
-    /// Read the human-readable layer name from an Optional Content dictionary.
-    ///
-    /// - An **OCG** (§8.11.2.1) carries its label in `/Name` — a PDF *text
-    ///   string*, decoded via [`Self::decode_pdf_text_string`] so
-    ///   PDFDocEncoding (Annex D) and UTF-16 (BE/LE, with BOM) layer names
-    ///   round-trip identically to the rest of the library.
-    /// - An **OCMD** (§8.11.3.2, Table 99) has no `/Name` of its own; its
-    ///   member OCGs live in `/OCGs`, which is *either* a single OCG *or* an
-    ///   array of them (array entries may be `null`). We follow the first
-    ///   entry that resolves to a dictionary and read its name.
-    ///
-    /// `depth` bounds the `/OCGs` chain so a malformed PDF whose membership
-    /// dictionary points back to another OCMD cannot recurse forever.
-    /// Returns `None` for missing / non-dictionary / nameless inputs — the
-    /// path is simply left unlabelled.
     pub(super) fn read_oc_name(
         &self,
         dict: &std::collections::HashMap<String, crate::object::Object>,
@@ -335,33 +240,24 @@ impl PdfDocument {
             return None;
         }
 
-        // OCMD: no /Name of its own — follow /OCGs to the first member OCG.
         if matches!(dict.get("Type").and_then(|t| t.as_name()), Some("OCMD")) {
             let ocgs = self.deref_object(dict.get("OCGs")?)?;
             let first_ocg = match ocgs.as_array() {
-                // /OCGs as an array: first entry that derefs to a dictionary.
                 Some(entries) => entries
                     .iter()
                     .find_map(|e| self.deref_object(e).filter(|o| o.as_dict().is_some())),
-                // /OCGs as a single OCG (already a dictionary).
                 None => Some(ocgs.clone()),
             };
             return self.read_oc_name(first_ocg?.as_dict()?, depth - 1);
         }
 
-        // OCG (or inline property dict): /Name is a PDF text string.
         match dict.get("Name")? {
             Object::String(bytes) => Some(Self::decode_pdf_text_string(bytes)),
-            // Tolerate a /Name written as a PDF name object (non-conformant,
-            // but seen in real exports).
             Object::Name(s) => Some(s.clone()),
             _ => None,
         }
     }
 
-    /// Dereference one level of indirection, loading the target object;
-    /// pass direct objects through unchanged. `None` if a reference fails to
-    /// load — callers treat that as "unresolvable, leave unlabelled".
     pub(super) fn deref_object(
         &self,
         obj: &crate::object::Object,
@@ -372,35 +268,16 @@ impl PdfDocument {
         }
     }
 
-    /// Extract rectangles from a page (v0.3.14).
-    ///
-    /// Identifies paths that form axis-aligned rectangles.
     pub fn extract_rects(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
         let paths = self.extract_paths(page_index)?;
         Ok(paths.into_iter().filter(|p| p.is_rectangle()).collect())
     }
 
-    /// Extract straight lines from a page (v0.3.14).
-    ///
-    /// Identifies paths that form a single straight line segment.
     pub fn extract_lines(&self, page_index: usize) -> Result<Vec<crate::elements::PathContent>> {
         let paths = self.extract_paths(page_index)?;
         Ok(paths.into_iter().filter(|p| p.is_straight_line()).collect())
     }
 
-    /// Extract tables from a page (v0.3.14).
-    ///
-    /// Uses a hybrid spatial algorithm that combines text alignment and vector lines
-    /// for robust table detection without explicit structure markup.
-    ///
-    /// # Example
-    ///
-    /// ```ignore
-    /// let tables = doc.extract_tables(0)?;
-    /// for table in tables {
-    ///     println!("Table with {} rows and {} columns", table.rows.len(), table.col_count);
-    /// }
-    /// ```
     pub fn extract_tables(
         &self,
         page_index: usize,
@@ -411,7 +288,6 @@ impl PdfDocument {
         )
     }
 
-    /// Extract tables from a page using a custom configuration (v0.3.14).
     pub fn extract_tables_with_config(
         &self,
         page_index: usize,
@@ -419,18 +295,13 @@ impl PdfDocument {
     ) -> Result<Vec<crate::structure::table_extractor::Table>> {
         use crate::structure::spatial_table_detector::detect_tables_with_lines;
 
-        // Use words instead of spans for better granularity.
-        // This ensures that strings with spaces are split into separate columns
-        // for the spatial detector.
         let words = self.extract_words(page_index)?;
-        // Use all table primitives (lines, rectangles, borders) not just straight lines
         let lines: Vec<_> = self
             .extract_paths(page_index)?
             .into_iter()
             .filter(|p| p.is_table_primitive())
             .collect();
 
-        // Convert Words to TextSpans for the spatial detector
         let spans: Vec<_> = words
             .into_iter()
             .map(|w| crate::layout::TextSpan {
@@ -467,11 +338,6 @@ impl PdfDocument {
             })
             .collect();
 
-        // Same prose-rejection filter `extract_page_tables` applies to the
-        // extract_text/to_markdown/to_html path — this public API called
-        // `detect_tables_with_lines` directly with no post-filter at all, so
-        // it was already able to fabricate/garble tables on any prose-shaped
-        // spatial candidate, independent of anything else in this function.
         Ok(detect_tables_with_lines(&spans, &lines, &config)
             .into_iter()
             .filter(|t| t.is_real_grid() && !looks_like_prose_table(t))

@@ -1,9 +1,5 @@
 use super::*;
 
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Tm operator batching optimization
-// ========================================================================
-
 #[test]
 fn test_tm_continuation_same_line() {
     let mut extractor = TextExtractor::new();
@@ -11,8 +7,6 @@ fn test_tm_continuation_same_line() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Character-by-character Tm+Tj pattern on same line
-    // The optimization should batch these into fewer spans
     let stream = b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (H) Tj 1 0 0 1 106 700 Tm (i) Tj ET";
     let spans = extractor.extract_text_spans(stream).unwrap();
 
@@ -35,14 +29,11 @@ fn test_tm_different_line_flushes() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Tm to different Y should flush buffer and start new span
     let stream = b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (A) Tj 1 0 0 1 100 680 Tm (B) Tj ET";
     let spans = extractor.extract_text_spans(stream).unwrap();
 
-    // Should have at least 2 spans (different lines)
     assert!(
         spans.len() >= 2 || {
-            // Or could be merged if within merge range
             let text: String = spans
                 .iter()
                 .map(|s| s.text.as_str())
@@ -53,25 +44,17 @@ fn test_tm_different_line_flushes() {
     );
 }
 
-// ========================================================================
-// TESTS: merge_tm_tj_runs opt-out (#488)
-// ========================================================================
-
-/// With the default config (merge_tm_tj_runs = true), multiple Tm+Tj operators
-/// on the same line are batched into a single span.
 #[test]
 fn test_merge_tm_tj_runs_default_merges() {
     let mut extractor = TextExtractor::new();
-    extractor.merging_config = SpanMergingConfig::legacy(); // fixed thresholds, merging on
+    extractor.merging_config = SpanMergingConfig::legacy();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Three separate Tm+Tj on the same baseline (same Y, same a/b/c/d, ascending e)
     let stream =
         b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (A) Tj 1 0 0 1 107 700 Tm (B) Tj 1 0 0 1 114 700 Tm (C) Tj ET";
     let spans = extractor.extract_text_spans(stream).unwrap();
 
-    // All three characters must be present
     let text: String = spans.iter().map(|s| s.text.as_str()).collect();
     assert!(
         text.contains('A') && text.contains('B') && text.contains('C'),
@@ -79,8 +62,6 @@ fn test_merge_tm_tj_runs_default_merges() {
         text
     );
 
-    // The default merging should combine them into fewer spans than the number
-    // of Tm operators (3 Tms should not produce 3 separate spans)
     assert!(
         spans.len() < 3,
         "Default merge_tm_tj_runs=true should combine same-line Tm+Tj into fewer than 3 spans, got {} spans",
@@ -88,7 +69,6 @@ fn test_merge_tm_tj_runs_default_merges() {
     );
 }
 
-/// With merge_tm_tj_runs = false, each Tm operator starts a fresh span.
 #[test]
 fn test_merge_tm_tj_runs_disabled_splits() {
     let mut extractor = TextExtractor::new();
@@ -99,12 +79,10 @@ fn test_merge_tm_tj_runs_disabled_splits() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Three separate Tm+Tj on the same baseline
     let stream =
         b"BT /F1 12 Tf 1 0 0 1 100 700 Tm (A) Tj 1 0 0 1 107 700 Tm (B) Tj 1 0 0 1 114 700 Tm (C) Tj ET";
     let spans = extractor.extract_text_spans(stream).unwrap();
 
-    // All three characters must still be present
     let text: String = spans.iter().map(|s| s.text.as_str()).collect();
     assert!(
         text.contains('A') && text.contains('B') && text.contains('C'),
@@ -112,10 +90,6 @@ fn test_merge_tm_tj_runs_disabled_splits() {
         text
     );
 
-    // With merge disabled, each Tm flushes the buffer, so we get more spans
-    // than with merging enabled (post-processing merge_adjacent_spans may combine
-    // some, but at minimum we should get spans >= 1; the key invariant is that
-    // the span count here is NOT reduced by the Tm-continuation shortcut)
     assert!(
         spans.len() >= 2,
         "merge_tm_tj_runs=false should not batch same-line runs; expected >= 2 spans, got {}",
@@ -123,20 +97,14 @@ fn test_merge_tm_tj_runs_disabled_splits() {
     );
 }
 
-// ========================================================================
-// NEW COMPREHENSIVE TESTS: Edge cases
-// ========================================================================
-
 #[test]
 fn test_extract_with_zero_font_size() {
     let mut extractor = TextExtractor::new();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Zero font size is technically valid in PDF
     let stream = b"BT /F1 0 Tf 100 700 Td (X) Tj ET";
     let result = extractor.extract(stream);
-    // Should not panic
     assert!(result.is_ok());
 }
 
@@ -146,7 +114,6 @@ fn test_extract_with_negative_font_size() {
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // Negative font size inverts text
     let stream = b"BT /F1 -12 Tf 100 700 Td (X) Tj ET";
     let result = extractor.extract(stream);
     assert!(result.is_ok());
@@ -163,17 +130,12 @@ fn test_extract_with_very_large_coordinate() {
     assert_eq!(chars.len(), 1);
 }
 
-// ========================================================================
-// COVERAGE TESTS: Color space operators (SetFillColor/SetStrokeColor)
-// ========================================================================
-
 #[test]
 fn test_set_fill_color_device_gray() {
     let mut extractor = TextExtractor::new();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
-    // cs sets color space, then sc sets color components
     extractor
         .execute_operator_public(Operator::SetFillColorSpace {
             name: "DeviceGray".to_string(),
@@ -221,7 +183,7 @@ fn test_set_fill_color_device_cmyk() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetFillColor {
-            components: vec![0.0, 0.0, 0.0, 1.0], // the K ink
+            components: vec![0.0, 0.0, 0.0, 1.0],
         })
         .unwrap();
 
@@ -247,7 +209,6 @@ fn test_set_fill_color_lab() {
         .unwrap();
 
     let state = extractor.state_stack.current();
-    // Lab simplified to grayscale: L/100
     assert!((state.fill_color_rgb.0 - 0.5).abs() < 0.01);
 }
 
@@ -299,7 +260,7 @@ fn test_set_fill_color_iccbased_cmyk() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetFillColor {
-            components: vec![1.0, 0.0, 0.0, 0.0], // cyan
+            components: vec![1.0, 0.0, 0.0, 0.0],
         })
         .unwrap();
 
@@ -317,12 +278,11 @@ fn test_set_fill_color_separation() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetFillColor {
-            components: vec![0.8], // tint
+            components: vec![0.8],
         })
         .unwrap();
 
     let state = extractor.state_stack.current();
-    // gray = 1.0 - tint = 0.2
     assert!((state.fill_color_rgb.0 - 0.2).abs() < 0.01);
 }
 
@@ -336,7 +296,7 @@ fn test_set_fill_color_devicen_cmyk() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetFillColor {
-            components: vec![0.0, 0.0, 0.0, 0.5], // 4-component DeviceN
+            components: vec![0.0, 0.0, 0.0, 0.5],
         })
         .unwrap();
 
@@ -354,12 +314,11 @@ fn test_set_fill_color_devicen_single() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetFillColor {
-            components: vec![0.3], // single-component DeviceN
+            components: vec![0.3],
         })
         .unwrap();
 
     let state = extractor.state_stack.current();
-    // gray = 1.0 - 0.3 = 0.7
     assert!((state.fill_color_rgb.0 - 0.7).abs() < 0.01);
 }
 
@@ -371,7 +330,6 @@ fn test_set_fill_color_unknown_space() {
             name: "CustomUnknown".to_string(),
         })
         .unwrap();
-    // This should log warning but not panic
     extractor
         .execute_operator_public(Operator::SetFillColor {
             components: vec![0.5, 0.5],
@@ -416,10 +374,6 @@ fn test_set_fill_color_cal_rgb() {
     assert!((state.fill_color_rgb.1 - 0.1).abs() < 0.01);
     assert!((state.fill_color_rgb.2 - 0.5).abs() < 0.01);
 }
-
-// ========================================================================
-// COVERAGE TESTS: Stroke color operators
-// ========================================================================
 
 #[test]
 fn test_set_stroke_color_device_gray() {
@@ -485,7 +439,7 @@ fn test_set_stroke_color_device_cmyk() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetStrokeColor {
-            components: vec![0.0, 1.0, 0.0, 0.0], // magenta
+            components: vec![0.0, 1.0, 0.0, 0.0],
         })
         .unwrap();
 
@@ -547,10 +501,6 @@ fn test_set_stroke_color_iccbased_cmyk() {
     assert!(state.stroke_color_cmyk.is_some());
 }
 
-// ========================================================================
-// COVERAGE TESTS: Merge adjacent spans - double space prevention
-// ========================================================================
-
 #[test]
 fn test_merge_prevents_double_space() {
     let mut extractor = TextExtractor::new();
@@ -561,7 +511,7 @@ fn test_merge_prevents_double_space() {
             provenance: None,
             text_rise: 0.0,
             artifact_type: None,
-            text: "Hello ".to_string(), // ends with space
+            text: "Hello ".to_string(),
             bbox: Rect::new(100.0, 700.0, 35.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
@@ -589,8 +539,8 @@ fn test_merge_prevents_double_space() {
             provenance: None,
             text_rise: 0.0,
             artifact_type: None,
-            text: " World".to_string(),                // starts with space
-            bbox: Rect::new(136.0, 700.0, 35.0, 12.0), // 1pt gap
+            text: " World".to_string(),
+            bbox: Rect::new(136.0, 700.0, 35.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
             font_weight: FontWeight::Normal,
@@ -598,7 +548,7 @@ fn test_merge_prevents_double_space() {
             mcid: None,
             mcid_scope: None,
             sequence: 1,
-            split_boundary_before: true, // forces merge-with-space path
+            split_boundary_before: true,
             offset_semantic: false,
             is_italic: false,
             is_monospace: false,
@@ -617,16 +567,11 @@ fn test_merge_prevents_double_space() {
 
     extractor.merge_adjacent_spans();
     assert_eq!(extractor.spans.len(), 1);
-    // Should not have "Hello World" (triple space)
     assert!(
         !extractor.spans[0].text.contains("   "),
         "Should prevent triple space"
     );
 }
-
-// ========================================================================
-// COVERAGE TESTS: Partition characters boundary at start
-// ========================================================================
 
 #[test]
 fn test_partition_boundary_at_start() {
@@ -656,22 +601,15 @@ fn test_partition_boundary_at_start() {
         },
     ];
 
-    // Boundary at 0 means empty first cluster
     let clusters = extractor.partition_characters_by_boundaries(&chars, vec![0]);
-    // Should have just one cluster (boundary at 0 produces no items before it)
     assert!(!clusters.is_empty());
 }
-
-// ========================================================================
-// COVERAGE TESTS: flush_tj_span_buffer when buffer is Some but empty
-// ========================================================================
 
 #[test]
 fn test_flush_tj_span_buffer_empty_buffer() {
     let mut extractor = TextExtractor::new();
     let state = extractor.state_stack.current().clone();
     extractor.tj_span_buffer = Some(TjBuffer::new(&state, None, None));
-    // Empty buffer should not produce a span
     let before = extractor.spans.len();
     extractor.flush_tj_span_buffer().unwrap();
     assert_eq!(extractor.spans.len(), before);
@@ -690,10 +628,6 @@ fn test_flush_tj_span_buffer_with_content() {
     assert_eq!(extractor.spans.len(), 1);
     assert!(extractor.spans[0].text.contains("Test"));
 }
-
-// ========================================================================
-// COVERAGE TESTS: Merge with offset_semantic space span suppression
-// ========================================================================
 
 #[test]
 fn test_merge_offset_semantic_space_suppression() {
@@ -733,7 +667,7 @@ fn test_merge_offset_semantic_space_suppression() {
             provenance: None,
             text_rise: 0.0,
             artifact_type: None,
-            text: " ".to_string(), // offset_semantic space
+            text: " ".to_string(),
             bbox: Rect::new(130.5, 700.0, 2.0, 12.0),
             font_name: "F1".to_string(),
             font_size: 12.0,
@@ -742,7 +676,7 @@ fn test_merge_offset_semantic_space_suppression() {
             mcid: None,
             mcid_scope: None,
             sequence: 1,
-            split_boundary_before: true, // forcing merge path
+            split_boundary_before: true,
             offset_semantic: true,
             is_italic: false,
             is_monospace: false,
@@ -760,7 +694,6 @@ fn test_merge_offset_semantic_space_suppression() {
     ];
 
     extractor.merge_adjacent_spans();
-    // offset_semantic space should be merged without adding extra space
     let text = &extractor.spans[0].text;
     assert!(
         !text.contains("  "),

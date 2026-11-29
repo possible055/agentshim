@@ -1,11 +1,6 @@
 use super::*;
 
 impl FontInfo {
-    /// Parse encoding from an encoding object.
-    ///
-    /// Phase 3: Parse CIDSystemInfo from CIDFont dictionary
-    /// Extracts Registry, Ordering, and Supplement for character collection identification
-    /// Per PDF Spec ISO 32000-1:2008, Section 9.7.3
     pub(super) fn parse_cidsysteminfo(
         cidfont_dict: &HashMap<String, Object>,
         doc: &PdfDocument,
@@ -17,7 +12,6 @@ impl FontInfo {
                 reason: "CIDFont missing required /CIDSystemInfo entry".to_string(),
             })?;
 
-        // Resolve reference if needed
         let resolved = if let Some(ref_obj) = sysinfo_obj.as_reference() {
             doc.load_object(ref_obj)?
         } else {
@@ -60,18 +54,7 @@ impl FontInfo {
         })
     }
 
-    /// Phase 3: Parse DescendantFonts array for Type0 fonts
-    /// Extracts CIDFont dictionary and related information
-    /// Per PDF Spec ISO 32000-1:2008, Section 9.7.1
-    ///
-    /// Returns: (CIDToGIDMap, CIDSystemInfo, CIDFontType, CIDWidths, DefaultWidth,
-    ///          has_explicit_dw, TrueTypeCMap, (has_font_program, EmbeddedFontData),
-    ///          raw_ascent, raw_descent, vertical_metrics, dw2)
-    ///
-    /// The embedded-font element pairs descriptor `/FontFile{,2,3}` key
-    /// presence with the extracted bytes so callers can tell "no program"
-    /// apart from "program present but failed to load/decode".
-    #[allow(clippy::type_complexity)] // tuple grew incrementally; refactor deferred to a follow-up
+    #[allow(clippy::type_complexity)]
     pub(super) fn parse_descendant_fonts(
         font_dict: &HashMap<String, Object>,
         base_font: &str,
@@ -81,14 +64,14 @@ impl FontInfo {
         Option<CIDSystemInfo>,
         Option<String>,
         Option<HashMap<u16, f32>>,
-        f32,                                   // cid_default_width
-        bool,                                  // has_explicit_dw (F14/F15 fix)
-        Option<TrueTypeCMap>,                  // TrueType cmap from descendant's embedded font
-        (bool, Option<Arc<Vec<u8>>>),          // (/FontFile{,2,3} key present, extracted data)
-        Option<f32>,                           // raw_ascent from descendant FontDescriptor
-        Option<f32>,                           // raw_descent from descendant FontDescriptor
-        Option<HashMap<u16, VerticalMetrics>>, // /W2 per-CID vertical metrics
-        VerticalMetrics,                       // /DW2 default vertical metrics (or spec defaults)
+        f32,
+        bool,
+        Option<TrueTypeCMap>,
+        (bool, Option<Arc<Vec<u8>>>),
+        Option<f32>,
+        Option<f32>,
+        Option<HashMap<u16, VerticalMetrics>>,
+        VerticalMetrics,
     )> {
         let descendant_obj = font_dict
             .get("DescendantFonts")
@@ -100,7 +83,6 @@ impl FontInfo {
                 ),
             })?;
 
-        // Resolve reference if needed
         let resolved = if let Some(ref_obj) = descendant_obj.as_reference() {
             doc.load_object(ref_obj)?
         } else {
@@ -125,7 +107,6 @@ impl FontInfo {
             });
         }
 
-        // Use first element (PDF spec: "Usually contains a single element")
         if array.len() > 1 {
             log::warn!(
                 "Font '{}': DescendantFonts array has {} elements, using first",
@@ -134,18 +115,6 @@ impl FontInfo {
             );
         }
 
-        // accept both indirect
-        // references AND direct dictionary objects in DescendantFonts.
-        // PDF spec §9.7.6 mandates indirect refs, but Persian / Farsi
-        // PDFs from older XeTeX / pdfTeX writers (Nazanin, Yagut,
-        // Mitra, Lotus fonts) commonly inline the CIDFont dict
-        // directly. Older versions rejected the inline form with
-        // "DescendantFonts[0] is not a reference" and fell back to
-        // Identity-H, which emits CIDs as Latin-Extended-B garbage
-        // instead of mapping through the CIDSystemInfo collection.
-        // Accepting the inline form gets the parser past this gate;
-        // bundling the official Adobe-Persian-1-UCS2 /
-        // Adobe-Arabic-1-UCS2 CMap data is a separate follow-up.
         let cidfont_obj_owned;
         let cidfont_dict = match array[0].as_reference() {
             Some(cidfont_ref) => {
@@ -158,8 +127,6 @@ impl FontInfo {
                     })?
             }
             None => {
-                // Inline-dict path — accept it per §9.7.6 lenient
-                // reader posture.
                 log::info!(
                     "Type0 font '{}': DescendantFonts[0] is a direct dictionary \
                      (non-conformant per §9.7.6 but recoverable); parsing inline",
@@ -176,7 +143,6 @@ impl FontInfo {
             }
         };
 
-        // Get CIDFont subtype (required: CIDFontType0 or CIDFontType2)
         let cid_font_type = cidfont_dict
             .get("Subtype")
             .and_then(|obj| obj.as_name())
@@ -189,7 +155,6 @@ impl FontInfo {
             })?
             .to_string();
 
-        // Validate subtype
         if cid_font_type != "CIDFontType0" && cid_font_type != "CIDFontType2" {
             return Err(Error::ParseError {
                 offset: 0,
@@ -200,7 +165,6 @@ impl FontInfo {
             });
         }
 
-        // Parse CIDSystemInfo (required for all CIDFonts)
         let cid_system_info = match Self::parse_cidsysteminfo(cidfont_dict, doc) {
             Ok(info) => Some(info),
             Err(e) => {
@@ -213,11 +177,9 @@ impl FontInfo {
             }
         };
 
-        // Parse CIDToGIDMap (only for CIDFontType2 - TrueType-based)
         let cid_to_gid_map = if cid_font_type == "CIDFontType2" {
             match cidfont_dict.get("CIDToGIDMap") {
                 None => {
-                    // Default to Identity if not specified
                     log::debug!(
                         "Font '{}': CIDToGIDMap not specified, defaulting to Identity",
                         base_font
@@ -225,7 +187,6 @@ impl FontInfo {
                     Some(CIDToGIDMap::Identity)
                 }
                 Some(cidtogid_obj) => {
-                    // Handle Name object "/Identity"
                     if let Some(name) = cidtogid_obj.as_name() {
                         if name == "Identity" {
                             log::debug!("Font '{}': CIDToGIDMap is Identity", base_font);
@@ -236,15 +197,13 @@ impl FontInfo {
                                 base_font,
                                 name
                             );
-                            Some(CIDToGIDMap::Identity) // Fallback
+                            Some(CIDToGIDMap::Identity)
                         }
                     } else if let Some(stream_ref) = cidtogid_obj.as_reference() {
-                        // Handle Stream object (binary uint16 array)
                         match doc.load_object(stream_ref) {
                             Ok(stream_obj) => {
                                 match doc.decode_stream_with_encryption(&stream_obj, stream_ref) {
                                     Ok(stream_data) => {
-                                        // Validate stream length (must be even)
                                         if stream_data.len() % 2 != 0 {
                                             log::warn!(
                                             "Font '{}': CIDToGIDMap stream has odd length {} (must be even). Using Identity fallback.",
@@ -259,7 +218,6 @@ impl FontInfo {
                                         );
                                             Some(CIDToGIDMap::Identity)
                                         } else {
-                                            // Parse big-endian uint16 array
                                             let num_entries = stream_data.len() / 2;
                                             let mut map = Vec::with_capacity(num_entries);
                                             for i in 0..num_entries {
@@ -306,7 +264,6 @@ impl FontInfo {
                 }
             }
         } else {
-            // CIDFontType0 (CFF/OpenType) doesn't use CIDToGIDMap
             log::debug!(
                 "Font '{}': CIDFontType0 (CFF/OpenType) - no CIDToGIDMap needed",
                 base_font
@@ -314,10 +271,7 @@ impl FontInfo {
             None
         };
 
-        // Parse /DW (default width for CIDs) - PDF Spec Section 9.7.4.3
-        // Default is 1000 if not specified
         let dw_value = cidfont_dict.get("DW").and_then(|obj| {
-            // Resolve indirect reference if needed
             let resolved = if let Some(r) = obj.as_reference() {
                 doc.load_object(r).ok()
             } else {
@@ -329,12 +283,9 @@ impl FontInfo {
                 _ => None,
             })
         });
-        // F14/F15 fix: track whether /DW was explicitly present in the PDF.
         let has_explicit_dw = dw_value.is_some();
         let cid_default_width = dw_value.unwrap_or(1000.0);
 
-        // Parse /W array (CID widths) - PDF Spec Section 9.7.4.3
-        // Resolve /W reference if needed before parsing (common for large arrays)
         let resolved_cidfont_dict = if let Some(w_obj) = cidfont_dict.get("W") {
             if let Some(r) = w_obj.as_reference() {
                 match doc.load_object(r) {
@@ -369,9 +320,6 @@ impl FontInfo {
             );
         }
 
-        // Parse /W2 (per-CID vertical metrics) and /DW2 (default vertical
-        // metrics) — ISO 32000-1 §9.7.4.3. Most fonts ship horizontal-only;
-        // when /W2 is absent the per-CID HashMap is never allocated.
         let resolved_for_w2 = if let Some(w2_obj) = cidfont_dict.get("W2") {
             if let Some(r) = w2_obj.as_reference() {
                 match doc.load_object(r) {
@@ -408,23 +356,15 @@ impl FontInfo {
             );
         }
 
-        // Extract TrueType cmap from descendant's FontDescriptor if available.
-        // Type0 parent fonts often have no embedded data — it's on the CIDFont.
         let descendant_tt_cmap = if cid_font_type == "CIDFontType2" {
             Self::extract_truetype_cmap_from_descriptor(cidfont_dict, base_font, doc)
         } else {
             None
         };
 
-        // Extract embedded font data from CIDFont's FontDescriptor.
-        // Per PDF spec, embedded font programs for Type0 fonts live on the
-        // CIDFont descendant's FontDescriptor, not on the Type0 wrapper.
         let descendant_embedded =
             Self::extract_embedded_font_from_descriptor(cidfont_dict, base_font, doc);
 
-        // Extract ascent/descent from the CIDFont's FontDescriptor (§9.7.4 / Table 117).
-        // The Type0 wrapper has no top-level /FontDescriptor, so these values must be
-        // read from the descendant.
         let (desc_raw_ascent, desc_raw_descent) =
             Self::read_raw_ascent_descent_from_descriptor(cidfont_dict, doc);
 

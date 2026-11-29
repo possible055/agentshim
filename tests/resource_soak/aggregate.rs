@@ -252,7 +252,7 @@ fn four_instance_aggregate_process_soak() {
             "peak_descendant_count": peak_descendant_count,
             "settled_descendant_count": 0,
         }));
-        wait_for_next_burst_epoch(iteration, iterations);
+        wait_for_next_burst_epoch(iteration, iterations, &mut sessions);
     }
 
     let server_exit_statuses = sessions.into_iter().map(Session::close).collect::<Vec<_>>();

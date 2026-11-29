@@ -10,7 +10,6 @@ mod handle_color_space_tests {
         HashMap::new()
     }
 
-    /// `[/Indexed /DeviceRGB 1 <00 00 00 FF FF FF>]` as a direct array.
     fn direct_indexed_rgb() -> Object {
         Object::Array(vec![
             Object::Name("Indexed".to_string()),
@@ -30,8 +29,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn helper_resource_name_resolves_to_device_gray() {
-        // `/CS0` → /DeviceGray via the resource map (not a standard device name,
-        // so it is looked up).
         let mut map = empty_map();
         map.insert("CS0".to_string(), Object::Name("DeviceGray".to_string()));
         let entry = Object::Name("CS0".to_string());
@@ -42,7 +39,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn helper_resource_name_resolves_to_indexed() {
-        // `/CS0` → an Indexed array via the resource map: Indexed + base.
         let mut map = empty_map();
         map.insert("CS0".to_string(), direct_indexed_rgb());
         let entry = Object::Name("CS0".to_string());
@@ -53,8 +49,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn helper_standard_device_name_not_resource_resolved() {
-        // A standard device name must resolve directly and never be looked up,
-        // even if the map (incorrectly) shadows it.
         let mut map = empty_map();
         map.insert(
             "DeviceRGB".to_string(),
@@ -66,9 +60,6 @@ mod handle_color_space_tests {
         assert_eq!(base, None);
     }
 
-    /// Build a PDF whose object `99 0 obj` is the given colour-space object, so
-    /// `resolve_color_space_for_handle(99 0 R, .., Some(doc))` can resolve the
-    /// indirect-ref hop. The catalog/pages are minimal placeholders.
     fn pdf_with_cs_object(cs_body: &str) -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets: Vec<(u32, usize)> = Vec::new();
@@ -88,8 +79,6 @@ mod handle_color_space_tests {
         pdf.extend_from_slice(format!("99 0 obj\n{}\nendobj\n", cs_body).as_bytes());
 
         let xref_off = pdf.len();
-        // Emit a single contiguous xref subsection covering 0..=99 with most
-        // entries free; only the objects we wrote are marked in-use.
         let max_id = 99u32;
         pdf.extend_from_slice(format!("xref\n0 {}\n", max_id + 1).as_bytes());
         pdf.extend_from_slice(b"0000000000 65535 f \n");
@@ -113,7 +102,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn helper_indirect_indexed_array_de_indexed() {
-        // `/ColorSpace 99 0 R` where 99 0 obj is `[/Indexed /DeviceRGB 1 <...>]`.
         let doc = crate::document::PdfDocument::from_bytes(pdf_with_cs_object(
             "[/Indexed /DeviceRGB 1 <000000FFFFFF>]",
         ))
@@ -126,7 +114,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn helper_indirect_plain_device_gray() {
-        // `/ColorSpace 99 0 R` where 99 0 obj is `/DeviceGray`.
         let doc =
             crate::document::PdfDocument::from_bytes(pdf_with_cs_object("/DeviceGray")).unwrap();
         let entry = Object::Reference(ObjectRef::new(99, 0));
@@ -137,11 +124,8 @@ mod handle_color_space_tests {
 
     #[test]
     fn inline_indexed_consistent_with_xobject() {
-        // The inline path uses the same helper, so a direct Indexed array must
-        // report `Indexed` + DeviceRGB base — identical to the XObject contract.
         let entry = direct_indexed_rgb();
         let (xobj_cs, xobj_base) = resolve_color_space_for_handle(&entry, &empty_map(), None);
-        // Inline path: same helper, same inputs.
         let (inline_cs, inline_base) = resolve_color_space_for_handle(&entry, &empty_map(), None);
         assert_eq!(xobj_cs, inline_cs);
         assert_eq!(xobj_base, inline_base);
@@ -149,9 +133,6 @@ mod handle_color_space_tests {
         assert_eq!(inline_base, Some(ColorSpace::DeviceRGB));
     }
 
-    /// Build a PDF with an image XObject (object 99) so a handle can be built
-    /// against a real document and `decode()` exercised. The image is a 1×1
-    /// uncompressed sample; `cs_name` is written verbatim as its `/ColorSpace`.
     fn pdf_with_image_xobject(cs_name: &str, sample: &[u8]) -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets: Vec<(u32, usize)> = Vec::new();
@@ -200,9 +181,6 @@ mod handle_color_space_tests {
 
     #[test]
     fn decode_resolves_resource_name_cs() {
-        // Image XObject with `/ColorSpace /CS0`; the page `/Resources/ColorSpace`
-        // maps `/CS0 → /DeviceGray`. Before the fix, decode() failed with
-        // "Unsupported color space: CS0"; now it succeeds.
         let doc = crate::document::PdfDocument::from_bytes(pdf_with_image_xobject("/CS0", &[128]))
             .unwrap();
         let obj_ref = ObjectRef::new(99, 0);
@@ -224,7 +202,6 @@ mod handle_color_space_tests {
 
         assert_eq!(handle.color_space, ColorSpace::DeviceGray);
         assert!(handle.indexed_base().is_none());
-        // decode() must now resolve /CS0 via the stored resource map.
         let image = handle.decode().expect("decode resolves resource-name CS");
         assert_eq!(*image.color_space(), ColorSpace::DeviceGray);
     }
@@ -256,15 +233,9 @@ mod handle_color_space_tests {
 mod png_bytes_panic_safety_tests {
     use super::super::*;
 
-    /// A raw RGB buffer longer than width×height×3 (e.g. a 16-bit-per-component
-    /// image whose samples were not collapsed to 8-bit) must NOT panic the PNG
-    /// encoder — it must surface a recoverable `Error` that crosses the FFI
-    /// boundary so Python/other callers can catch it. Regression for the
-    /// `assertion left == right failed: Invalid buffer length` panic.
     #[test]
     fn to_png_bytes_rejects_oversized_rgb_buffer_without_panicking() {
         let (w, h) = (4u32, 2u32);
-        // Twice the bytes a 4x2 RGB image needs (mimics undownsampled 16-bit).
         let pixels = vec![0u8; (w * h * 3 * 2) as usize];
         let img = PdfImage::new(
             w,
@@ -283,8 +254,6 @@ mod png_bytes_panic_safety_tests {
         );
     }
 
-    /// A correctly sized 8-bit RGB buffer (the shape produced after 16-bit
-    /// samples are downsampled at parse time) encodes to a valid PNG.
     #[test]
     fn to_png_bytes_encodes_correctly_sized_rgb() {
         let (w, h) = (4u32, 2u32);
@@ -306,23 +275,14 @@ mod png_bytes_panic_safety_tests {
         );
     }
 
-    /// The 16→8 reduction rounds `v*255/65535` to nearest and hits the endpoints
-    /// exactly, rather than flooring via a high-byte drop (WS1.8b). The floor
-    /// form `v >> 8` would map 0xFF80 → 0xFF (255) here too, but biases the
-    /// mid-range and interior values downward; these anchors pin the rounding.
     #[test]
     fn reduce_16_to_8_rounds_to_nearest() {
         assert_eq!(reduce_16_to_8(0x00, 0x00), 0, "black stays black");
         assert_eq!(reduce_16_to_8(0xFF, 0xFF), 255, "white stays white");
-        // 0x0080 = 128: 128*255/65535 = 0.498 → rounds to 0; high-byte drop also 0.
         assert_eq!(reduce_16_to_8(0x00, 0x80), 0);
-        // 0x0100 = 256: 256*255/65535 = 0.996 → rounds to 1 (floor >> 8 = 1 too).
         assert_eq!(reduce_16_to_8(0x01, 0x00), 1);
-        // 0x8080 = 32896: 32896*255/65535 = 127.998 → 128; floor >>8 = 0x80 = 128.
         assert_eq!(reduce_16_to_8(0x80, 0x80), 128);
-        // 0xFF7F = 65407: 65407*255/65535 = 254.5 → rounds up to 255; >>8 = 255.
         assert_eq!(reduce_16_to_8(0xFF, 0x7F), 255);
-        // Monotonic and full-range: every high-byte value round-trips near itself.
         for hi in 0u8..=255 {
             let out = reduce_16_to_8(hi, hi);
             assert!(
@@ -339,9 +299,6 @@ mod ccitt_decode_array_polarity_tests {
     use crate::object::Object;
     use std::collections::HashMap;
 
-    /// Pack an MSB-first "0"/"1" bit string into bytes, zero-padding the
-    /// final byte (same convention as the CCITT decoder's own hand-built
-    /// codestream tests in `src/decoders/ccitt.rs`).
     fn pack_bits(bits: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut acc = 0u8;
@@ -361,27 +318,12 @@ mod ccitt_decode_array_polarity_tests {
         bytes
     }
 
-    /// Hand-built CCITT G4 (T.6) codestream for an 8x3 bilevel image whose
-    /// *raw* decoded runs are black-majority: rows 0-1 solid black, row 2
-    /// black with a 2-pixel-wide white notch at columns 3-4. Every run uses
-    /// Horizontal mode ("001" + a Modified-Huffman white-run code + a
-    /// black-run code from ITU-T T.4 - the same tables `decode_row_g4`
-    /// reads), which is reference-line-independent, so each row's bits are
-    /// self-contained and can be verified without tracing 2D prediction:
-    ///   row 0/1: white-run 0 ("00110101"), black-run 8 ("000101")
-    ///   row 2:   white-run 0, black-run 3 ("10"); white-run 2 ("0111"),
-    ///            black-run 3
-    /// This mirrors the real corpus defect (govdocs 00339_005342 page 0):
-    /// some scanners emit a black-majority raw codestream and rely on the
-    /// image's /Decode [1 0] to restore the true white-majority page.
     fn black_majority_g4_stream() -> Vec<u8> {
         let row_all_black = format!("001{}{}", "00110101", "000101");
         let row_notch = format!("001{}{}001{}{}", "00110101", "10", "0111", "10");
         pack_bits(&format!("{row_all_black}{row_all_black}{row_notch}"))
     }
 
-    /// Build a minimal CCITTFaxDecode image XObject (8x3, K=-1) wrapping
-    /// `black_majority_g4_stream`, with an optional `/Decode` override.
     fn ccitt_xobject(decode: Option<[i64; 2]>) -> Object {
         let mut decode_parms = HashMap::new();
         decode_parms.insert("K".to_string(), Object::Integer(-1));
@@ -415,8 +357,6 @@ mod ccitt_decode_array_polarity_tests {
         }
     }
 
-    /// Decode `xobject` to a Luma8 image and count white (0xFF) vs black
-    /// (0x00) pixels.
     fn white_black_counts(xobject: &Object) -> (u32, u32) {
         let img = extract_image_from_xobject(None, xobject, None, None)
             .expect("decode hand-built CCITT test image");
@@ -429,10 +369,6 @@ mod ccitt_decode_array_polarity_tests {
         (white, black)
     }
 
-    /// Baseline: no `/Decode` override (implicit default `[0 1]`), no
-    /// `/BlackIs1`. The raw codestream is black-majority (22/24 px), so the
-    /// correctly-decoded image must stay black-majority - this un-inverted
-    /// case must keep working after the `/Decode` fix below.
     #[test]
     fn default_decode_keeps_raw_black_majority_polarity() {
         let (white, black) = white_black_counts(&ccitt_xobject(None));
@@ -443,12 +379,6 @@ mod ccitt_decode_array_polarity_tests {
         );
     }
 
-    /// The corpus bug (govdocs 00339_005342 page 0): `/Decode [1 0]` on the
-    /// image XObject must invert CCITT polarity, turning this same
-    /// black-majority raw codestream into a white-majority image - a
-    /// mostly-white page with a small black mark - matching poppler.
-    /// Before the fix, `extract_image_from_xobject` never read `/Decode`
-    /// for the CCITT path, so this asserted black-majority (the bug).
     #[test]
     fn decode_1_0_inverts_to_white_majority() {
         let (white, black) = white_black_counts(&ccitt_xobject(Some([1, 0])));
@@ -463,8 +393,6 @@ mod ccitt_decode_array_polarity_tests {
         );
     }
 
-    /// `/Decode [0 1]` written out explicitly is the non-inverted default
-    /// and must behave identically to an absent `/Decode` entry.
     #[test]
     fn decode_0_1_is_a_no_op() {
         let (white, black) = white_black_counts(&ccitt_xobject(Some([0, 1])));
@@ -472,33 +400,16 @@ mod ccitt_decode_array_polarity_tests {
     }
 }
 
-/// Regression coverage for the non-CCITT 1-bit `/DeviceGray` image path:
-/// a raw packed-bit image (no `/Filter`, or `/Filter /FlateDecode`) used
-/// to be unconditionally force-fed through the CCITT decompressor
-/// (`to_dynamic_image`'s single `bits_per_component == 1 &&
-/// DeviceGray` branch had no filter check), which fails to decode
-/// already-unpacked bits as if they were CCITT-compressed data and drops
-/// the image entirely. `/ImageMask` variants of the same filters were
-/// unaffected (they go through the separate `render_image_mask` bit
-/// unpacker), which is why the bug only showed on plain (non-mask)
-/// images.
 #[cfg(test)]
 mod non_ccitt_1bpc_devicegray_tests {
     use super::super::*;
     use crate::object::Object;
     use std::collections::HashMap;
 
-    /// 8x3 raw packed-bit image: rows 0-1 all-black, row 2 black with a
-    /// 2-pixel-wide white notch at columns 3-4 (mirrors the CCITT
-    /// polarity tests' pattern for an easy visual cross-check). Under the
-    /// default `/Decode [0 1]`, sample bit 0 -> black, bit 1 -> white.
     fn black_majority_rows() -> [u8; 3] {
         [0x00, 0x00, 0x18]
     }
 
-    /// Build a minimal 1-bit `/DeviceGray` image XObject wrapping
-    /// `black_majority_rows`, either uncompressed or FlateDecode-filtered,
-    /// with an optional `/Decode` override.
     fn devicegray_1bpc_xobject(flate: bool, decode: Option<[i64; 2]>) -> Object {
         let raw: Vec<u8> = black_majority_rows().to_vec();
         let (filter, data) = if flate {
@@ -552,8 +463,6 @@ mod non_ccitt_1bpc_devicegray_tests {
         (white, black)
     }
 
-    /// Before the fix this failed outright (the CCITT decompressor
-    /// rejects raw packed bits as malformed input), not just mis-decoded.
     #[test]
     fn uncompressed_1bpc_devicegray_decodes_without_ccitt() {
         let (white, black) = white_black_counts(&devicegray_1bpc_xobject(false, None));
@@ -573,10 +482,6 @@ mod non_ccitt_1bpc_devicegray_tests {
         assert_eq!(white, 2);
     }
 
-    /// `/Decode [1 0]` inverts polarity for the non-CCITT path exactly
-    /// like it does for CCITT (ISO 32000-1 §8.9.5.2 Table 90) — the
-    /// bug's fallback path always produced a fully dropped image, so
-    /// there was no polarity to even get wrong before this fix.
     #[test]
     fn decode_1_0_inverts_polarity_on_non_ccitt_path() {
         let (white, black) = white_black_counts(&devicegray_1bpc_xobject(true, Some([1, 0])));

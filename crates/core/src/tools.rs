@@ -24,8 +24,6 @@ pub struct ToolOutput {
     retained_resources: Option<crate::runtime::resources::OutputLease>,
 }
 
-/// Typed view over the stream summaries one foreground process result carries in
-/// its structured content, so hosts read fields instead of JSON pointers.
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessStreamFacts<'a> {
     pub text: &'a str,
@@ -34,8 +32,6 @@ pub struct ProcessStreamFacts<'a> {
     pub omitted_bytes: u64,
 }
 
-/// Typed view over the process facts of one foreground result: the exit label and
-/// both bounded stream summaries.
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessFacts<'a> {
     pub exit_code: Option<&'a str>,
@@ -44,8 +40,6 @@ pub struct ProcessFacts<'a> {
 }
 
 impl ToolOutput {
-    /// The process facts carried in this result's structured content, or `None`
-    /// when the result is not a completed foreground process output.
     #[must_use]
     pub fn process_facts(&self) -> Option<ProcessFacts<'_>> {
         fn stream<'a>(
@@ -129,8 +123,6 @@ impl ToolOutput {
         self.encoded_len() <= budget.page_bytes()
     }
 
-    /// Tighter than [`Self::fits_budget`] for CJK-dense output, which the downstream client
-    /// tokenizes at roughly half the bytes per token that English costs.
     #[cfg(test)]
     pub fn fits_content_budget(&self, budget: &dyn crate::output::CallBudget) -> bool {
         self.encoded_len()

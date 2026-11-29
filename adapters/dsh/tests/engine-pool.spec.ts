@@ -1,6 +1,7 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import { canonicalOrUndefined, EnginePool } from '../src/engine-pool.ts'
 import type { EngineCloseFailure } from '../src/engine-pool.ts'
@@ -21,7 +22,7 @@ describe('EnginePool lifecycle', () => {
     const opened = new Map<string, NativeEngine>([
       [canonicalOrUndefined(firstRoot)!, engine(() => Promise.reject(new Error('injected close failure')))],
       [canonicalOrUndefined(secondRoot)!, engine(async () => {
-        await new Promise(resolve => setTimeout(resolve, 10))
+        await setImmediate()
         secondSettled = true
       })],
     ])

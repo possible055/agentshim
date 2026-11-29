@@ -4,76 +4,57 @@ use crate::core::xml;
 
 use super::cell::{Cell, CellRef, CellValue};
 
-/// A parsed worksheet from `xl/worksheets/sheetN.xml`.
 #[derive(Debug, Clone)]
 pub struct Worksheet {
-    /// Sheet display name.
     pub name: String,
-    /// Data rows.
+
     pub rows: Vec<Row>,
-    /// Hyperlinks defined on this sheet.
+
     pub hyperlinks: Vec<HyperlinkInfo>,
-    /// Layout-preserving text shapes anchored on this worksheet via a
-    /// DrawingML drawing part. Each entry is one `<xdr:sp>` carrying a
-    /// single styled run — populated by the round-trip from
-    /// `to_xlsx_bytes_layout`. Empty when the worksheet has no
-    /// `<xdr:sp>` shapes (the common XLSX case).
+
     pub text_shapes: Vec<WorksheetTextShape>,
-    /// Accessibility text from picture anchors, without raw media payloads.
+
     pub picture_alt_text: Vec<String>,
 }
 
-/// A text shape anchored on a worksheet via a DrawingML drawing part.
-/// Mirrors `xlsx::write::SheetTextShape`.
 #[derive(Debug, Clone)]
 pub struct WorksheetTextShape {
-    /// Text content of the shape.
     pub text: String,
-    /// Bold weight.
+
     pub bold: bool,
-    /// Italic style.
+
     pub italic: bool,
-    /// X anchor in EMU.
+
     pub x_emu: i64,
-    /// Y anchor in EMU.
+
     pub y_emu: i64,
 }
 
-/// A row from `<sheetData>`.
 #[derive(Debug, Clone)]
 pub struct Row {
-    /// Cells in this row.
     pub cells: Vec<Cell>,
 }
 
-/// Hyperlink information from `<hyperlinks>`.
 #[derive(Debug, Clone)]
 pub struct HyperlinkInfo {
-    /// Cell reference like "A1".
     pub cell_ref: String,
-    /// Hyperlink destination.
+
     pub target: HyperlinkTarget,
 }
 
-/// Hyperlink target type.
 #[derive(Debug, Clone)]
 pub enum HyperlinkTarget {
-    /// External URL.
     External(String),
-    /// Internal sheet/cell location.
+
     Internal(String),
 }
 
 impl Worksheet {
-    /// Parse a worksheet XML part.
     pub fn parse(
         xml_data: &[u8],
         name: String,
         rels: &crate::core::relationships::Relationships,
     ) -> crate::core::Result<Self> {
-        // Use plain Reader (not NsReader) for performance — worksheet XML is always
-        // in the SML namespace, so namespace resolution is unnecessary overhead.
-        // This is the hot path: worksheets can have thousands of cells.
         let mut reader = xml::make_fast_reader(xml_data);
         let mut rows = Vec::new();
         let mut cell_count = 0_usize;
@@ -139,7 +120,6 @@ fn parse_hyperlink(
     CellRef::parse(&cell_ref).ok_or_else(|| {
         crate::core::Error::MalformedXml("invalid hyperlink reference".to_owned())
     })?;
-    // r:id → external hyperlink via relationships
     let r_id = xml::optional_attr_str(e, b"r:id")?;
     let location = xml::optional_attr_str(e, b"location")?;
 
@@ -184,7 +164,6 @@ fn validate_hyperlinks(hyperlinks: &[HyperlinkInfo]) -> crate::core::Result<()> 
         .map_err(crate::map_office_error_to_core)
 }
 
-/// Fast row parser using plain Reader (no namespace resolution).
 fn parse_row_fast(
     reader: &mut quick_xml::Reader<&[u8]>,
     start: &quick_xml::events::BytesStart,
@@ -252,7 +231,6 @@ fn parse_empty_cell(e: &quick_xml::events::BytesStart) -> crate::core::Result<Ce
     })
 }
 
-/// Fast cell parser using plain Reader (no namespace resolution).
 fn parse_cell_fast(
     reader: &mut quick_xml::Reader<&[u8]>,
     start: &quick_xml::events::BytesStart,
@@ -345,12 +323,10 @@ fn parse_style_index(element: &quick_xml::events::BytesStart) -> crate::core::Re
         .transpose()
 }
 
-/// Read text content of the current element using fast Reader.
 fn read_text_fast(reader: &mut quick_xml::Reader<&[u8]>) -> crate::core::Result<String> {
     xml::read_text_content_fast(reader)
 }
 
-/// Fast inline string parser: `<is><t>text</t></is>` or `<is><r>...<t>text</t>...</r></is>`.
 fn parse_inline_string_fast(reader: &mut quick_xml::Reader<&[u8]>) -> crate::core::Result<String> {
     let mut text = String::new();
 

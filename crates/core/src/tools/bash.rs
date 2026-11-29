@@ -40,8 +40,6 @@ const MSYS_RETRY_HINT: &str =
 #[cfg(windows)]
 const MSYS2_ARG_CONV_EXCL: &str = "MSYS2_ARG_CONV_EXCL";
 
-/// Injected as constants rather than sourced from a profile, so the invariants are testable in
-/// Rust instead of living in a shell script the operator can edit.
 const BASH_ENVIRONMENT: [(&str, &str); 13] = [
     ("NO_COLOR", "1"),
     ("TERM", "dumb"),
@@ -106,12 +104,6 @@ impl BashTerminateRequest {
 }
 
 impl BashRequest {
-    /// Validate scalar and combination constraints before foreground admission.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for an empty command, an out-of-range timeout, or a
-    /// invalid detached log-path combination.
     pub fn validate(&self, timeout_ceiling_ms: u64) -> Result<(), ProcessError> {
         if self.command.is_empty() {
             return Err(invalid("command must not be empty"));
@@ -182,7 +174,6 @@ impl locate::BashRuntime {
         let environment = bash_environment(self, msys_argument_conversion);
         #[cfg(windows)]
         if self.flavor == ShellFlavor::Bash && command.len() > 8000 {
-            // MSYS truncates long quoted native argv near 8 KiB, below CreateProcessW's limit.
             let mut environment = environment;
             environment
                 .overrides
@@ -195,9 +186,6 @@ impl locate::BashRuntime {
         (self.launch_args(command), environment)
     }
 
-    /// Every command goes through the same non-interactive, profile-free invocation, which is
-    /// what the tool description promises the caller. A busybox dispatcher needs the `sh`
-    /// applet name as an argv prefix; applet-named copies and GNU bash do not.
     pub fn launch_args(&self, command: &str) -> Vec<String> {
         match self.flavor {
             ShellFlavor::Bash => vec![
@@ -214,9 +202,6 @@ impl locate::BashRuntime {
     }
 }
 
-/// Removed from the inherited environment on every bash launch, foreground and detached
-/// alike: non-interactive bash still sources `BASH_ENV` even under `--noprofile --norc`,
-/// and `ENV` is the POSIX-mode twin of the same injection path.
 pub const STRIPPED_INHERITED_ENV: [&str; 2] = ["BASH_ENV", "ENV"];
 
 pub fn bash_environment(
@@ -230,13 +215,9 @@ pub fn bash_environment(
         .push(("LANG".to_owned(), runtime.locale.clone()));
     plan.injected
         .push(("LC_ALL".to_owned(), runtime.locale.clone()));
-    // An override rather than an injection: this must replace the inherited `PATH`, not sit
-    // beside it under a differently cased key.
     if let Some(path) = &runtime.path {
         plan.overrides.push(("PATH".to_owned(), path.clone()));
     }
-    // busybox has no MSYS2 argument rewriting, so `/E` switches always pass through
-    // literally under ash and the parameter is a no-op there.
     #[cfg(windows)]
     if runtime.flavor == ShellFlavor::Bash
         && msys_argument_conversion == MsysArgumentConversion::Disabled
@@ -249,12 +230,6 @@ pub fn bash_environment(
     plan
 }
 
-/// Resolve the probed bash and run one command line through it.
-///
-/// # Errors
-///
-/// Returns validation, bash-discovery, spawn, I/O, cancellation, timeout, cleanup, or output
-/// errors.
 #[cfg(test)]
 pub fn execute_output(
     root: &Arc<RepositoryRoot>,
@@ -340,8 +315,6 @@ pub(crate) fn execute_output_with_capture(
     )
 }
 
-/// One resolved foreground bash launch: the probed bash executable, its `-c`
-/// argv, working directory, locale environment, and timeout.
 #[derive(Debug)]
 pub(crate) struct PreparedBash {
     pub(crate) resolved: ResolvedProgram,
@@ -353,8 +326,6 @@ pub(crate) struct PreparedBash {
     pub(crate) msys_retry_available: bool,
 }
 
-/// Resolve the probed bash and validate one foreground command launch without
-/// spawning it, so a host can wrap the final argv in a sandbox first.
 pub(crate) fn prepare_bash_foreground(
     root: &Arc<RepositoryRoot>,
     locator: &BashLocator,
@@ -393,8 +364,6 @@ pub(crate) fn prepare_bash_foreground(
     })
 }
 
-/// Spawn one prepared foreground bash launch, merged streams, with the same
-/// tree ownership, timeout, capture ceiling, and cancellation as other hosts.
 pub(crate) fn execute_prepared_bash(
     prepared: PreparedBash,
     wrapped_argv: Option<&[String]>,
@@ -503,12 +472,6 @@ fn render_completed_with_budget(
     .map_err(|error| report::normalize_burst_render_error(error, output_budget))
 }
 
-/// Offered from the command text rather than from the child's diagnostics: every native
-/// program words an unknown-switch failure differently, but the syntax that provokes Git
-/// Bash into rewriting the argument is fixed. Deliberately conservative — a missed hint
-/// costs nothing because the parameter is still documented, while a hint on every failing
-/// `ls /tmp` would be noise on the most common commands. The ash backend never rewrites
-/// arguments, so the hint is meaningless there.
 fn msys_retry_available(request: &BashRequest, flavor: ShellFlavor) -> bool {
     cfg!(windows)
         && flavor == ShellFlavor::Bash
@@ -519,8 +482,6 @@ fn msys_retry_available(request: &BashRequest, flavor: ShellFlavor) -> bool {
         && request.command.split_whitespace().any(is_slash_switch)
 }
 
-/// `/E` and `/MIR` are switches; `/tmp` and `/usr/bin` are POSIX paths. Requiring short,
-/// uppercase bodies keeps single-segment absolute paths out.
 fn is_slash_switch(token: &str) -> bool {
     let Some(switch) = token.strip_prefix('/') else {
         return false;

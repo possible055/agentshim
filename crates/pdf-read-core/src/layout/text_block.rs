@@ -1,178 +1,80 @@
-//! Text block representation for layout analysis.
-//!
-//! This module defines structures for representing text elements in a PDF document
-//! with their geometric and styling information.
-
 use crate::extractors::text::ArtifactType;
 use crate::geometry::{Point, Rect};
 use crate::structure::McidScope;
 use std::collections::HashMap;
 
-/// A text span (complete string from a Tj/TJ operator).
-///
-/// This represents text as the PDF specification provides it - complete strings
-/// from text showing operators, not individual characters. This is the correct
-/// approach per PDF spec ISO 32000-1:2008.
-///
-/// Extracting complete strings instead of individual characters:
-/// - Avoids overlapping character issues
-/// - Preserves PDF's text positioning intent
-/// - Matches industry best practices
-/// - More robust for complex layouts
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TextSpan {
-    /// The complete text string
     pub text: String,
-    /// Bounding box of the entire span in PDF coordinates (points)
+
     pub bbox: Rect,
-    /// Font name/family
+
     pub font_name: String,
-    /// Font size in points
+
     pub font_size: f32,
-    /// Font weight (normal or bold)
+
     pub font_weight: FontWeight,
-    /// Font style: italic or normal
+
     pub is_italic: bool,
-    /// Whether the font is monospaced (from PDF font descriptor FixedPitch flag)
+
     pub is_monospace: bool,
-    /// Text color
+
     pub color: Color,
-    /// Marked Content ID (for Tagged PDFs)
+
     pub mcid: Option<u32>,
-    /// Content-stream scope of [`Self::mcid`] (ISO 32000-1:2008 §14.7.4.3).
-    ///
-    /// MCIDs are scoped to a single content stream — page, Form
-    /// XObject, or Tiling Pattern — not to a page globally. When this
-    /// span's `mcid` was emitted inside a Form XObject's content
-    /// stream, `mcid_scope` is `Form(<form_ref>)`; inside a Tiling
-    /// Pattern, `Pattern(<pattern_ref>)`; otherwise `Page(page_index)`
-    /// for the page that owns the top-level content stream the span
-    /// came from.
-    ///
-    /// The struct-tree `/ActualText` applier keys lookups by
-    /// `(mcid_scope, mcid)` so two Form XObjects on the same page that
-    /// each carry MCID 0 do not collide and overwrite each other's
-    /// replacements.
-    ///
-    /// `None` for spans extracted before page-index attribution
-    /// completes (e.g. mid-extraction internal spans) or for synthetic
-    /// test fixtures.
+
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub mcid_scope: Option<McidScope>,
-    /// Extraction sequence number
+
     pub sequence: usize,
-    /// If true, this span was created by splitting fused words
+
     pub split_boundary_before: bool,
-    /// If true, this span was created by the TJ processor as a space
+
     pub offset_semantic: bool,
-    /// Character spacing (Tc parameter)
+
     pub char_spacing: f32,
-    /// Word spacing (Tw parameter)
+
     pub word_spacing: f32,
-    /// Horizontal scaling (Tz parameter)
+
     pub horizontal_scaling: f32,
-    /// If true, was created by WordBoundaryDetector primary detection.
+
     pub primary_detected: bool,
-    /// Artifact type classification for filtered content (PDF Spec Section 14.8.2.2)
+
     pub artifact_type: Option<ArtifactType>,
-    /// Per-character advance widths in user-space points.
-    /// When non-empty and matching text length, to_chars() uses these
-    /// for accurate per-glyph bounding boxes instead of uniform division.
+
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub char_widths: Vec<f32>,
-    /// Accurate per-glyph baseline x-origins (user-space points), sourced from
-    /// the spec-aligned char-level extractor that `extract_chars` uses.
-    ///
-    /// When non-empty and matching `text.chars().count()`, [`Self::to_chars`]
-    /// uses these directly for each glyph's `origin_x` / `bbox.x` instead of
-    /// prefix-summing the nominal `char_widths` from `bbox.x`. The nominal
-    /// widths omit ISO 32000-1:2008 §9.4.3 TJ-array kerning adjustments and the
-    /// full §9.4.4 text-space displacement, so prefix-summing them drifts
-    /// cumulatively along a line; these offsets carry the real positions and so
-    /// do not drift. Empty (the default) preserves the legacy prefix-sum path
-    /// byte-for-byte.
+
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub char_x_offsets: Vec<f32>,
-    /// Heading level (1-6) when this span belongs to a document heading.
-    /// Populated either from the source PDF's structure tree
-    /// (`StructRole::Heading(n)`) or from a font-size-ratio heuristic when
-    /// the PDF is untagged. Layout-preserving DOCX export uses this to
-    /// emit `<w:pStyle w:val="HeadingN"/>` so the output document
-    /// preserves heading semantics for accessibility, navigation, and
-    /// outline panes.
+
     #[serde(skip_serializing_if = "Option::is_none")]
     pub heading_level: Option<u8>,
-    /// Display rotation of the run in degrees, from `atan2(b, a)` of the composed
-    /// text rendering matrix (`T_m × CTM`, ISO 32000-1 §9.4.4), normalised so a
-    /// near-quadrant angle snaps to `0` / `90` / `180` / `-90`. `0.0` for ordinary
-    /// horizontal text. Reading order segregates non-zero-rotation runs out of the
-    /// horizontal flow so they are ordered as their own blocks rather than
-    /// interleaved (the axis-aligned assumptions in the row-band / XY-cut sort do
-    /// not hold for rotated text).
+
     #[serde(skip_serializing_if = "is_zero_f32", default)]
     pub rotation_degrees: f32,
-    /// Writing mode under which the glyphs in this span were emitted.
-    ///
-    /// `0` = horizontal (the overwhelming default), `1` = vertical (tategaki
-    /// / lateral CJK). Set from `GraphicsState::text_wmode` when the span
-    /// is constructed, so each span carries its own writing-mode metadata
-    /// even on mixed-mode pages (e.g. horizontal headings above vertical
-    /// body copy). The reading-order sort consults this to advance
-    /// downward-then-right-to-left within blocks of vertical spans while
-    /// leaving horizontal spans on their existing top-to-bottom,
-    /// left-to-right path.
+
     #[serde(skip_serializing_if = "is_zero_u8", default)]
     pub wmode: u8,
-    /// Baseline shift of this run as a ratio of font size (`Ts ÷ font_size`),
-    /// from the text-rise text-state parameter (ISO 32000-1 §9.3.7). `Ts > 0`
-    /// raises the baseline (superscript), `Ts < 0` lowers it (subscript); `0.0`
-    /// for ordinary on-baseline text. Stored as a ratio (rather than raw points)
-    /// so it is independent of the text/CTM scale and directly comparable to the
-    /// font-size-ratio used by the sub/superscript rejoin. Reading order uses a
-    /// non-zero value as the authoritative, untagged-available signal that the
-    /// run is an off-baseline super/subscript to be rejoined inline rather than
-    /// split onto its own line by the row-band sort.
+
     #[serde(skip_serializing_if = "is_zero_f32", default)]
     pub text_rise: f32,
-    /// True when this span's glyphs were drawn **right-to-left** — successive
-    /// glyphs placed at decreasing x (the producer stored RTL text in LOGICAL
-    /// order and positioned each glyph individually, ISO 32000-1 §14.8.2.3.3
-    /// method 1). Such a span's characters are already in logical order, so the
-    /// structure-path `push_span_text_bidi` must NOT apply its visual→logical
-    /// character reversal to it. Detected from raw draw geometry before any
-    /// reading-order sort (`detect_rtl_draw_direction`) and OR-ed through
-    /// `merge_adjacent_spans`. Default `false` = VISUAL storage (glyphs drawn
-    /// left-to-right, the common case), kept byte-identical. The draw direction
-    /// is the only signal that separates logical- from visual-stored RTL when
-    /// both use base-form characters (no presentation forms, no `/ReversedChars`).
+
     #[serde(skip_serializing_if = "is_false", default)]
     pub rtl_draw_logical: bool,
-    /// Provenance of this span's Unicode text — which ISO 32000-1 §9.10.2
-    /// mapping tier the font offered, as a
-    /// [`MappingProvenance`](crate::fonts::MappingProvenance). `None` when the
-    /// span was not produced by the extractor (synthetic/test spans). A
-    /// [`Fallback`](crate::fonts::MappingProvenance::Fallback) value means the
-    /// font carried no mapping resource, so the text is a fabricated glyph-index
-    /// echo, not read from the file. Runtime metadata only — deliberately not
-    /// serialized (kept out of span JSON so existing output is byte-identical);
-    /// bindings surface it through explicit accessors.
+
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub provenance: Option<crate::fonts::MappingProvenance>,
 }
 
-/// serde skip helper: omit a `false` flag (the common case) from serialized output.
 pub(crate) fn is_false(v: &bool) -> bool {
     !*v
 }
 
-/// serde skip helper: omit a `0` writing mode (horizontal, the common case)
-/// from serialized output so existing fixtures stay unchanged.
 pub(crate) fn is_zero_u8(v: &u8) -> bool {
     *v == 0
 }
 
-/// serde skip helper: omit a `0.0` rotation (the overwhelming common case) from
-/// serialized output so existing fixtures stay unchanged.
 pub(crate) fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
 }
@@ -211,18 +113,12 @@ impl Default for TextSpan {
 }
 
 impl TextSpan {
-    /// Decompose the span into individual characters.
     pub fn to_chars(&self) -> Vec<TextChar> {
         let char_count = self.text.chars().count();
         if char_count == 0 {
             return Vec::new();
         }
 
-        // Preferred path: accurate per-glyph x-origins captured from the
-        // spec-aligned char extractor (ISO 32000-1:2008 §9.4.3 / §9.4.4). These
-        // carry the real text-space positions, so they do not accumulate the
-        // TJ-kerning drift that prefix-summing `char_widths` from `bbox.x`
-        // produces. Only taken when the offsets cover every glyph exactly.
         const OFFSET_BBOX_TOLERANCE: f32 = 0.5;
         let offsets_fit_bbox = self.char_x_offsets.iter().all(|&x| {
             x.is_finite()
@@ -238,9 +134,6 @@ impl TextSpan {
                 .enumerate()
                 .map(|(i, c)| {
                     let char_x = offsets[i];
-                    // Width preference: nominal char_widths (unchanged model)
-                    // when present, else the gap to the next offset, else the
-                    // remainder of the span bbox for the final glyph.
                     let w = if has_widths {
                         self.char_widths[i]
                     } else if i + 1 < char_count {
@@ -271,8 +164,6 @@ impl TextSpan {
                 .collect();
         }
 
-        // Use per-character widths when available and matching text length;
-        // otherwise fall back to uniform division (backward compatible).
         if self.char_widths.len() == char_count {
             let mut x = self.bbox.x;
             self.text
@@ -337,130 +228,40 @@ impl TextSpan {
     }
 }
 
-/// A single character with its position and styling.
-///
-/// NOTE: This is kept for backward compatibility and special use cases.
-/// For normal text extraction, prefer TextSpan which represents complete
-/// text strings as the PDF provides them.
-///
-/// ## Transformation Properties (v0.3.1+)
-///
-/// TextChar now includes transformation information for precise text positioning:
-/// - `origin_x`, `origin_y`: Baseline position (where the character sits)
-/// - `rotation_degrees`: Text rotation angle
-/// - `advance_width`: Horizontal distance to next character
-/// - `matrix`: Full 6-element transformation matrix for advanced use cases
-///
-/// These properties match industry standards.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TextChar {
-    /// The character itself
     pub char: char,
-    /// Bounding box of the character
+
     pub bbox: Rect,
-    /// Font name/family
+
     pub font_name: String,
-    /// Font size in points
+
     pub font_size: f32,
-    /// Font weight (normal or bold)
+
     pub font_weight: FontWeight,
-    /// Font style: italic or normal
+
     pub is_italic: bool,
-    /// Whether the font is monospaced (from PDF font descriptor FixedPitch flag)
+
     pub is_monospace: bool,
-    /// Text color
+
     pub color: Color,
-    /// Marked Content ID (for Tagged PDFs)
-    ///
-    /// This field stores the MCID if this character was extracted within
-    /// a marked content sequence in a Tagged PDF.
+
     pub mcid: Option<u32>,
 
-    // === Transformation properties (v0.3.1, Issue #27) ===
-    /// Baseline origin X coordinate.
-    ///
-    /// This is the X position where the character's baseline starts,
-    /// which is the standard reference point for text positioning in PDFs.
-    /// Unlike bbox.x which is the left edge of the glyph, origin_x is
-    /// the typographic origin point.
     pub origin_x: f32,
 
-    /// Baseline origin Y coordinate.
-    ///
-    /// This is the Y position of the character's baseline. For horizontal
-    /// text, this is where the bottom of letters like 'a', 'x' sit, while
-    /// letters with descenders like 'g', 'y' extend below this line.
     pub origin_y: f32,
 
-    /// Rotation angle in degrees (0-360, clockwise from horizontal).
-    ///
-    /// Calculated from the text transformation matrix using atan2(b, a).
-    /// - 0° = normal horizontal text (left to right)
-    /// - 90° = vertical text (top to bottom)
-    /// - 180° = upside down text
-    /// - 270° = vertical text (bottom to top)
     pub rotation_degrees: f32,
 
-    /// Horizontal advance width (distance to next character position).
-    ///
-    /// Glyph advance width from font metrics (device space).
-    ///
-    /// This is the advance for the glyph shape only — it does **not** include
-    /// character spacing (Tc), word spacing (Tw), or TJ array adjustments.
-    /// For word-boundary detection and the full cursor advance including all
-    /// spacing, use [`Self::rendered_advance`].
     pub advance_width: f32,
 
-    /// Actual rendered advance to the next character's origin (device space).
-    ///
-    /// This is the per-glyph cursor advance including character spacing (Tc)
-    /// and word spacing (Tw for U+0020), per the PDF spec Tx formula:
-    /// `(w0 × Tfs / 1000 + Tc + Tw) × Th` converted to device space.
-    ///
-    /// TJ array adjustments between strings are **not** folded into this
-    /// field.  They are emitted as separate synthetic-space [`TextChar`]s
-    /// inserted between the glyphs they affect, so the overall cursor
-    /// displacement is correctly represented by walking the full char list.
-    ///
-    /// Equivalent to Poppler's `dx` argument in `drawChar`.
-    ///
-    /// For the last character on a line this falls back to `advance_width`.
-    /// Use this field (not `advance_width`) to detect word boundaries:
-    /// a gap `next.origin_x − (this.origin_x + this.rendered_advance) > threshold`
-    /// reliably identifies inter-word spacing.
     pub rendered_advance: f32,
 
-    /// Distance from the baseline to the top of the typographic glyph box (device space).
-    ///
-    /// From the font descriptor `/Ascent`; falls back to Adobe AFM values for the 14
-    /// standard PDF fonts, then to 0.95 × font_size (Poppler's default).
-    ///
-    /// `bbox.height` is the full em square and does not reflect the font's actual cap
-    /// height. Use `origin_y + ascent` for the glyph's true top edge.
     pub ascent: f32,
 
-    /// Distance from the baseline to the bottom of the typographic glyph box (device space, negative).
-    ///
-    /// From the font descriptor `/Descent`; falls back to Adobe AFM values for the 14
-    /// standard PDF fonts, then to −0.35 × font_size (Poppler's default).
-    ///
-    /// `bbox` does not represent the descender region at all (its origin is the
-    /// baseline). Use `origin_y + descent` for the glyph's true bottom edge.
     pub descent: f32,
 
-    /// Full transformation matrix [a, b, c, d, e, f].
-    ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
-    /// from text space to device space. Provides complete transformation
-    /// info for advanced use cases like re-rendering or precise positioning.
-    ///
-    /// Matrix layout:
-    /// ```text
-    /// [ a  b  0 ]
-    /// [ c  d  0 ]
-    /// [ e  f  1 ]
-    /// ```
-    /// Where (a,d) = scaling, (b,c) = rotation/skew, (e,f) = translation.
     pub matrix: Option<[f32; 6]>,
 }
 
@@ -489,47 +290,26 @@ impl Default for TextChar {
 }
 
 impl TextChar {
-    /// Get the rotation angle in radians.
     pub fn rotation_radians(&self) -> f32 {
         self.rotation_degrees.to_radians()
     }
 
-    /// Check if this character is rotated (non-zero rotation).
     pub fn is_rotated(&self) -> bool {
         self.rotation_degrees.abs() > 0.01
     }
 
-    /// Set the transformation matrix and update derived values.
-    ///
-    /// This method sets the full transformation matrix and automatically
-    /// calculates the rotation angle and origin from the matrix components.
-    ///
-    /// # Arguments
-    ///
-    /// * `matrix` - A 6-element transformation matrix [a, b, c, d, e, f]
     pub fn with_matrix(mut self, matrix: [f32; 6]) -> Self {
         self.matrix = Some(matrix);
-        // Extract origin from translation components
         self.origin_x = matrix[4];
         self.origin_y = matrix[5];
-        // Calculate rotation from matrix: atan2(b, a)
         self.rotation_degrees = matrix[1].atan2(matrix[0]).to_degrees();
         self
     }
 
-    /// Get the transformation matrix, computing from basic values if not stored.
-    ///
-    /// If the matrix was stored during extraction, returns it directly.
-    /// Otherwise, reconstructs a basic matrix from origin and rotation.
-    ///
-    /// # Returns
-    ///
-    /// A 6-element transformation matrix [a, b, c, d, e, f]
     pub fn get_matrix(&self) -> [f32; 6] {
         if let Some(m) = self.matrix {
             m
         } else {
-            // Reconstruct matrix from rotation and origin
             let rad = self.rotation_radians();
             let cos_r = rad.cos();
             let sin_r = rad.sin();
@@ -537,12 +317,6 @@ impl TextChar {
         }
     }
 
-    /// Create a simple TextChar with default transformation values.
-    ///
-    /// This is a convenience constructor for creating TextChar instances
-    /// when transformation data is not available (e.g., programmatic creation).
-    /// The origin defaults to the bbox position, rotation to 0, and
-    /// advance_width to the bbox width.
     pub fn simple(char: char, bbox: Rect, font_name: String, font_size: f32) -> Self {
         Self {
             char,
@@ -566,45 +340,34 @@ impl TextChar {
     }
 }
 
-/// Font weight classification following PDF spec numeric scale.
-///
-/// PDF Spec: ISO 32000-1:2008, Table 122 - FontDescriptor
-/// Values: 100-900 where 400 = normal, 700 = bold
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, Default)]
 #[repr(u16)]
 pub enum FontWeight {
-    /// Thin (100)
     Thin = 100,
-    /// Extra Light (200)
+
     ExtraLight = 200,
-    /// Light (300)
+
     Light = 300,
-    /// Normal (400) - default weight
+
     #[default]
     Normal = 400,
-    /// Medium (500)
+
     Medium = 500,
-    /// Semi Bold (600)
+
     SemiBold = 600,
-    /// Bold (700) - standard bold weight
+
     Bold = 700,
-    /// Extra Bold (800)
+
     ExtraBold = 800,
-    /// Black (900) - heaviest weight
+
     Black = 900,
 }
 
 impl FontWeight {
-    /// Check if this weight is considered bold (>= 600).
-    ///
-    /// Per PDF spec, weights 600+ are semi-bold or bolder.
     pub fn is_bold(&self) -> bool {
         *self as u16 >= 600
     }
 
-    /// Create FontWeight from PDF numeric value.
-    ///
-    /// Rounds to nearest standard weight value.
     pub fn from_pdf_value(value: i32) -> Self {
         match value {
             ..=150 => FontWeight::Thin,
@@ -619,107 +382,79 @@ impl FontWeight {
         }
     }
 
-    /// Get the numeric PDF value for this weight.
     pub fn to_pdf_value(&self) -> u16 {
         *self as u16
     }
 }
 
-/// RGB color representation.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, Default)]
 pub struct Color {
-    /// Red channel (0.0 - 1.0)
     pub r: f32,
-    /// Green channel (0.0 - 1.0)
+
     pub g: f32,
-    /// Blue channel (0.0 - 1.0)
+
     pub b: f32,
 }
 
 impl Color {
-    /// Create a new color.
     pub fn new(r: f32, g: f32, b: f32) -> Self {
         Self { r, g, b }
     }
 
-    /// Create a black color.
     pub fn black() -> Self {
         Self::new(0.0, 0.0, 0.0)
     }
 
-    /// Create a white color.
     pub fn white() -> Self {
         Self::new(1.0, 1.0, 1.0)
     }
 }
 
-/// Complete text extraction result for a single page.
-///
-/// Single-call API that provides spans, per-character data, and page dimensions.
-/// The `chars` field is derived from spans via `TextSpan::to_chars()`, using
-/// font-metric widths when available for accurate per-glyph bounding boxes.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PageText {
-    /// Text spans in reading order.
     pub spans: Vec<TextSpan>,
-    /// Per-character data derived from spans (uses font metric widths when available).
+
     pub chars: Vec<TextChar>,
-    /// Page width in PDF points.
+
     pub page_width: f32,
-    /// Page height in PDF points.
+
     pub page_height: f32,
 }
 
-/// A text block (word, line, or paragraph).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TextBlock {
-    /// Characters in this block
     pub chars: Vec<TextChar>,
-    /// Bounding box of the entire block
+
     pub bbox: Rect,
-    /// Text content
+
     pub text: String,
-    /// Average font size
+
     pub avg_font_size: f32,
-    /// Dominant font name
+
     pub dominant_font: String,
-    /// Whether the block contains bold text
+
     pub is_bold: bool,
-    /// Whether the block contains italic text
+
     pub is_italic: bool,
-    /// Marked Content ID (for Tagged PDFs)
+
     pub mcid: Option<u32>,
-    /// Content-stream emission order of the originating span(s) — lets
-    /// callers tell "drawn consecutively in the content stream" apart
-    /// from "merely spatially close" (e.g. table cells vs. overlays).
-    /// `from_chars` has no span to draw this from, so it defaults to 0;
-    /// word-assembly call sites that build a block from a single span
-    /// set it explicitly from that span's `sequence`.
+
     pub sequence: usize,
-    /// Rotation of the block's glyph run in degrees, snapped to a quadrant
-    /// (`0` / `90` / `180` / `-90`), from the composed text-rendering
-    /// matrix (ISO 32000-1:2008 §9.4.4). `90` means the text reads
-    /// bottom-to-top on an unrotated page — a landscape table typeset on a
-    /// portrait page. Lets consumers transform coordinates into the
-    /// reading frame instead of guessing from bbox aspect.
-    /// Derived in `from_chars` from the constituent chars.
+
     #[serde(skip_serializing_if = "is_zero_f32", default)]
     pub rotation_degrees: f32,
 }
 
 mod block;
 
-/// A word is a semantic unit of text (alias for TextBlock).
 pub type Word = TextBlock;
 
-/// A line of text containing multiple words.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct TextLine {
-    /// Words in this line
     pub words: Vec<Word>,
-    /// Bounding box of the entire line
+
     pub bbox: Rect,
-    /// Complete text content of the line (words joined by spaces)
+
     pub text: String,
 }
 

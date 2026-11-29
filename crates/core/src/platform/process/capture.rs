@@ -14,9 +14,6 @@ const DIAGNOSTIC_PATH_BYTES: usize = 2 * 1024;
 const DIAGNOSTIC_PATH_MARKER: &str = "...[path truncated]...";
 const CAPTURE_BUDGET_FACTOR: usize = 2;
 
-/// Raw bytes retained for one stream of a call. The budget is a per-call total divided by the
-/// number of streams that call captures, so a single merged stream retains as much as a
-/// two-stream call retains in aggregate.
 #[must_use]
 pub fn capture_bytes_per_stream(streams: usize, page_bytes: usize) -> usize {
     page_bytes
@@ -274,9 +271,15 @@ fn decode_mixed_utf8_oem(mut bytes: &[u8], code_page: u32) -> Option<String> {
                 output.push_str(std::str::from_utf8(&bytes[..valid]).ok()?);
                 let invalid = &bytes[valid..];
                 let fallback_len = if invalid.len() >= 2
-                    // Safety: a pure classification query that only receives the
-                    // code page and one byte by value.
-                    && unsafe { IsDBCSLeadByteEx(code_page, invalid[0]) } != 0
+                    && {
+                        #[expect(
+                            clippy::undocumented_unsafe_blocks,
+                            reason = "a pure classification query that only receives the code page and one byte by value."
+                        )]
+                        unsafe {
+                            IsDBCSLeadByteEx(code_page, invalid[0])
+                        }
+                    } != 0
                 {
                     2
                 } else {
@@ -298,8 +301,10 @@ fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
 
     let input_len = i32::try_from(bytes.len()).ok()?;
-    // Safety: a null output pointer with zero length is the documented sizing
-    // mode, and the input pointer and length match the `bytes` slice.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "a null output pointer with zero length is the documented sizing mode, and the input pointer and length match the `bytes` slice."
+    )]
     let required = unsafe {
         MultiByteToWideChar(
             code_page,
@@ -314,8 +319,10 @@ fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
         return None;
     }
     let mut wide = vec![0_u16; usize::try_from(required).ok()?];
-    // Safety: the output buffer holds exactly `required` units, matching the
-    // passed length, and the input pointer and length match the `bytes` slice.
+    #[expect(
+        clippy::undocumented_unsafe_blocks,
+        reason = "the output buffer holds exactly `required` units, matching the passed length, and the input pointer and length match the `bytes` slice."
+    )]
     let written = unsafe {
         MultiByteToWideChar(
             code_page,
@@ -492,9 +499,6 @@ fn is_operation_aborted(error: &io::Error) -> bool {
         == Some(ERROR_OPERATION_ABORTED)
 }
 
-/// Grow every capture together, then grow each one individually, until the assembled result
-/// stops fitting. Streams with more retained bytes expand first so a large stream cannot be
-/// starved by a small one that has already been shown in full.
 pub fn project_captures<T>(
     captures: &[&Capture],
     cancellation: &CancellationToken,
@@ -591,14 +595,8 @@ pub fn diagnostic_path(path: &Path) -> String {
         return rendered;
     }
     let retained = DIAGNOSTIC_PATH_BYTES - DIAGNOSTIC_PATH_MARKER.len();
-    let mut head_end = retained / 2;
-    while !rendered.is_char_boundary(head_end) {
-        head_end -= 1;
-    }
-    let mut tail_start = rendered.len() - (retained - head_end);
-    while !rendered.is_char_boundary(tail_start) {
-        tail_start += 1;
-    }
+    let head_end = rendered.floor_char_boundary(retained / 2);
+    let tail_start = rendered.ceil_char_boundary(rendered.len() - (retained - head_end));
     format!(
         "{}{}{}",
         &rendered[..head_end],

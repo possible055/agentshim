@@ -1,18 +1,5 @@
-//! Adobe-Japan1 (Japanese) CID to Unicode mappings.
-//!
-//! Generated from Adobe cid2code.txt (UniJIS-UCS2-H + UTF16/UTF32 fallback)
-//! Source: <https://github.com/adobe-type-tools/cmap-resources>
-//!
-//! Coverage: 15277 CID-to-Unicode mappings
-//! Characters: JIS X 0208, JIS X 0212, Hiragana, Katakana, CJK Ideographs
-//!
-//! Adobe Technical Note #5078: Adobe-Japan1 Character Collection
-
 use phf::phf_map;
 
-/// CID to Unicode mapping for Adobe-Japan1 character collection.
-///
-/// 15277 entries merged from UniJIS-UCS2-H, UTF16, and UTF32 CMaps.
 static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     1u16 => 0x0020,
     2u16 => 0x0021,
@@ -15293,19 +15280,17 @@ static CID_TO_UNICODE: phf::Map<u16, u32> = phf_map! {
     23059u16 => 0x32FF,
 };
 
-/// Look up Unicode code point for a CID in Adobe-Japan1.
 pub fn lookup(cid: u16) -> Option<u32> {
     if let Some(&unicode) = CID_TO_UNICODE.get(&cid) {
         return Some(unicode);
     }
 
-    // Fallback: identity mapping for common Unicode ranges
     match cid {
-        0x3040..=0x309F => Some(cid as u32), // Hiragana
-        0x30A0..=0x30FF => Some(cid as u32), // Katakana
-        0x4E00..=0x9FFF => Some(cid as u32), // CJK Unified Ideographs
-        0xFF00..=0xFF5F => Some(cid as u32), // Fullwidth ASCII
-        0xFF65..=0xFF9F => Some(cid as u32), // Halfwidth Katakana
+        0x3040..=0x309F => Some(cid as u32),
+        0x30A0..=0x30FF => Some(cid as u32),
+        0x4E00..=0x9FFF => Some(cid as u32),
+        0xFF00..=0xFF5F => Some(cid as u32),
+        0xFF65..=0xFF9F => Some(cid as u32),
         _ => None,
     }
 }
@@ -15316,9 +15301,9 @@ mod tests {
 
     #[test]
     fn test_ascii_range() {
-        assert_eq!(lookup(1), Some(0x0020)); // space
-        assert_eq!(lookup(34), Some(0x0041)); // A
-        assert_eq!(lookup(91), Some(0x007A)); // z
+        assert_eq!(lookup(1), Some(0x0020));
+        assert_eq!(lookup(34), Some(0x0041));
+        assert_eq!(lookup(91), Some(0x007A));
     }
 
     #[test]

@@ -35,7 +35,7 @@ fn test_path_with_fill() {
         PathContent::new(Rect::new(0.0, 0.0, 100.0, 100.0)).with_fill(Color::new(1.0, 0.0, 0.0));
 
     assert!(path.has_fill());
-    assert!(path.has_stroke()); // Default has stroke
+    assert!(path.has_stroke());
 }
 
 #[test]
@@ -49,9 +49,6 @@ fn test_compute_bbox_from_rectangle() {
     assert_eq!(path.bbox.height, 50.0);
 }
 
-// === to_points (issue #147) ===
-
-/// Ground-truth cubic Bézier evaluation, used to validate flattening.
 fn cubic_at(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
     let mt = 1.0 - t;
     let x =
@@ -61,8 +58,6 @@ fn cubic_at(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f
     (x, y)
 }
 
-/// Shortest distance from a point to a polyline (min over its segments),
-/// reusing the production segment-distance helper.
 fn dist_to_polyline(p: (f32, f32), poly: &[(f32, f32)]) -> f32 {
     poly.windows(2)
         .map(|s| dist_point_to_segment(p, s[0], s[1]))
@@ -106,7 +101,6 @@ fn test_to_points_curve_within_tolerance() {
         PathOperation::CurveTo(p1.0, p1.1, p2.0, p2.1, p3.0, p3.1),
     ]);
     let poly = &path.to_points(tol)[0];
-    // Every point on the true curve must lie within `tol` of the polyline.
     for i in 0..=200 {
         let t = i as f32 / 200.0;
         let truth = cubic_at(p0, p1, p2, p3, t);
@@ -154,8 +148,6 @@ fn test_to_points_rectangle_is_closed_subpath() {
 
 #[test]
 fn test_to_points_segment_after_rectangle_continues_from_current_point() {
-    // Per PDF §8.5.2 the current point after `re` is the rectangle's
-    // lower-left; a following segment continues from there as a new subpath.
     let path = PathContent::from_operations(vec![
         PathOperation::Rectangle(0.0, 0.0, 10.0, 10.0),
         PathOperation::LineTo(20.0, 20.0),
@@ -191,9 +183,6 @@ fn test_to_points_closepath_appends_start() {
 
 #[test]
 fn test_to_points_closepath_terminates_subpath() {
-    // Per §8.5.2 Table 59, `h` terminates the subpath; a following segment
-    // begins a NEW subpath (seeded from the subpath start = current point),
-    // rather than extending the closed loop.
     let path = PathContent::from_operations(vec![
         PathOperation::MoveTo(0.0, 0.0),
         PathOperation::LineTo(10.0, 0.0),
@@ -208,8 +197,6 @@ fn test_to_points_closepath_terminates_subpath() {
 
 #[test]
 fn test_to_points_consecutive_moveto_leaves_no_vestige() {
-    // Per §8.5.2 Table 59, a consecutive `m` overrides the previous one with
-    // no vestige; the orphaned start point must not appear as a subpath.
     let path = PathContent::from_operations(vec![
         PathOperation::MoveTo(1.0, 1.0),
         PathOperation::MoveTo(2.0, 2.0),
@@ -220,7 +207,6 @@ fn test_to_points_consecutive_moveto_leaves_no_vestige() {
 
 #[test]
 fn test_to_points_lone_moveto_is_dropped() {
-    // A subpath that adds no segment paints nothing and yields no polyline.
     let path = PathContent::from_operations(vec![PathOperation::MoveTo(5.0, 5.0)]);
     assert!(path.to_points(1.0).is_empty());
 }
@@ -265,8 +251,6 @@ fn test_to_points_nonpositive_tolerance_terminates() {
 
 #[test]
 fn test_to_points_curve_starts_at_current_point() {
-    // The curve's implicit P0 is the current point (here the LineTo endpoint),
-    // not the path origin. Guards against using the wrong start point.
     let path = PathContent::from_operations(vec![
         PathOperation::MoveTo(0.0, 0.0),
         PathOperation::LineTo(50.0, 0.0),
@@ -275,8 +259,6 @@ fn test_to_points_curve_starts_at_current_point() {
     let sub = &path.to_points(0.5)[0];
     assert_eq!(sub[0], (0.0, 0.0));
     assert_eq!(sub[1], (50.0, 0.0));
-    // First flattened curve vertex departs from the LineTo endpoint (50,0),
-    // so it must sit to its right (x > 50), never back near the origin.
     assert!(
         sub[2].0 > 50.0,
         "curve did not start at current point; sub[2]={:?}",
@@ -287,7 +269,6 @@ fn test_to_points_curve_starts_at_current_point() {
 
 #[test]
 fn test_to_points_degenerate_curve() {
-    // All control points coincide: a zero-length curve must not subdivide forever.
     let path = PathContent::from_operations(vec![
         PathOperation::MoveTo(5.0, 5.0),
         PathOperation::CurveTo(5.0, 5.0, 5.0, 5.0, 5.0, 5.0),

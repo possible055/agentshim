@@ -1,35 +1,3 @@
-//! Page rendering module for converting PDF pages to images.
-//!
-//! This module provides functionality to render PDF pages to raster images
-//! using the pure-Rust `tiny-skia` library.
-//!
-//! ## Features
-//!
-//! - Render pages to PNG/JPEG images
-//! - Configurable DPI and image quality
-//! - Support for text, paths, and images
-//! - Transparency and blend modes
-//!
-//! ## Example
-//!
-//! ```ignore
-//! use pdf_oxide::api::Pdf;
-//! use pdf_oxide::rendering::{RenderOptions, ImageFormat};
-//!
-//! let mut pdf = Pdf::open("document.pdf")?;
-//! let image = pdf.render_page(0, &RenderOptions::default())?;
-//! let png_bytes = image.as_bytes();
-//! ```
-//!
-//! ## Architecture
-//!
-//! The rendering pipeline:
-//!
-//! 1. Parse page content stream into operators
-//! 2. Execute operators against graphics state machine
-//! 3. Rasterize paths, text, and images to tiny-skia pixmap
-//! 4. Convert to output format (PNG/JPEG)
-
 pub(crate) mod blend_nonsep;
 pub(crate) mod ext_gstate;
 pub(crate) mod mesh_shading;
@@ -37,21 +5,13 @@ pub(crate) mod page_renderer;
 mod path_rasterizer;
 pub(crate) mod resolution;
 pub(crate) mod separation_renderer;
-/// CMYK + spot-ink compositing sidecar used by the page renderer to
-/// hold the §11.4 transparency-composite state during a page render.
-///
-/// Public so integration tests can drive the §11.7.4.2 dispatch
-/// classifier ([`crate::rendering::sidecar::BlendModeClass`]) directly
-/// without going through a rendered pixmap. Internal storage types
-/// (`CmykSidecar`) remain `pub(crate)`.
+
 pub mod sidecar;
 mod text_rasterizer;
 
 pub use page_renderer::{ImageFormat, PageRenderer, RenderOptions, RenderedImage};
 pub use separation_renderer::{render_separation, render_separations, SeparationPlate};
 
-/// Loads the shared system font database once, up front, so a later page render
-/// pays only the rendering work and not the one-time font directory scan.
 pub fn warm_render_fonts() {
     text_rasterizer::warm_render_fonts();
 }
@@ -60,13 +20,10 @@ use crate::content::GraphicsState;
 use crate::error::Result;
 use tiny_skia::{Color, Paint};
 
-/// Create a Paint configured for fill operations from graphics state.
 pub(crate) fn create_fill_paint(gs: &GraphicsState, blend_mode: &str) -> Paint<'static> {
     let (r, g, b) = gs.fill_color_rgb;
     let mut paint = Paint::default();
 
-    // Note: render_mode == 3 (invisible text) is handled in the text rendering path,
-    // not here, since this paint is also used for non-text fills (paths, shapes).
     paint.set_color(Color::from_rgba(r, g, b, gs.fill_alpha).unwrap_or(Color::BLACK));
 
     paint.anti_alias = true;
@@ -78,7 +35,6 @@ pub(crate) fn create_fill_paint(gs: &GraphicsState, blend_mode: &str) -> Paint<'
     paint
 }
 
-/// Create a Paint configured for stroke operations from graphics state.
 pub(crate) fn create_stroke_paint(gs: &GraphicsState, blend_mode: &str) -> Paint<'static> {
     let (r, g, b) = gs.stroke_color_rgb;
     let mut paint = Paint::default();
@@ -92,7 +48,6 @@ pub(crate) fn create_stroke_paint(gs: &GraphicsState, blend_mode: &str) -> Paint
     paint
 }
 
-/// Convert PDF blend mode to tiny-skia.
 pub(crate) fn pdf_blend_mode_to_skia(mode: &str) -> tiny_skia::BlendMode {
     match mode {
         "Normal" => tiny_skia::BlendMode::SourceOver,
@@ -111,26 +66,12 @@ pub(crate) fn pdf_blend_mode_to_skia(mode: &str) -> tiny_skia::BlendMode {
     }
 }
 
-/// Returns `Some(mode)` when the PDF blend mode name is one of the four
-/// non-separable modes that tiny_skia cannot express natively. The
-/// caller renders the paint into a fresh scratch pixmap with Normal
-/// blending, then dispatches per-pixel composition via
-/// [`blend_nonsep::compose_in_place`].
 pub(crate) fn pdf_blend_mode_is_nonseparable(
     mode: &str,
 ) -> Option<blend_nonsep::NonSeparableBlend> {
     blend_nonsep::NonSeparableBlend::from_name(mode)
 }
 
-/// Run `paint` into a fresh scratch pixmap (same dimensions as `dest`)
-/// with Normal blending, then per-pixel compose the scratch onto `dest`
-/// using the given non-separable mode per ISO 32000-1:2008 §11.3.5.3.
-///
-/// `paint` is a closure that paints into the supplied scratch pixmap
-/// using the rasteriser's normal code path; the closure must NOT set
-/// the non-separable blend mode on its paint object (the dispatcher
-/// substitutes Normal so the scratch captures only the source
-/// contribution).
 pub(crate) fn paint_with_nonsep_blend<F>(
     dest: &mut tiny_skia::Pixmap,
     mode: blend_nonsep::NonSeparableBlend,
@@ -143,9 +84,6 @@ pub(crate) fn paint_with_nonsep_blend<F>(
     let mut scratch = match tiny_skia::Pixmap::new(w, h) {
         Some(p) => p,
         None => {
-            // Allocation failed — fall back to direct paint (degraded
-            // mode is SourceOver, which is what the legacy dispatch
-            // does for non-separable modes). Better than panic.
             paint(dest);
             return;
         }
@@ -154,20 +92,6 @@ pub(crate) fn paint_with_nonsep_blend<F>(
     blend_nonsep::compose_in_place(dest.data_mut(), scratch.data(), mode);
 }
 
-/// Render a PDF page to an image.
-///
-/// This is a convenience function that creates a PageRenderer and renders
-/// a single page.
-///
-/// # Arguments
-///
-/// * `doc` - The PDF document
-/// * `page_num` - Zero-based page number
-/// * `options` - Rendering options (DPI, format, etc.)
-///
-/// # Returns
-///
-/// The rendered image as bytes in the specified format.
 pub fn render_page(
     doc: &crate::document::PdfDocument,
     page_num: usize,
@@ -177,19 +101,12 @@ pub fn render_page(
     renderer.render_page(doc, page_num)
 }
 
-/// Render a rectangular region of a page. `crop_rect_pt` is in PDF
-/// user-space points (origin bottom-left of the page). The crop is
-/// applied to the fully-rendered image at the requested DPI.
 pub fn render_page_region(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     crop_rect_pt: (f32, f32, f32, f32),
     options: &RenderOptions,
 ) -> Result<RenderedImage> {
-    // Full-page render first — the crop is a post-process on the
-    // resulting raster. Wasteful if the crop is tiny, but matches
-    // the semantics of every PDF viewer and avoids a parallel
-    // clipped-raster code path in tiny-skia.
     let full = render_page(doc, page_num, options)?;
 
     let (crop_x_pt, crop_y_pt, crop_w_pt, crop_h_pt) = crop_rect_pt;
@@ -202,16 +119,13 @@ pub fn render_page_region(
     let media = doc.get_page_media_box(page_num)?;
     let page_h_pt = media.3 - media.1;
 
-    // Points → pixels at the render DPI.
     let scale = options.dpi as f32 / 72.0;
     let crop_x_px = (crop_x_pt * scale).round().max(0.0) as u32;
-    // Image Y is top-left origin; PDF Y is bottom-left. Flip.
     let top_y_pt = page_h_pt - (crop_y_pt + crop_h_pt);
     let crop_y_px = (top_y_pt * scale).round().max(0.0) as u32;
     let crop_w_px = (crop_w_pt * scale).round().max(1.0) as u32;
     let crop_h_px = (crop_h_pt * scale).round().max(1.0) as u32;
 
-    // Decode, crop, re-encode using the `image` crate (already a dep).
     let full_img = image::load_from_memory(&full.data)
         .map_err(|e| crate::Error::InvalidPdf(format!("render output decode: {e}")))?;
     let x = crop_x_px.min(full_img.width().saturating_sub(1));
@@ -248,9 +162,6 @@ pub fn render_page_region(
     })
 }
 
-/// Render a page to fit inside a target bounding box (in pixels),
-/// preserving aspect ratio. Picks the DPI that makes the larger of
-/// the two page dimensions match the smaller bounding-box side.
 pub fn render_page_fit(
     doc: &crate::document::PdfDocument,
     page_num: usize,
@@ -264,10 +175,6 @@ pub fn render_page_fit(
         ));
     }
     let page_info = doc.get_page_info(page_num)?;
-    // `%` is a remainder and preserves sign, so a legal negative /Rotate (e.g. -90,
-    // equivalent to 270 per ISO 32000-1 s7.7.3.3 Table 30) matched neither 90 nor
-    // 270 below and the page rendered unrotated. rem_euclid normalizes to 0..359,
-    // matching get_page_rotation's own `((raw % 360) + 360) % 360` convention.
     let rotation = page_info.rotation.rem_euclid(360);
     let (page_w_pt, page_h_pt) = if rotation == 90 || rotation == 270 {
         (
@@ -281,7 +188,6 @@ pub fn render_page_fit(
         )
     };
 
-    // Compute scale as a float ratio to avoid integer-DPI quantization (issue #480).
     let scale = (fit_w_px as f32 / page_w_pt).min(fit_h_px as f32 / page_h_pt);
     let mut opts = options.clone();
     opts.scale_override = Some(scale);

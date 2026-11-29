@@ -1,6 +1,5 @@
 use super::*;
 
-/// Parse a ColorSpace name from a PDF object.
 pub fn parse_color_space(obj: &crate::object::Object) -> Result<ColorSpace> {
     use crate::object::Object;
 
@@ -58,11 +57,6 @@ pub fn parse_color_space(obj: &crate::object::Object) -> Result<ColorSpace> {
     }
 }
 
-/// True when a 1-bit image's `/Decode` array is `[1 0]` (inverted) rather
-/// than the DeviceGray default `[0 1]`. ISO 32000-1:2008 8.9.5.2 Table 90:
-/// for a 1-bit component the default Decode maps sample 0 -> black, 1 ->
-/// white; `[1 0]` reverses that (0 -> white, 1 -> black). Absent, malformed,
-/// or non-inverted arrays are treated as the default (no inversion).
 pub(super) fn decode_array_inverts_1bpc(decode: Option<&crate::object::Object>) -> bool {
     let arr = match decode.and_then(|o| o.as_array()) {
         Some(a) if a.len() == 2 => a,

@@ -20,25 +20,17 @@ import {
   MIN_CAPTURE_MAX_BYTES,
 } from './capture.ts'
 
-/** Cordis plugin name used by loader diagnostics. */
 export const name = 'agentshim'
 
 export const inject: readonly string[] = ['fs']
 
 export interface Config {
-  /** Plugin working root; defaults to the host's `process.cwd()`. */
   root: string
-  /** Extra environment merged on top of the scrubbed parent environment, e.g. `AGENTSHIM_*` settings. */
   env: Record<string, string>
-  /** DSH tool deadline; the native process ceiling is derived from this shelf. */
   toolCallTimeoutMs: number
-  /** Structured read capability; process sandbox policy remains a separate DSH service. */
   readScope?: 'normal' | 'unrestricted'
-  /** Private persistent root for byte-exact process capture artifacts. */
   captureRoot?: string
-  /** Aggregate raw capture ceiling for one process call. */
   captureMaxBytes?: number
-  /** Artifact retention for the current Engine session. */
   captureCleanup?: 'never' | 'session-end'
 }
 
@@ -52,12 +44,6 @@ export const Config = z.object({
   captureCleanup: z.union([z.const('never'), z.const('session-end')]).default('never'),
 }) as unknown as z<Config>
 
-/**
- * Publish only names the agent already had, plus the shell/filesystem
- * companions those names imply: hiding `pwsh` still yields `bash`, `bash`
- * always yields `bash_status`, an isolated inherited `bash_status` is hidden,
- * and a filesystem agent gets `run_program`.
- */
 function replacementNames(present: readonly string[]): Array<(typeof PUBLIC_TOOL_NAMES)[number]> {
   const selected = new Set<string>()
   for (const name of present) {
@@ -76,17 +62,6 @@ interface AgentInstallation {
   readonly roots: ReadonlySet<string>
 }
 
-/**
- * Install this adapter's contributions on every agent whose session has a
- * canonicalizable effective cwd: restrict only the inherited names that already exist,
- * register the matching agent-local definitions bound to a per-cwd native
- * engine, and shadow those prompt sections. The six-tool catalog stays
- * available; a composition that only mounted `bash` also gets its managed-job
- * `bash_status` companion after replacement.
- * Every step is one transaction — a failure rolls back and (for new agents)
- * vetoes publication. Agents without an effective cwd, or whose cwd cannot be
- * canonicalized or fails bash preflight, are left completely untouched.
- */
 function installAgentTools(
   ctx: Context,
   resolved: ResolvedPluginConfig,
@@ -159,7 +134,6 @@ function installAgentTools(
         try {
           const next = buildDefinitions(acquired.engine, acquired.root)
           definitionsByRoot.set(acquired.root, next)
-          // Keep prior engines alive for their running jobs and session artifacts.
           roots.add(acquired.root)
           return next
         } catch (error) {
@@ -168,11 +142,6 @@ function installAgentTools(
         }
       }
 
-      // `tools.get()` takes its viewing scope as an argument and falls back to
-      // the GLOBAL layer when none is given. An agent preset registers the
-      // model-facing tools into a standing mount that is this agent's scope
-      // PARENT, so a scope-less read finds nothing and every preset-composed
-      // agent would silently keep its inherited tools.
       if (present.length > 0) disposers.push(agent.ctx.tools.restrict({ deny: [...present] }))
       for (const name of replacements) {
         const definition = definitions.get(name)
@@ -208,7 +177,6 @@ function installAgentTools(
               const path = resolve(cwd, args.path)
               const artifactRoot = artifactRoots.get(canonicalOrUndefined(path) ?? path)
               if (artifactRoot !== undefined) {
-                // Only published artifacts return to their owning engine; ordinary paths use this call's cwd.
                 return definitionsByRoot.get(artifactRoot)!.get(name)!.execute({ ...args, path }, exec)
               }
             }
@@ -255,7 +223,6 @@ function installAgentTools(
   }
 }
 
-/** Load the native engine pool and replace overlapping tools in every session-cwd-matched agent scope. */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const resolved = await resolvePluginConfig(config)
   assertLocalFileSystem(ctx)

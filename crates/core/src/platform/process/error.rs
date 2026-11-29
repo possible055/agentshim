@@ -13,8 +13,7 @@ pub enum ProcessError {
         kind: CaptureFailureKind,
         message: String,
     },
-    /// An interpreter this server instance settled on at startup is not present. Retrying the
-    /// same call in the same instance cannot change the answer.
+
     #[error("{0}")]
     Unavailable(String),
     #[error("{0}")]

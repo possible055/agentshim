@@ -29,7 +29,6 @@ pub(super) fn parse_font_descriptor(
         .get("FontDescriptor")
         .and_then(|obj| obj.as_reference())
     {
-        // Load the FontDescriptor object
         if let Ok(descriptor_obj) = doc.load_object(descriptor_ref) {
             if let Some(descriptor_dict) = descriptor_obj.as_dict() {
                 let weight = descriptor_dict
@@ -61,14 +60,6 @@ pub(super) fn parse_font_descriptor(
                         .or_else(|| obj.as_integer().map(|i| i as f32))
                 });
 
-                // Load embedded font data from FontFile2 (TrueType), FontFile (Type 1), or FontFile3 (CFF/OpenType)
-                // IMPORTANT: Track whether font is TrueType or CFF - only TrueType fonts have cmaps!
-                //
-                // Key presence is recorded separately from extraction
-                // success: a present-but-undecodable font program means
-                // the document intended to be self-contained, which
-                // downstream gates (CJK predefined-CIDFont substitution)
-                // must distinguish from "no program at all".
                 let has_font_program = descriptor_dict.contains_key("FontFile2")
                     || descriptor_dict.contains_key("FontFile3")
                     || descriptor_dict.contains_key("FontFile");
@@ -110,7 +101,7 @@ pub(super) fn parse_font_descriptor(
                                 );
                                 Arc::new(data)
                             });
-                        (font_data, true) // TrueType - can have cmaps
+                        (font_data, true)
                     } else if let Some(ff3_obj) = descriptor_dict.get("FontFile3") {
                         log::info!(
                             "Font '{}' has FontFile3 entry (CFF/OpenType - no TrueType cmap)",
@@ -144,7 +135,6 @@ pub(super) fn parse_font_descriptor(
                                     .ok()
                             })
                             .map(|data| {
-                                // Wrap raw CFF in OpenType container for ttf-parser
                                 let data = if !data.is_empty() && data[0] == 1 && data.len() > 4 {
                                     log::info!(
                                         "Font '{}': Wrapping raw CFF in OpenType ({} bytes)",
@@ -162,7 +152,7 @@ pub(super) fn parse_font_descriptor(
                                 };
                                 Arc::new(data)
                             });
-                        (font_data, false) // CFF - no TrueType cmap
+                        (font_data, false)
                     } else if let Some(ff_obj) = descriptor_dict.get("FontFile") {
                         log::info!("Font '{}' has FontFile entry (Type 1)", base_font);
                         let font_data = ff_obj
@@ -200,7 +190,7 @@ pub(super) fn parse_font_descriptor(
                                 );
                                 Arc::new(data)
                             });
-                        (font_data, false) // Type 1 - no TrueType cmap
+                        (font_data, false)
                     } else {
                         log::debug!("Font '{}' has no embedded font data", base_font);
                         (None, false)
@@ -239,7 +229,6 @@ pub(super) fn parse_font_descriptor(
 }
 
 impl FontInfo {
-    /// Extract TrueType cmap from a font dictionary's /FontDescriptor /FontFile2.
     pub(super) fn extract_truetype_cmap_from_descriptor(
         font_dict: &HashMap<String, Object>,
         base_font: &str,
@@ -294,9 +283,6 @@ impl FontInfo {
         }
     }
 
-    /// Read raw /Ascent and /Descent from a font dictionary's /FontDescriptor.
-    /// Returns (raw_ascent, raw_descent) in PDF 1/1000-em units, or None if absent.
-    /// Used to pull ascent/descent off a CIDFont descendant (§9.7.4 / Table 117).
     pub(super) fn read_raw_ascent_descent_from_descriptor(
         font_dict: &HashMap<String, Object>,
         doc: &PdfDocument,
@@ -327,8 +313,6 @@ impl FontInfo {
         (read_f32("Ascent"), read_f32("Descent"))
     }
 
-    /// Extract embedded font data from a font dictionary's /FontDescriptor.
-    /// Checks FontFile2 (TrueType), FontFile3 (CFF/OpenType), and FontFile (Type 1).
     pub(super) fn extract_embedded_font_from_descriptor(
         font_dict: &HashMap<String, Object>,
         base_font: &str,
@@ -349,11 +333,7 @@ impl FontInfo {
             return (false, None);
         };
 
-        // Try FontFile2 (TrueType), FontFile3 (CFF/OpenType), FontFile (Type 1)
         let font_file_keys = ["FontFile2", "FontFile3", "FontFile"];
-        // Key presence ≠ extraction success: callers gating on "the document
-        // embeds its own outlines" must see `true` even when every present
-        // stream fails to load/decode below.
         let has_font_program = font_file_keys
             .iter()
             .any(|key| desc_dict.contains_key(*key));
@@ -389,10 +369,9 @@ impl FontInfo {
                     }
                 };
                 if !font_data.is_empty() {
-                    // If this is raw CFF data (FontFile3), wrap it in an OpenType
-                    // container so ttf-parser can parse it.
-                    let font_data = if *key == "FontFile3" && !font_data.is_empty()
-                        && font_data[0] == 1 // CFF version 1
+                    let font_data = if *key == "FontFile3"
+                        && !font_data.is_empty()
+                        && font_data[0] == 1
                         && font_data.len() > 4
                     {
                         log::info!(
@@ -418,65 +397,28 @@ impl FontInfo {
     }
 }
 
-/// Wrap raw CFF font data in a minimal OpenType container so ttf-parser can parse it.
-/// Creates an OpenType font with `head` and `CFF ` tables (both required by ttf-parser).
 pub(super) fn wrap_cff_in_opentype(cff_data: &[u8]) -> Vec<u8> {
-    let num_tables: u16 = 4; // CFF + head + hhea + maxp
-    let search_range: u16 = 32; // largest power of 2 <= numTables*16 = 64 → 32 (2 tables)
+    let num_tables: u16 = 4;
+    let search_range: u16 = 32;
     let entry_selector: u16 = 2;
     let range_shift: u16 = (num_tables * 16) - search_range;
 
-    // Minimal head table (54 bytes) — OpenType spec required fields
     let head_table: [u8; 54] = [
-        0x00, 0x01, 0x00, 0x00, // majorVersion=1, minorVersion=0
-        0x00, 0x01, 0x00, 0x00, // fontRevision=1.0
-        0x00, 0x00, 0x00, 0x00, // checksumAdjustment (0, will be ignored)
-        0x5F, 0x0F, 0x3C, 0xF5, // magicNumber
-        0x00, 0x0B, // flags (baseline at y=0, lsb at x=0, etc)
-        0x03, 0xE8, // unitsPerEm = 1000
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // created (0)
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // modified (0)
-        0xFF, 0x38, // xMin = -200
-        0xFF, 0x38, // yMin = -200
-        0x03, 0xE8, // xMax = 1000
-        0x03, 0xE8, // yMax = 1000
-        0x00, 0x00, // macStyle
-        0x00, 0x08, // lowestRecPPEM = 8
-        0x00, 0x02, // fontDirectionHint
-        0x00, 0x01, // indexToLocFormat = 1 (long)
-        0x00, 0x00, // glyphDataFormat
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5F, 0x0F, 0x3C,
+        0xF5, 0x00, 0x0B, 0x03, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x38, 0xFF, 0x38, 0x03, 0xE8, 0x03, 0xE8, 0x00,
+        0x00, 0x00, 0x08, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
     ];
 
-    // Minimal hhea table (36 bytes)
     let hhea_table: [u8; 36] = [
-        0x00, 0x01, 0x00, 0x00, // majorVersion=1, minorVersion=0
-        0x03, 0x20, // ascender = 800
-        0xFF, 0x38, // descender = -200
-        0x00, 0x00, // lineGap = 0
-        0x04, 0x00, // advanceWidthMax = 1024
-        0x00, 0x00, // minLeftSideBearing = 0
-        0x00, 0x00, // minRightSideBearing = 0
-        0x04, 0x00, // xMaxExtent = 1024
-        0x00, 0x01, // caretSlopeRise = 1
-        0x00, 0x00, // caretSlopeRun = 0
-        0x00, 0x00, // caretOffset = 0
-        0x00, 0x00, // reserved
-        0x00, 0x00, // reserved
-        0x00, 0x00, // reserved
-        0x00, 0x00, // reserved
-        0x00, 0x00, // metricDataFormat = 0
-        0x01, 0x00, // numberOfHMetrics = 256
+        0x00, 0x01, 0x00, 0x00, 0x03, 0x20, 0xFF, 0x38, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
     ];
 
-    // Minimal maxp table (6 bytes for CFF fonts — version 0.5)
-    let maxp_table: [u8; 6] = [
-        0x00, 0x00, 0x50, 0x00, // version = 0.5 (CFF)
-        0x01, 0x00, // numGlyphs = 256
-    ];
+    let maxp_table: [u8; 6] = [0x00, 0x00, 0x50, 0x00, 0x01, 0x00];
 
-    // Layout: offset table (12) + 4 table records (64) = 76 bytes header
     let header_size: u32 = 12 + (num_tables as u32) * 16;
-    // Place tables: head, hhea, maxp, CFF (alphabetical by tag within each group)
     let head_offset = (header_size + 3) & !3;
     let head_len = head_table.len() as u32;
     let hhea_offset = ((head_offset + head_len) + 3) & !3;
@@ -498,61 +440,51 @@ pub(super) fn wrap_cff_in_opentype(cff_data: &[u8]) -> Vec<u8> {
 
     let mut out = Vec::with_capacity((cff_offset + cff_len) as usize);
 
-    // Offset table (12 bytes)
     out.extend_from_slice(b"OTTO");
     out.extend_from_slice(&num_tables.to_be_bytes());
     out.extend_from_slice(&search_range.to_be_bytes());
     out.extend_from_slice(&entry_selector.to_be_bytes());
     out.extend_from_slice(&range_shift.to_be_bytes());
 
-    // Table record: CFF (alphabetical order: CFF before head)
     out.extend_from_slice(b"CFF ");
     out.extend_from_slice(&table_checksum(cff_data).to_be_bytes());
     out.extend_from_slice(&cff_offset.to_be_bytes());
     out.extend_from_slice(&cff_len.to_be_bytes());
 
-    // Table record: head
     out.extend_from_slice(b"head");
     out.extend_from_slice(&table_checksum(&head_table).to_be_bytes());
     out.extend_from_slice(&head_offset.to_be_bytes());
     out.extend_from_slice(&head_len.to_be_bytes());
 
-    // Table record: hhea
     out.extend_from_slice(b"hhea");
     out.extend_from_slice(&table_checksum(&hhea_table).to_be_bytes());
     out.extend_from_slice(&hhea_offset.to_be_bytes());
     out.extend_from_slice(&hhea_len.to_be_bytes());
 
-    // Table record: maxp
     out.extend_from_slice(b"maxp");
     out.extend_from_slice(&table_checksum(&maxp_table).to_be_bytes());
     out.extend_from_slice(&maxp_offset.to_be_bytes());
     out.extend_from_slice(&maxp_len.to_be_bytes());
 
-    // head table data
     while out.len() < head_offset as usize {
         out.push(0);
     }
     out.extend_from_slice(&head_table);
 
-    // hhea table data
     while out.len() < hhea_offset as usize {
         out.push(0);
     }
     out.extend_from_slice(&hhea_table);
 
-    // maxp table data
     while out.len() < maxp_offset as usize {
         out.push(0);
     }
     out.extend_from_slice(&maxp_table);
 
-    // Pad to CFF offset
     while out.len() < cff_offset as usize {
         out.push(0);
     }
 
-    // CFF data
     out.extend_from_slice(cff_data);
 
     out

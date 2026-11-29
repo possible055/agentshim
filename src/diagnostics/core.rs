@@ -83,11 +83,6 @@ pub struct DiagnosticsConfig {
 }
 
 impl DiagnosticsConfig {
-    /// Resolve the diagnostics mode and storage directory from the process environment.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid input for malformed settings or when no platform state directory exists.
     pub fn from_env() -> io::Result<Self> {
         Self::from_values(
             env::var_os(LOG_MODE_ENV),
@@ -179,8 +174,6 @@ fn first_shell_token(command: &str) -> Option<&str> {
     command.split_whitespace().next()
 }
 
-/// Classify the delegated shell from a bash command's first token, as a
-/// `tool_call` span decoration. Used only for log fields; never for decisions.
 pub(crate) fn shell_delegate_class(tool: &str, command: Option<&str>) -> &'static str {
     if tool != "bash" {
         return "none";
@@ -257,10 +250,7 @@ fn truncate_utf8(value: &str, limit: usize) -> String {
     if value.len() <= limit {
         return value.to_owned();
     }
-    let mut end = limit.saturating_sub(3).min(value.len());
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = value.floor_char_boundary(limit.saturating_sub(3));
     format!("{}...", &value[..end])
 }
 
@@ -696,11 +686,6 @@ impl DiagnosticsGuard {
         }
     }
 
-    /// Start a diagnostics recorder and return its tracing layer and shutdown guard.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error when an eager diagnostics writer cannot be started.
     pub fn start(config: DiagnosticsConfig) -> io::Result<(Self, Option<DiagnosticsLayer>)> {
         if config.mode == LogMode::Off {
             return Ok((Self::disabled(config.directory), None));

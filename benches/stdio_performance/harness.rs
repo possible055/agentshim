@@ -426,30 +426,63 @@ mod platform {
     }
 
     pub fn sample(pid: u32) -> io::Result<ProcessSample> {
-        // SAFETY: The PID belongs to the live benchmark child and the handle is checked and closed.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The PID belongs to the live benchmark child and the handle is checked and closed."
+        )]
         let process =
             unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
         if process.is_null() {
             return Err(io::Error::last_os_error());
         }
         let result = (|| {
-            // SAFETY: Both C structures are initialized before the APIs write into them.
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "Both C structures are initialized before the APIs write into them."
+            )]
             let mut memory: ProcessMemoryCounters = unsafe { mem::zeroed() };
             memory.cb = u32::try_from(mem::size_of::<ProcessMemoryCounters>())
                 .expect("memory counter size");
-            // SAFETY: process is valid and memory is writable for its declared size.
-            if unsafe { K32GetProcessMemoryInfo(process, &raw mut memory, memory.cb) } == 0 {
+            if {
+                #[expect(
+                    clippy::undocumented_unsafe_blocks,
+                    reason = "process is valid and memory is writable for its declared size."
+                )]
+                unsafe {
+                    K32GetProcessMemoryInfo(process, &raw mut memory, memory.cb)
+                }
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
-            // SAFETY: The zeroed structure has the exact layout expected by the API.
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "The zeroed structure has the exact layout expected by the API."
+            )]
             let mut io_counters: IoCounters = unsafe { mem::zeroed() };
-            // SAFETY: process is valid and io_counters is writable.
-            if unsafe { GetProcessIoCounters(process, &raw mut io_counters) } == 0 {
+            if {
+                #[expect(
+                    clippy::undocumented_unsafe_blocks,
+                    reason = "process is valid and io_counters is writable."
+                )]
+                unsafe {
+                    GetProcessIoCounters(process, &raw mut io_counters)
+                }
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             let mut handles = 0_u32;
-            // SAFETY: process is valid and handles is writable.
-            if unsafe { GetProcessHandleCount(process, &raw mut handles) } == 0 {
+            if {
+                #[expect(
+                    clippy::undocumented_unsafe_blocks,
+                    reason = "process is valid and handles is writable."
+                )]
+                unsafe {
+                    GetProcessHandleCount(process, &raw mut handles)
+                }
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             Ok(ProcessSample {
@@ -462,28 +495,40 @@ mod platform {
                 write_operations: io_counters.write_operations,
                 write_bytes: io_counters.write_bytes,
                 page_faults: u64::from(memory.page_fault_count),
-                // CPU tick and context-switch deltas are only collected on the Linux
-                // lane; the Windows gate reads the latency counters instead.
                 cpu_time_ticks: 0,
                 voluntary_ctxt_switches: 0,
                 involuntary_ctxt_switches: 0,
             })
         })();
-        // SAFETY: process is the owned handle returned by OpenProcess.
-        unsafe { CloseHandle(process) };
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "process is the owned handle returned by OpenProcess."
+        )]
+        unsafe {
+            CloseHandle(process)
+        };
         result
     }
 
     pub(super) fn process_threads(pid: u32) -> io::Result<u32> {
-        // SAFETY: The API has no borrowed pointer arguments and the handle is checked and closed.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The API has no borrowed pointer arguments and the handle is checked and closed."
+        )]
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: The zeroed C structure receives its required size before enumeration.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "The zeroed C structure receives its required size before enumeration."
+        )]
         let mut entry: ProcessEntry32W = unsafe { mem::zeroed() };
         entry.size = u32::try_from(mem::size_of::<ProcessEntry32W>()).expect("process entry size");
-        // SAFETY: snapshot and entry are valid for enumeration.
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "snapshot and entry are valid for enumeration."
+        )]
         let mut has_entry = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
         let mut threads = None;
         while has_entry {
@@ -491,11 +536,23 @@ mod platform {
                 threads = Some(entry.threads);
                 break;
             }
-            // SAFETY: snapshot and entry remain valid for the next call.
-            has_entry = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+            has_entry = {
+                #[expect(
+                    clippy::undocumented_unsafe_blocks,
+                    reason = "snapshot and entry remain valid for the next call."
+                )]
+                unsafe {
+                    Process32NextW(snapshot, &raw mut entry)
+                }
+            } != 0;
         }
-        // SAFETY: snapshot is an owned handle.
-        unsafe { CloseHandle(snapshot) };
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "snapshot is an owned handle."
+        )]
+        unsafe {
+            CloseHandle(snapshot)
+        };
         threads.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "benchmark child"))
     }
 }
@@ -544,11 +601,6 @@ mod platform {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, key))
     }
 
-    /// Extract `minflt`, `majflt`, `utime`, and `stime` from a `/proc/{pid}/stat` payload.
-    ///
-    /// Field numbers count from 1 and `comm` (field 2) may contain spaces, so the payload
-    /// is parsed after the last `)`: token `k` there is field `k + 3`. The four fields are
-    /// 10 (minflt), 12 (majflt), 14 (utime), and 15 (stime).
     fn stat_process_fields(stat: &str) -> io::Result<(u64, u64, u64, u64)> {
         let tail = stat
             .rsplit_once(')')

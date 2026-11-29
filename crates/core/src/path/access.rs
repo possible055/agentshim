@@ -57,12 +57,6 @@ pub struct RepositoryRoot {
 }
 
 impl RepositoryRoot {
-    /// Normalize, qualify, and retain a capability for one repository root.
-    ///
-    /// # Errors
-    ///
-    /// Returns an I/O error when the root cannot be canonicalized, does not meet
-    /// the platform storage contract, or cannot be opened as a capability.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let input = path.as_ref();
         if !input.is_absolute() {
@@ -91,14 +85,6 @@ impl RepositoryRoot {
         &self.capability
     }
 
-    /// Convert an absolute or root-relative input into a capability key.
-    ///
-    /// This is lexical admission only; callers must still use [`Self::capability`]
-    /// for the actual filesystem operation.
-    ///
-    /// # Errors
-    ///
-    /// Returns a path error for NUL, ambiguous prefixes, or lexical root escape.
     pub fn resolve(&self, input: &Path) -> Result<ResolvedPath, PathError> {
         reject_nul(input)?;
         let mut key = if input.is_absolute() {
@@ -114,17 +100,6 @@ impl RepositoryRoot {
         Ok(ResolvedPath::repository(absolute, key))
     }
 
-    /// Create or truncate a repository file through the capability.
-    ///
-    /// [`Self::resolve`] admits a name lexically, which a symlink or junction stored inside the
-    /// repository passes even when it points outside; the write is what has to be confined, and
-    /// the retained directory handle is what confines it. The parent directory must already
-    /// exist, so a mistyped path fails instead of scattering files through the repository.
-    ///
-    /// # Errors
-    ///
-    /// Returns the capability-relative open error, including when the path leaves the root
-    /// through a link or names a directory that does not exist.
     pub fn create_truncated(&self, path: &ResolvedPath) -> io::Result<std::fs::File> {
         let key = path.capability_key();
         if let Some(parent) = key.parent().filter(|parent| !parent.as_os_str().is_empty())
@@ -143,11 +118,6 @@ impl RepositoryRoot {
         self.capability.open_with(key, &options).map(File::into_std)
     }
 
-    /// Verify that the retained root handle remains accessible.
-    ///
-    /// # Errors
-    ///
-    /// Returns the capability-relative metadata error.
     pub fn verify(&self) -> io::Result<()> {
         self.capability.metadata(".").map(|_| ())
     }
@@ -159,8 +129,7 @@ pub struct FileAccess {
     scope: ReadScope,
     codex_roots: Vec<Arc<RepositoryRoot>>,
     exact_grant: Option<PathBuf>,
-    /// Deny containment for engine-owned trees (capture roots) that may sit inside
-    /// the repository; only an exact grant may reach past it.
+
     excluded_root: Option<PathBuf>,
 }
 
@@ -188,17 +157,12 @@ impl FileAccess {
         }
     }
 
-    /// Deny tree for admission checks (glob listing); resolves and exact grants are
-    /// unaffected, so a granted capture artifact stays readable while wholesale
-    /// listing of the containment tree is suppressed.
     #[must_use]
     pub fn with_excluded_root(mut self, root: PathBuf) -> Self {
         self.excluded_root = Some(root);
         self
     }
 
-    /// True when `path` is inside this view's excluded containment root. A symlinked
-    /// entry can only be classified through its canonical form.
     #[must_use]
     pub fn is_excluded(&self, path: &Path, file_type: Option<std::fs::FileType>) -> bool {
         let Some(excluded) = &self.excluded_root else {
@@ -255,12 +219,6 @@ impl FileAccess {
         })
     }
 
-    /// Resolve one input through the repository capability or the explicitly enabled ambient path.
-    ///
-    /// # Errors
-    ///
-    /// Returns a path error for malformed input, repository escape in repository mode, or an
-    /// unsupported ambient location.
     pub fn resolve(&self, input: &Path) -> Result<ResolvedPath, PathError> {
         if input.is_absolute()
             && let Some(grant) = &self.exact_grant
@@ -290,11 +248,6 @@ impl FileAccess {
         }
     }
 
-    /// Resolve an ambient traversal entry relative to the request's logical root.
-    ///
-    /// # Errors
-    ///
-    /// Returns a path error when either path is malformed or the entry is outside the logical root.
     pub fn resolve_external_entry(
         &self,
         operation_root: &ResolvedPath,
@@ -391,11 +344,6 @@ impl FileAccess {
         }
     }
 
-    /// Read metadata through the backend that admitted the path.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operating-system or capability-relative metadata error.
     pub fn metadata_kind(&self, path: &ResolvedPath) -> io::Result<PathKind> {
         match path.backend {
             PathBackend::Repository => {
@@ -432,11 +380,6 @@ impl FileAccess {
         }
     }
 
-    /// Read non-following metadata through the backend that admitted the path.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operating-system or capability-relative metadata error.
     pub fn symlink_metadata_kind(&self, path: &ResolvedPath) -> io::Result<PathKind> {
         match path.backend {
             PathBackend::Repository => self
@@ -473,11 +416,6 @@ impl FileAccess {
         }
     }
 
-    /// Open a path for reading through the backend that admitted it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operating-system or capability-relative open error.
     pub fn open_read(&self, path: &ResolvedPath) -> io::Result<File> {
         if path.backend != PathBackend::Ambient {
             let options = capability_read_options();

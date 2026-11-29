@@ -1,27 +1,22 @@
-//! Cell value parsing for BIFF8 records.
-
 use super::error::{Result, XlsError};
 use super::records::*;
 use super::sst::read_unicode_string;
 
-/// A cell value in an XLS spreadsheet.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum CellValue {
-    /// Cell contains no value.
     #[default]
     Empty,
-    /// Floating-point number.
+
     Number(f64),
-    /// Text string (from SST or inline label).
+
     String(String),
-    /// Boolean value.
+
     Bool(bool),
-    /// Error code byte (e.g. `0x07` = `#DIV/0!`).
+
     Error(u8),
 }
 
 impl CellValue {
-    /// Get the display text of a cell value.
     pub fn as_text(&self) -> String {
         match self {
             Self::Empty => String::new(),
@@ -48,20 +43,15 @@ impl CellValue {
     }
 }
 
-/// A cell with its position and value.
 #[derive(Debug, Clone)]
 pub struct Cell {
-    /// 0-based row index.
     pub row: u16,
-    /// 0-based column index.
+
     pub col: u16,
-    /// The parsed cell value.
+
     pub value: CellValue,
 }
 
-/// Parse cells from a BIFF record.
-///
-/// Returns a list of cells extracted from a single record.
 pub fn parse_cell_record(record: &BiffRecord, sst: &[String]) -> Result<Vec<Cell>> {
     match record.record_type {
         RT_LABELSST => parse_labelsst(&record.data, sst),
@@ -131,8 +121,6 @@ fn parse_mulrk(data: &[u8]) -> Result<Vec<Cell>> {
     }
     let row = u16::from_le_bytes([data[0], data[1]]);
     let first_col = u16::from_le_bytes([data[2], data[3]]);
-    // Last 2 bytes = last_col.
-    // Each RK entry: 2 bytes XF index + 4 bytes RK value = 6 bytes.
     let rk_data = &data[4..data.len() - 2];
     if !rk_data.len().is_multiple_of(6) {
         return Err(XlsError::InvalidRecord(
@@ -259,30 +247,21 @@ fn parse_mulblank(data: &[u8]) -> Result<Vec<Cell>> {
 }
 
 fn parse_formula(data: &[u8]) -> Result<Vec<Cell>> {
-    // Use the cached result value from the FORMULA record.
     if data.len() < 14 {
         return Err(XlsError::InvalidRecord("FORMULA too short".into()));
     }
     let row = u16::from_le_bytes([data[0], data[1]]);
     let col = u16::from_le_bytes([data[2], data[3]]);
-    // Cached result is at bytes 6..14 (8 bytes).
-    // If byte 6 == 0xFF and byte 7 == 0xFF, it's a special type:
-    //   byte 6 = value type: 0=string(in following STRING record), 1=bool, 2=error, 3=empty
     let val_bytes = &data[6..14];
 
-    // Check if it's a special value (non-numeric).
     if val_bytes[6] == 0xFF && val_bytes[7] == 0xFF {
         let special_type = val_bytes[0];
         match special_type {
-            0 => {
-                // String follows in a STRING record — we'll handle this at a higher level.
-                // For now, return empty.
-                Ok(vec![Cell {
-                    row,
-                    col,
-                    value: CellValue::String(String::new()),
-                }])
-            }
+            0 => Ok(vec![Cell {
+                row,
+                col,
+                value: CellValue::String(String::new()),
+            }]),
             1 => Ok(vec![Cell {
                 row,
                 col,
@@ -303,7 +282,6 @@ fn parse_formula(data: &[u8]) -> Result<Vec<Cell>> {
             )),
         }
     } else {
-        // It's a regular IEEE 754 double.
         let value = f64::from_le_bytes([
             val_bytes[0],
             val_bytes[1],
@@ -322,20 +300,13 @@ fn parse_formula(data: &[u8]) -> Result<Vec<Cell>> {
     }
 }
 
-/// Decode an RK value to f64.
-///
-/// Bit 0: 0 = IEEE float, 1 = integer
-/// Bit 1: 0 = not /100, 1 = value /100
-/// Bits 2-31: the value
 pub fn decode_rk(rk: u32) -> f64 {
     let is_integer = (rk & 0x02) != 0;
     let div_100 = (rk & 0x01) != 0;
 
     let val = if is_integer {
-        // Signed 30-bit integer.
         (rk as i32 >> 2) as f64
     } else {
-        // IEEE 754 double with top 30 bits from RK and bottom 34 bits zero.
         let bits = (rk as u64 & 0xFFFFFFFC) << 32;
         f64::from_bits(bits)
     };
@@ -349,14 +320,12 @@ mod tests {
 
     #[test]
     fn decode_rk_integer() {
-        // Integer 42: value = 42 << 2 | 0x02 = 170
         let rk = (42u32 << 2) | 0x02;
         assert_eq!(decode_rk(rk), 42.0);
     }
 
     #[test]
     fn decode_rk_integer_div100() {
-        // 1234 / 100 = 12.34, flags = 0x03
         let rk = (1234u32 << 2) | 0x03;
         let val = decode_rk(rk);
         assert!((val - 12.34).abs() < 1e-10);
@@ -364,12 +333,9 @@ mod tests {
 
     #[test]
     fn decode_rk_float() {
-        // Float: encode 1.0 as RK.
-        // 1.0 in IEEE 754: 0x3FF0_0000_0000_0000
-        // Top 30 bits: 0x3FF00000 >> 2 = keep bits 2-31 of 0x3FF00000
         let ieee_bits = 1.0f64.to_bits();
         let top32 = (ieee_bits >> 32) as u32;
-        let rk = top32 & 0xFFFFFFFC; // clear bottom 2 bits
+        let rk = top32 & 0xFFFFFFFC;
         assert_eq!(decode_rk(rk), 1.0);
     }
 
@@ -387,10 +353,10 @@ mod tests {
     fn parse_labelsst_record() {
         let sst = vec!["Hello".into(), "World".into()];
         let mut data = Vec::new();
-        data.extend_from_slice(&0u16.to_le_bytes()); // row 0
-        data.extend_from_slice(&1u16.to_le_bytes()); // col 1
-        data.extend_from_slice(&0u16.to_le_bytes()); // XF index
-        data.extend_from_slice(&1u32.to_le_bytes()); // SST index 1
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&1u32.to_le_bytes());
         let rec = BiffRecord {
             record_type: RT_LABELSST,
             data,
@@ -405,9 +371,9 @@ mod tests {
     #[test]
     fn parse_number_record() {
         let mut data = Vec::new();
-        data.extend_from_slice(&3u16.to_le_bytes()); // row 3
-        data.extend_from_slice(&0u16.to_le_bytes()); // col 0
-        data.extend_from_slice(&0u16.to_le_bytes()); // XF
+        data.extend_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
         data.extend_from_slice(&42.5f64.to_le_bytes());
         let rec = BiffRecord {
             record_type: RT_NUMBER,
@@ -422,9 +388,9 @@ mod tests {
         let mut data = Vec::new();
         data.extend_from_slice(&0u16.to_le_bytes());
         data.extend_from_slice(&0u16.to_le_bytes());
-        data.extend_from_slice(&0u16.to_le_bytes()); // XF
-        data.push(1); // true
-        data.push(0); // is_error = false (it's a bool)
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.push(1);
+        data.push(0);
         let rec = BiffRecord {
             record_type: RT_BOOLERR,
             data,
@@ -439,8 +405,8 @@ mod tests {
         data.extend_from_slice(&0u16.to_le_bytes());
         data.extend_from_slice(&0u16.to_le_bytes());
         data.extend_from_slice(&0u16.to_le_bytes());
-        data.push(0x07); // #DIV/0!
-        data.push(1); // is_error = true
+        data.push(0x07);
+        data.push(1);
         let rec = BiffRecord {
             record_type: RT_BOOLERR,
             data,
@@ -452,17 +418,14 @@ mod tests {
     #[test]
     fn parse_mulrk_record() {
         let mut data = Vec::new();
-        data.extend_from_slice(&5u16.to_le_bytes()); // row 5
-        data.extend_from_slice(&0u16.to_le_bytes()); // first_col 0
-        // RK entry 1: XF=0, RK = integer 10
-        data.extend_from_slice(&0u16.to_le_bytes()); // XF
+        data.extend_from_slice(&5u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
+        data.extend_from_slice(&0u16.to_le_bytes());
         let rk1 = (10u32 << 2) | 0x02;
         data.extend_from_slice(&rk1.to_le_bytes());
-        // RK entry 2: XF=0, RK = integer 20
         data.extend_from_slice(&0u16.to_le_bytes());
         let rk2 = (20u32 << 2) | 0x02;
         data.extend_from_slice(&rk2.to_le_bytes());
-        // last_col
         data.extend_from_slice(&1u16.to_le_bytes());
 
         let rec = BiffRecord {

@@ -1,6 +1,3 @@
-//! Host-neutral repository and process tool engine. Every output budget and timeout
-//! ceiling arrives as an explicit per-instance parameter.
-
 pub mod encoding;
 mod engine;
 pub mod output;

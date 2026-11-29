@@ -22,11 +22,6 @@ pub(super) fn group_lines_into_clusters(
     if lines.is_empty() {
         return Vec::new();
     }
-    // All clustering geometry below works on RENDERED extents: a table rule
-    // encoded as a 1 pt segment with a table-height stroke width must
-    // cluster with (and span) the rules its drawn bar actually touches, not
-    // the ones near its geometric speck. Computed once — pure
-    // arithmetic per path.
     let rendered: Vec<crate::geometry::Rect> = lines.iter().map(|p| p.rendered_bbox()).collect();
     let mut uf = UnionFind::new(lines.len());
     let mut valid_indices: Vec<usize> = lines
@@ -36,7 +31,6 @@ pub(super) fn group_lines_into_clusters(
         .map(|(i, _)| i)
         .collect();
 
-    // Optimization: Sort by X-coordinate to enable sweep-line early exit (O(n log n))
     valid_indices.sort_by(|&a, &b| crate::utils::safe_float_cmp(rendered[a].x, rendered[b].x));
 
     const EXPANSION: f32 = 3.0;
@@ -54,8 +48,6 @@ pub(super) fn group_lines_into_clusters(
             let idx_b = valid_indices[j];
             let bbox_b = &rendered[idx_b];
 
-            // Optimization: If the next path's X-start is beyond our search threshold,
-            // no subsequent paths in the sorted list can possibly intersect.
             if bbox_b.x > expanded_a.x + expanded_a.width {
                 break;
             }
@@ -82,13 +74,6 @@ pub(super) fn group_lines_into_clusters(
             .or_insert_with(|| LineCluster::new(i, bbox));
     }
 
-    // Post-processing: split clusters whose vertical lines occupy distinct Y-ranges.
-    // This prevents a small bordered table (e.g. an invoice header) from merging
-    // with a large main table that happens to be nearby vertically.
-    // Deterministic order: `cluster_map` is a HashMap (per-process-randomized
-    // iteration), so sort clusters by their first (smallest) line index — each
-    // cluster's `lines` Vec is already ascending — to keep downstream table
-    // boundary order stable across runs.
     let mut raw_clusters: Vec<LineCluster> = cluster_map.into_values().collect();
     raw_clusters.sort_by_key(|c| c.lines.first().copied().unwrap_or(usize::MAX));
     let mut result: Vec<LineCluster> = Vec::with_capacity(raw_clusters.len());
@@ -96,8 +81,7 @@ pub(super) fn group_lines_into_clusters(
     let v_split_gap = config.v_split_gap;
 
     for cluster in raw_clusters {
-        // Collect Y-ranges of vertical lines in this cluster.
-        let mut v_ranges: Vec<(usize, f32, f32)> = Vec::new(); // (line_idx, y_min, y_max)
+        let mut v_ranges: Vec<(usize, f32, f32)> = Vec::new();
         for &idx in &cluster.lines {
             let path = &lines[idx];
             if path.is_vertical_line(LINE_AXIS_TOL) && rendered[idx].height.abs() > 5.0 {
@@ -112,15 +96,13 @@ pub(super) fn group_lines_into_clusters(
             }
         }
 
-        // Need at least 2 V-lines in different ranges to consider splitting.
         if v_ranges.len() < 2 {
             result.push(cluster);
             continue;
         }
 
-        // Sort V-lines by their y_min and group into non-overlapping Y-range bands.
         v_ranges.sort_by(|a, b| crate::utils::safe_float_cmp(a.1, b.1));
-        let mut bands: Vec<(f32, f32)> = Vec::new(); // merged Y-range bands
+        let mut bands: Vec<(f32, f32)> = Vec::new();
         let mut band_start = v_ranges[0].1;
         let mut band_end = v_ranges[0].2;
         for &(_, y_min, y_max) in &v_ranges[1..] {
@@ -135,17 +117,14 @@ pub(super) fn group_lines_into_clusters(
         bands.push((band_start, band_end));
 
         if bands.len() < 2 {
-            // All V-lines share one contiguous Y-range; no split needed.
             result.push(cluster);
             continue;
         }
 
-        // Split: assign each line in the cluster to the band it best fits.
         let mut sub_clusters: Vec<Vec<usize>> = vec![Vec::new(); bands.len()];
         for &idx in &cluster.lines {
             let bbox = &rendered[idx];
             let line_y_mid = bbox.y + bbox.height * 0.5;
-            // Find the band whose range contains (or is closest to) the line's midpoint.
             let mut best_band = 0;
             let mut best_dist = f32::MAX;
             for (bi, &(b_min, b_max)) in bands.iter().enumerate() {
@@ -162,7 +141,6 @@ pub(super) fn group_lines_into_clusters(
             sub_clusters[best_band].push(idx);
         }
 
-        // Build LineCluster from each non-empty sub-cluster.
         for sub in sub_clusters {
             if sub.is_empty() {
                 continue;
@@ -179,31 +157,13 @@ pub(super) fn group_lines_into_clusters(
     result
 }
 
-/// (C) WS0.3b — detect a header text row sitting just ABOVE the grid's top
-/// ruling (a header boxed only by the page-top, or unruled above the grid).
-///
-/// `row_ys` is sorted descending (`row_ys[0]` = the grid's top edge) and
-/// `col_xs` sorted ascending (the detected column boundaries). If a tight band
-/// immediately above the top ruling — up to ~1.5x the median grid row height —
-/// holds text whose cells align to the EXISTING columns and that both spans
-/// at least 2 distinct columns and reaches across at least half the extent, this
-/// returns the y of a new top boundary that brackets exactly that header row.
-/// Otherwise `None` (table unchanged).
-///
-/// The distinct-columns + horizontal-span gates keep a centred title or a
-/// left-aligned caption above an already-correct table from being mistaken for
-/// a header row (their words cluster together instead of spanning the columns),
-/// so this never alters a table that already detects correctly.
 pub(super) fn detect_header_row_above(
     spans: &[TextSpan],
     row_ys: &[f32],
     col_xs: &[f32],
 ) -> Option<f32> {
-    /// Header band reaches at most this multiple of the median row height above
-    /// the grid's top ruling.
     const WINDOW_ROWS: f32 = 1.5;
-    /// Header cells must reach across at least this fraction of the column
-    /// extent (rejects titles/captions whose words cluster together).
+
     const MIN_SPAN_FRAC: f32 = 0.5;
 
     if row_ys.len() < 2 || col_xs.len() < 2 {
@@ -217,7 +177,6 @@ pub(super) fn detect_header_row_above(
         return None;
     }
 
-    // Median grid row height from consecutive H-ruling gaps.
     let mut gaps: Vec<f32> = row_ys.windows(2).map(|w| (w[0] - w[1]).abs()).collect();
     gaps.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
     let median_row_h = gaps[gaps.len() / 2];
@@ -226,7 +185,6 @@ pub(super) fn detect_header_row_above(
     }
     let window_top = grid_top + WINDOW_ROWS * median_row_h;
 
-    // Gather aligned candidate spans in the band immediately above the top ruling.
     let mut cols_hit: Vec<usize> = Vec::new();
     let mut header_max_top = f32::NEG_INFINITY;
     let mut cx_min = f32::INFINITY;
@@ -240,7 +198,7 @@ pub(super) fn detect_header_row_above(
         }
         let cx = span.bbox.center().x;
         if cx < col_lo || cx > col_hi {
-            continue; // outside the column extent → not aligned to a column
+            continue;
         }
         let Some(ci) = (0..col_xs.len() - 1).find(|&c| cx >= col_xs[c] && cx <= col_xs[c + 1])
         else {
@@ -256,8 +214,6 @@ pub(super) fn detect_header_row_above(
         cy_max = cy_max.max(cy);
     }
 
-    // Gate: >= 2 distinct aligned columns, spanning >= half the column extent,
-    // and forming a single tight row.
     if cols_hit.len() < 2 {
         return None;
     }
@@ -268,8 +224,6 @@ pub(super) fn detect_header_row_above(
         return None;
     }
 
-    // New top boundary sits just above the header text so its row band brackets
-    // exactly the header spans.
     Some(header_max_top + 1.0)
 }
 
@@ -285,8 +239,6 @@ pub(super) fn detect_tables_in_cluster(
     let mut v_xs: Vec<f32> = Vec::new();
     for &idx in &cluster.lines {
         let path = &all_lines[idx];
-        // Rendered extents: a stroke-width-encoded rule's center and length
-        // come from the drawn bar, not the geometric speck.
         let bbox = path.rendered_bbox();
         if path.is_horizontal_line(LINE_AXIS_TOL) && bbox.width > MIN_LINE_LENGTH {
             h_ys.push(bbox.center().y);
@@ -302,11 +254,6 @@ pub(super) fn detect_tables_in_cluster(
     }
     row_ys.sort_by(|a, b| crate::utils::safe_float_cmp(*b, *a));
     col_xs.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
-    // (C) WS0.3b — include a header text row sitting just ABOVE the grid's top
-    // ruling (boxed by page-top / unruled above the grid) when its cells align
-    // to the already-detected columns. Adds ONE row boundary above the top and
-    // widens the span-assignment region to reach it; never adds columns. Returns
-    // `None` (unchanged) unless the tight gate in `detect_header_row_above` holds.
     let mut assign_bbox = cluster.bbox;
     let mut inserted_header_row = false;
     if let Some(header_top) = detect_header_row_above(spans, &row_ys, &col_xs) {
@@ -384,9 +331,6 @@ pub(super) fn detect_tables_in_cluster(
             };
             grid = grid.trim_empty_columns();
             if validate_table_structure_internal(&grid, config) {
-                // (C) WS0.3b — the inserted header row (global row 0) lives in the
-                // first non-empty run, so it is local row 0 of this sub-table when
-                // `current_start_row == 0`. Protect it from colspan merging.
                 let protected_header_rows =
                     usize::from(inserted_header_row && current_start_row == 0);
                 let mut table = grid_to_table(
@@ -472,11 +416,6 @@ pub(super) fn detect_merged_cells_visually(
         })
         .collect();
     for r in 0..num_rows {
-        // (C) WS0.3b — a header row reconstructed from the unruled strip ABOVE
-        // the grid has no vertical rulings in its band, which would otherwise
-        // colspan-merge its distinct column cells into one (dropping every cell
-        // but the first). Its cells were already verified to align to separate
-        // columns, so skip colspan merging for these leading rows.
         if r < protected_header_rows {
             continue;
         }
@@ -498,9 +437,6 @@ pub(super) fn detect_merged_cells_visually(
                 let y_max = grid.rows[r].y_max;
                 let has_separator = cluster.lines.iter().any(|&idx| {
                     let path = &all_lines[idx];
-                    // Rendered extents: a stroke-width-encoded column rule
-                    // crosses every row its drawn bar spans, not just the
-                    // band around its geometric midline.
                     let rendered = path.rendered_bbox();
                     path.is_vertical_line(LINE_TOLERANCE)
                         && (rendered.center().x - separator_x).abs() < LINE_TOLERANCE
@@ -538,10 +474,6 @@ pub(super) fn detect_merged_cells_visually(
                 let x_max = grid.columns[c + current_colspan as usize - 1].x_max;
                 let has_separator = cluster.lines.iter().any(|&idx| {
                     let path = &all_lines[idx];
-                    // Rendered extents, mirroring the colspan check above: a
-                    // row rule encoded as a short vertical segment with a
-                    // table-width stroke spans every column its drawn bar
-                    // crosses.
                     let rendered = path.rendered_bbox();
                     path.is_horizontal_line(LINE_TOLERANCE)
                         && (rendered.center().y - separator_y).abs() < LINE_TOLERANCE
@@ -569,21 +501,14 @@ pub(super) fn detect_merged_cells_visually(
     merge_info
 }
 
-// ---------------------------------------------------------------------------
-// Intersection-based table detection (Tabula/pdfplumber/PyMuPDF pipeline)
-// ---------------------------------------------------------------------------
-
-/// Snap tolerance: parallel lines within this distance share a coordinate.
 pub(super) const SNAP_TOL: f32 = 3.0;
-/// Join tolerance: collinear segments within this gap are merged.
+
 pub(super) const JOIN_TOL: f32 = 3.0;
-/// Minimum edge length after merging; shorter edges are discarded.
+
 pub(super) const MIN_EDGE_LEN: f32 = 5.0;
-/// Minimum number of short segments at the same coordinate to consider them a
-/// dotted/dashed line candidate.
+
 pub(super) const DOTTED_MIN_SEGMENTS: usize = 3;
-/// Minimum total span (in pt) of collinear short segments to reconstitute them
-/// as a single continuous edge.
+
 pub(super) const DOTTED_MIN_SPAN: f32 = 50.0;
-/// Snap precision for grouping dotted-line segments by coordinate (0.1 pt).
-pub(super) const DOTTED_COORD_SNAP: f32 = 10.0; // multiplier: coord * DOTTED_COORD_SNAP → i32 key
+
+pub(super) const DOTTED_COORD_SNAP: f32 = 10.0;

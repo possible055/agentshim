@@ -1,5 +1,3 @@
-//! Engine-shared state plus the promise/work plumbing every N-API surface builds on.
-
 use std::{
     collections::HashMap,
     future::Future,
@@ -158,19 +156,28 @@ where
     T: ToNapiValue + Send + 'static,
     F: Future<Output = Result<T>> + Send + 'static,
 {
-    // Keep the pending future independent of the JavaScript class borrow so a
-    // Worker teardown can cancel and drain it before releasing the environment.
     let raw_env = env.raw();
     let promise = napi::bindgen_prelude::execute_tokio_future_with_finalize_callback(
         raw_env,
         future,
         |env, value| {
-            // Safety: the finalize callback runs on the environment thread with
-            // a live `env`, per the `execute_tokio_future` contract.
-            unsafe { T::to_napi_value(env, value) }
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "the finalize callback runs on the environment thread with a live `env`, per the `execute_tokio_future` contract."
+            )]
+            unsafe {
+                T::to_napi_value(env, value)
+            }
         },
         Some(Box::new(move |_| drop(work))),
     )?;
-    // Safety: `promise` was produced by this same `raw_env` on this thread.
-    Ok(unsafe { Unknown::from_raw_unchecked(raw_env, promise) })
+    Ok({
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "`promise` was produced by this same `raw_env` on this thread."
+        )]
+        unsafe {
+            Unknown::from_raw_unchecked(raw_env, promise)
+        }
+    })
 }

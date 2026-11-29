@@ -1,28 +1,24 @@
 use super::error::{CfbError, Result};
 
-/// Type of a directory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryType {
-    /// Empty / unused slot.
     Empty,
-    /// Storage (like a directory).
+
     Storage,
-    /// Stream (like a file).
+
     Stream,
-    /// Root storage (exactly one per file).
+
     RootStorage,
 }
 
-/// A parsed directory entry (128 bytes each in the CFB).
 #[derive(Debug, Clone)]
 pub struct DirEntry {
-    /// Entry name decoded from UTF-16LE.
     pub name: String,
-    /// Entry type.
+
     pub entry_type: EntryType,
-    /// Starting sector of this entry's data.
+
     pub start_sector: u32,
-    /// Size of the stream in bytes.
+
     pub stream_size: u64,
     pub(crate) left_sibling: u32,
     pub(crate) right_sibling: u32,
@@ -30,7 +26,6 @@ pub struct DirEntry {
 }
 
 impl DirEntry {
-    /// Parse a single 128-byte directory entry.
     pub fn parse(buf: &[u8], major_version: u16) -> Result<Self> {
         if buf.len() < 128 {
             return Err(CfbError::InvalidDirectory("entry too short".into()));
@@ -48,7 +43,6 @@ impl DirEntry {
             }
         };
 
-        // Name: UTF-16LE in first 64 bytes. Name size includes the terminator.
         let name_size = u16::from_le_bytes([buf[0x40], buf[0x41]]) as usize;
         if entry_type == EntryType::Empty && name_size == 0 {
             return Ok(Self {
@@ -90,7 +84,6 @@ impl DirEntry {
         let right_sibling = u32::from_le_bytes([buf[0x48], buf[0x49], buf[0x4A], buf[0x4B]]);
         let child = u32::from_le_bytes([buf[0x4C], buf[0x4D], buf[0x4E], buf[0x4F]]);
 
-        // Stream size: v3 uses only low 32 bits, v4 uses full 64 bits.
         let size_low = u32::from_le_bytes([buf[0x78], buf[0x79], buf[0x7A], buf[0x7B]]) as u64;
         let size_high = u32::from_le_bytes([buf[0x7C], buf[0x7D], buf[0x7E], buf[0x7F]]) as u64;
         if major_version == 3 && size_high != 0 {
@@ -116,7 +109,6 @@ impl DirEntry {
     }
 }
 
-/// Parse all directory entries from a concatenated directory stream.
 pub fn parse_directory(data: &[u8], major_version: u16) -> Result<Vec<DirEntry>> {
     let count = data.len() / 128;
     crate::budget::check_cfb_entries(count).map_err(map_budget_error)?;
@@ -159,14 +151,12 @@ mod tests {
 
     fn build_entry(name: &str, entry_type: u8) -> Vec<u8> {
         let mut buf = vec![0u8; 128];
-        // Encode name as UTF-16LE with null terminator.
         let utf16: Vec<u16> = name.encode_utf16().collect();
         for (i, &ch) in utf16.iter().enumerate() {
             let bytes = ch.to_le_bytes();
             buf[i * 2] = bytes[0];
             buf[i * 2 + 1] = bytes[1];
         }
-        // Name size in bytes (including null terminator).
         let name_size = if entry_type == 0 {
             0
         } else {
@@ -174,8 +164,7 @@ mod tests {
         };
         buf[0x40..0x42].copy_from_slice(&name_size.to_le_bytes());
         buf[0x42] = entry_type;
-        buf[0x43] = 1; // black
-        // No siblings/children.
+        buf[0x43] = 1;
         buf[0x44..0x48].copy_from_slice(&u32::MAX.to_le_bytes());
         buf[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
         buf[0x4C..0x50].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -185,7 +174,6 @@ mod tests {
     #[test]
     fn parse_root_entry() {
         let mut buf = build_entry("Root Entry", 5);
-        // start sector = 0, size = 1024
         buf[0x74..0x78].copy_from_slice(&0u32.to_le_bytes());
         buf[0x78..0x7C].copy_from_slice(&1024u32.to_le_bytes());
         let entry = DirEntry::parse(&buf, 3).unwrap();
@@ -216,7 +204,6 @@ mod tests {
     #[test]
     fn v4_stream_size_64bit() {
         let mut buf = build_entry("BigStream", 2);
-        // 5 GB stream: low = 0x40000000, high = 0x01
         buf[0x78..0x7C].copy_from_slice(&0x40000000u32.to_le_bytes());
         buf[0x7C..0x80].copy_from_slice(&0x01u32.to_le_bytes());
         let entry = DirEntry::parse(&buf, 4).unwrap();

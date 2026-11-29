@@ -35,12 +35,9 @@ pub struct SearchPlan {
     pub probe: usize,
     pub skip: usize,
     pub allow_early_stop: bool,
-    /// Forces the decoding of a single-file target. Validated to a canonical label before
-    /// the search starts, so no candidate pays for label resolution.
+
     pub encoding: Option<&'static str>,
-    /// Applies only where detection cannot name an encoding on its own. It never displaces
-    /// a BOM, valid UTF-8, or a detected legacy encoding, because forcing one label across
-    /// a whole directory would corrupt the files that were already readable.
+
     pub fallback_encoding: Option<&'static str>,
     pub memory: super::request::GrepMemoryPolicy,
 }
@@ -125,9 +122,13 @@ pub fn build_searcher(plan: SearchPlan, source: GrepSourcePolicy) -> Searcher {
         GrepSourcePolicy::FileNever => MmapChoice::never(),
         #[cfg(any(test, feature = "bench-internals"))]
         GrepSourcePolicy::MmapAlways | GrepSourcePolicy::MmapThreshold(_) => {
-            // SAFETY: These variants are benchmark-only entry points. Mutation coverage runs in
-            // a subprocess because external mutation can invalidate a file-backed mapping.
-            unsafe { MmapChoice::auto() }
+            #[expect(
+                clippy::undocumented_unsafe_blocks,
+                reason = "These variants are benchmark-only entry points. Mutation coverage runs in a subprocess because external mutation can invalidate a file-backed mapping."
+            )]
+            unsafe {
+                MmapChoice::auto()
+            }
         }
     };
     builder
@@ -341,9 +342,6 @@ fn search_source(
     }
 }
 
-/// Search bytes that were leased whole because the file fit the memory source limit.
-/// Binary bytes only mark the file, an oversized line falls back to the file source,
-/// and proven-clean bytes are searched as a slice with binary detection disarmed.
 fn search_memory_bytes(
     bytes: &[u8],
     mut file: File,
@@ -374,10 +372,6 @@ fn search_memory_bytes(
         drop(source_span);
         return (result, file);
     }
-    // These bytes were just proven NUL-free, so detection only costs work here. It must
-    // be rearmed afterwards: one searcher serves every candidate this worker handles,
-    // and leaving it disarmed let a later binary file be searched as text instead of
-    // being reported as binary.
     let disarmed = !transcoded_bom;
     if disarmed {
         searcher.set_binary_detection(BinaryDetection::none());
@@ -392,8 +386,6 @@ fn search_memory_bytes(
     (result, file)
 }
 
-/// Every way one candidate's search can end without a result, mapped to what the page
-/// reports for it. Cancellation is the only one that fails the whole call.
 fn outcome_for_search_error(
     error: SearchError,
     candidate: &Candidate,
@@ -464,7 +456,6 @@ impl FileOutcome {
     }
 }
 
-/// Fields every sink mode carries regardless of what the plan records.
 struct SinkCommon<'a> {
     matcher: &'a RegexMatcher,
     cancellation: &'a CancellationToken,
@@ -473,14 +464,12 @@ struct SinkCommon<'a> {
     binary: bool,
 }
 
-/// What one mode accumulates while the searcher reports matches and context.
 enum SinkMode {
     Files { allow_early_stop: bool },
     Count { occurrences: usize },
     Content(ContentState),
 }
 
-/// The content-mode accumulator: capture, omission, and page-probe accounting.
 struct ContentState {
     probe: usize,
     allow_early_stop: bool,
@@ -507,8 +496,7 @@ pub enum SearchError {
     HeapLimit,
     Undecodable,
     Io,
-    /// A legacy-encoded candidate that could not be decoded for searching, carrying the
-    /// reason so the skip report says which of the two causes applied.
+
     Transcode(SkipReason),
 }
 
@@ -564,8 +552,6 @@ impl<'a> PlanSink<'a> {
         }
     }
 
-    /// The content-mode accumulator. Only content-mode callbacks reach it, so any
-    /// other mode here is a bug.
     fn content(&mut self) -> &mut ContentState {
         let SinkMode::Content(state) = &mut self.mode else {
             unreachable!("only content mode captures records")

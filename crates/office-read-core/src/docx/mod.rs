@@ -1,44 +1,25 @@
-//! # office_oxide::docx
-//!
-//! High-performance Word document (.docx) processing.
-//!
-//! Read, convert, and extract content from DOCX files
-//! (Office Open XML WordprocessingML, ISO 29500 / ECMA-376).
-//!
-//! # Quick Start
-//!
-//! ```rust,ignore
-//! use office_oxide::docx::DocxDocument;
-//!
-//! let doc = DocxDocument::open("report.docx").unwrap();
-//! println!("{}", doc.plain_text());
-//! println!("{}", doc.to_markdown());
-//! ```
-
-/// Document body and block-level element types.
 pub mod document;
-/// In-place editing of existing DOCX files.
-/// DOCX-specific error type.
+
 pub mod error;
-/// Run and paragraph formatting types (`RunProperties`, `ParagraphProperties`, etc.).
+
 pub mod formatting;
-/// Section properties, headers, footers, page size/margin types.
+
 pub mod headers;
-/// Hyperlink types (`Hyperlink`, `HyperlinkTarget`).
+
 pub mod hyperlink;
-/// Drawing/image reference type (`DrawingInfo`).
+
 pub mod image;
-/// Numbering definitions and list format types.
+
 pub mod numbering;
-/// Paragraph, run, and inline content types.
+
 pub mod paragraph;
-/// Style sheet and style definition types.
+
 pub mod styles;
-/// Table structure types.
+
 pub mod table;
-/// Text extraction and markdown rendering for DOCX.
+
 pub mod text;
-/// DOCX creation (write) API.
+
 pub use document::{BlockElement, Body};
 pub use error::{DocxError, Result};
 pub use headers::{HeaderFooter, SectionProperties};
@@ -61,12 +42,8 @@ use crate::core::xml;
 use self::formatting::{parse_paragraph_properties_fast, parse_run_properties_fast};
 use self::headers::HeaderFooterRef;
 
-// Use crate::core::Result internally for all XML parsing (it has From<quick_xml::Error>).
-// DocxError wraps crate::core::Error, so conversion at the public boundary is automatic via `?`.
 type CoreResult<T> = crate::core::Result<T>;
 
-/// Create a fast reader that does NOT trim text content.
-/// Unlike `xml::make_reader`, this preserves whitespace so `xml:space="preserve"` works.
 fn make_content_reader(xml_data: &[u8]) -> quick_xml::Reader<&[u8]> {
     let mut reader = quick_xml::Reader::from_reader(xml_data);
     reader.config_mut().check_end_names = false;
@@ -82,21 +59,18 @@ fn charge_model_text(resource: &'static str, bytes: usize) -> CoreResult<()> {
     crate::budget::charge_model_text(resource, bytes).map_err(crate::map_office_error_to_core)
 }
 
-/// A parsed DOCX document.
 #[derive(Debug, Clone)]
 pub struct DocxDocument {
-    /// The document body.
     pub body: Body,
-    /// Parsed stylesheet from `word/styles.xml`.
+
     pub styles: Option<StyleSheet>,
-    /// Numbering definitions from `word/numbering.xml`.
+
     pub numbering: Option<NumberingDefinitions>,
-    /// Parsed headers and footers.
+
     pub headers_footers: Vec<HeaderFooter>,
 }
 
 impl DocxDocument {
-    /// Open a DOCX document from any `Read + Seek` source.
     pub fn from_reader<R: Read + Seek>(reader: R) -> Result<Self> {
         let opc = OpcReader::new(reader)?;
         Self::from_opc(opc)
@@ -107,7 +81,6 @@ impl DocxDocument {
         let main_part = opc.main_document_part()?;
         let doc_rels = opc.read_rels_for(&main_part)?;
 
-        // Parse styles
         let styles = if let Some(rel) = doc_rels.first_by_type(rel_types::STYLES) {
             if rel.target_mode != TargetMode::Internal {
                 return Err(crate::core::Error::MalformedXml(
@@ -122,7 +95,6 @@ impl DocxDocument {
             None
         };
 
-        // Numbering is optional, but a declared relationship must resolve.
         let numbering = if let Some(rel) = doc_rels.first_by_type(rel_types::NUMBERING) {
             if rel.target_mode != TargetMode::Internal {
                 return Err(crate::core::Error::MalformedXml(
@@ -137,15 +109,9 @@ impl DocxDocument {
             None
         };
 
-        // Parse main document
         let doc_data = opc.read_part(&main_part)?;
         let (body, sections) = parse_document(&doc_data, &doc_rels)?;
 
-        // Parse headers and footers. Walk header refs and footer refs
-        // separately so each parsed `HeaderFooter` can record its own
-        // role; without that distinction, downstream consumers had to
-        // back-derive headers-vs-footers from cumulative ref counts,
-        // which silently misclassifies entries in multi-section docs.
         let mut headers_footers = Vec::new();
         let mut parse_hf = |hf_ref: &HeaderFooterRef, is_header: bool| -> CoreResult<()> {
             let rel = doc_rels.get_by_id(&hf_ref.relationship_id).ok_or_else(|| {
@@ -185,7 +151,6 @@ impl DocxDocument {
     }
 }
 
-/// Parse body-level elements from XML (used for headers/footers which share the same structure).
 fn parse_body_elements(xml_data: &[u8]) -> CoreResult<Vec<BlockElement>> {
     let mut reader = make_content_reader(xml_data);
     let mut elements = Vec::new();
@@ -211,7 +176,6 @@ fn parse_body_elements(xml_data: &[u8]) -> CoreResult<Vec<BlockElement>> {
     Ok(elements)
 }
 
-/// Parse `word/document.xml` and return the Body and SectionProperties.
 fn parse_document(
     xml_data: &[u8],
     rels: &crate::core::relationships::Relationships,
@@ -250,14 +214,8 @@ fn parse_document(
         }
     }
 
-    // Resolve hyperlink targets using relationships
     resolve_hyperlinks(&mut elements, rels)?;
 
-    // Detect mid-document section breaks: paragraphs whose <w:pPr>
-    // carries a <w:sectPr>. Each such paragraph terminates a section,
-    // and its sectPr describes the section that ends there. Trailing
-    // elements after the last break belong to a final section
-    // described by the body-level sectPr (already in `sections`).
     let mut break_sections: Vec<SectionProperties> = Vec::new();
     for el in &elements {
         if let BlockElement::Paragraph(p) = el
@@ -267,8 +225,6 @@ fn parse_document(
             break_sections.push(sp.clone());
         }
     }
-    // Stitch break-derived section_properties in front of the
-    // body-level final sectPr so the section list is in document order.
     let mut all_sections = break_sections;
     all_sections.extend(sections);
 
@@ -276,7 +232,6 @@ fn parse_document(
     Ok((body, all_sections))
 }
 
-/// Walk the element tree and resolve hyperlink rIds to actual URLs.
 fn resolve_hyperlinks(
     elements: &mut [BlockElement],
     rels: &crate::core::relationships::Relationships,
@@ -311,10 +266,6 @@ fn resolve_hyperlinks(
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Paragraph parsing
-// ---------------------------------------------------------------------------
 
 fn parse_paragraph(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Paragraph> {
     let mut paragraph = Paragraph::default();
@@ -432,7 +383,6 @@ fn parse_hyperlink(
     reader: &mut quick_xml::Reader<&[u8]>,
     start: &quick_xml::events::BytesStart,
 ) -> CoreResult<Hyperlink> {
-    // Determine target: r:id for external, w:anchor for internal
     let r_id = xml::optional_attr_str(start, b"r:id")?.map(|v| v.into_owned());
     let anchor = xml::optional_attr_str(start, b"w:anchor")?.map(|v| v.into_owned());
 
@@ -441,7 +391,6 @@ fn parse_hyperlink(
         HyperlinkTarget::Internal(anchor)
     } else if let Some(r_id) = r_id {
         charge_model_text("office_docx_text_bytes", r_id.len())?;
-        // Will be resolved to actual URL after parsing via resolve_hyperlinks()
         HyperlinkTarget::External(r_id)
     } else {
         return Err(crate::core::Error::MalformedXml(
@@ -476,18 +425,6 @@ fn parse_hyperlink(
     Ok(Hyperlink { target, runs })
 }
 
-// ---------------------------------------------------------------------------
-// Drawing / image parsing
-// ---------------------------------------------------------------------------
-
-/// Parse a `<w:drawing>` element. The opening tag has already been
-/// consumed by the caller, so we drive forward until the matching
-/// `</w:drawing>` End event.
-///
-/// A drawing wraps either `<wp:inline>` or `<wp:anchor>` (anchor =
-/// floating). Everything we care about lives inside that single
-/// wrapper, so we delegate to `parse_inline_or_anchor_body` and treat
-/// any other top-level event as ignorable filler.
 fn parse_drawing(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Option<DrawingInfo>> {
     let mut info: Option<DrawingInfo> = None;
 
@@ -496,10 +433,10 @@ fn parse_drawing(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Option<Dra
         match reader.read_event()? {
             Event::Start(ref e) => match e.local_name().as_ref() {
                 b"inline" => {
-                    info = parse_inline_or_anchor_body(reader, /*inline=*/ true, b"inline")?;
+                    info = parse_inline_or_anchor_body(reader, true, b"inline")?;
                 }
                 b"anchor" => {
-                    info = parse_inline_or_anchor_body(reader, /*inline=*/ false, b"anchor")?;
+                    info = parse_inline_or_anchor_body(reader, false, b"anchor")?;
                 }
                 _ => {
                     xml::skip_element_fast(reader)?;
@@ -518,8 +455,6 @@ fn parse_drawing(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Option<Dra
     Ok(info)
 }
 
-/// Parse only the image relationship and accessibility description from an
-/// inline or anchored drawing. Geometry and raw media are intentionally ignored.
 fn parse_inline_or_anchor_body(
     reader: &mut quick_xml::Reader<&[u8]>,
     _inline: bool,
@@ -570,10 +505,6 @@ fn parse_inline_or_anchor_body(
         Ok(None)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Table parsing
-// ---------------------------------------------------------------------------
 
 fn parse_table(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<Table> {
     let mut rows = Vec::new();
@@ -651,10 +582,6 @@ fn parse_table_cell(reader: &mut quick_xml::Reader<&[u8]>) -> CoreResult<TableCe
     Ok(TableCell { content })
 }
 
-// ---------------------------------------------------------------------------
-// Section properties parsing
-// ---------------------------------------------------------------------------
-
 pub(crate) fn parse_section_properties(
     reader: &mut quick_xml::Reader<&[u8]>,
     _start: &quick_xml::events::BytesStart,
@@ -706,7 +633,3 @@ pub(crate) fn parse_section_properties(
     }
     Ok(props)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------

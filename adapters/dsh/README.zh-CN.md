@@ -13,8 +13,8 @@
 ## 运行环境要求
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`。
-- 支援 DSH `0.2.x` 穩定版與 [package.json](./package.json) 明列的預發行版；開發與 CI 使用 `devDependencies` 釘選的 DSH／Cordis 版本。不支援 DSH `0.1.x`，未列出的預發行版須先驗證。
-- DSH `0.2.2` 預發行版要求 Node.js 24.9 以上；adapter 範圍中的舊版 Node.js 必須搭配相容的 DSH。DSH `0.2.2` 自訂組裝需掛載官方 native 或 PTC 工具執行器；標準 profile 已提供。
+- 支援 DSH `0.2.2` 起的 `0.2` 系列穩定版，以及 [package.json](./package.json) 明列的預發行版。
+- 開發與 CI 使用 DSH `0.2.2-rc.5` 和 Node.js `26.13.0`。搭配此 DSH 版本時，共同支援的 Node.js 範圍是 `^24.22.1 || >=26.12.1`。標準 `web` 和 `headless` profile 已提供工具執行器。自訂組裝需掛載官方原生或 PTC 工具執行器。
 - 后台 Bash 命令需要 `ctx.jobs` 及任务控制器支持。
 
 不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `5` 均会拒绝插件激活。
@@ -68,6 +68,8 @@ dsh --profile headless --dump-config
 DSH `working_directory` 的目錄變更只影響後續呼叫，不改變執行中的工作。先前目錄的引擎會保留到 agent 結束，讓背景工作及產物仍可存取。沙箱權限仍由 DSH 策略錨定原始專案；換目錄不會擴大權限。
 
 在 DSH 沙箱策略封装确切的 argv 之前，每个进程调用都已完成预先准备。`read-only` 和 `workspace-write` 调用使用 `ctx.sandbox.confine()`；经批准的 `danger-full-access` 调用保持单次生效。沙箱隔离失败绝不会回退至未隔离状态重试。
+
+在 Windows 上，DSH 会报告部分进程隔离。`workspace-write` 模式下，Windows 进程沙箱允许写入工作区和私有临时目录。额外的可写目录只适用于 `write`、`edit` 等 DSH 文件系统工具。如果 Git Bash 在 DSH 沙箱中无法启动，请将 `env.AGENTSHIM_BASH` 设为 `busybox64u.exe` 的绝对路径。
 
 `run_in_background: true` 会注册一个由 DSH 管理的后台任务。其公开的 `timeoutMs` 从成功创建子进程起算；若省略则使用 `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX`（默认为 1800 秒，有效范围 600–14400），显式指定的值只能缩短此超时。超时会导致原生 `timed_out` 结果并标记 DSH 任务失败。原生结果 settle 后，`bash_status` 会保留 DSH snapshot，并额外暴露 exit code、failure、artifacts、`limitExceeded`、官方 sandbox attribution 与 denial/runner-failure flags。标准生命周期仍使用 `job_output`、`job_list` 和 `job_kill`；插件卸载与所有者销毁采用竞争机制，安全等待进程树、管道、产物发布与原生线程全部完成。
 

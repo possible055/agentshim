@@ -222,8 +222,6 @@ impl RequestBacklog {
     }
 }
 
-/// Wall-clock milliseconds for the idle watchdog's activity tracker. Wall clock rather
-/// than a monotonic source because the value is shared across tasks as a plain atomic.
 pub(super) fn unix_epoch_millis() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -349,9 +347,6 @@ where
         let receive = self.inner.receive();
         async move {
             let mut message = receive.await;
-            // Every inbound frame — request, notification, or response — proves the
-            // client is still driving this server, which is all the idle watchdog
-            // needs; `None` means the transport closed, which cancels the token anyway.
             if message.is_some() {
                 last_activity.store(unix_epoch_millis(), Ordering::Release);
             }

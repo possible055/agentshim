@@ -4,7 +4,6 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
-/** One native image block before DSH attachment materialization. */
 export interface RawImageBlock {
   readonly type: 'image'
   readonly data: string
@@ -32,21 +31,12 @@ async function assertImageCapableRoute(ctx: Context, exec: ToolRunContext): Prom
 }
 
 function strictBase64Decode(data: string): Uint8Array {
-  // The charset/length check alone rejects non-canonical padding and stray
-  // characters; the core produced this base64 itself, so no round-trip needed.
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
     throw new HarnessError('agentshim returned an image block whose data is not strict base64', 'AGENTSHIM_INVALID_IMAGE_DATA')
   }
   return new Uint8Array(Buffer.from(data, 'base64'))
 }
 
-/**
- * Convert native blocks into DSH content: text passes through in
- * order, images become durable attachments referenced by ImageBlocks (no
- * base64 reaches the canonical value or the session log). Every gate and
- * preflight runs before the first image persists, so a failure never
- * publishes a partial tool result or session reference.
- */
 export async function materializeContent(
   ctx: Context,
   exec: ToolRunContext,

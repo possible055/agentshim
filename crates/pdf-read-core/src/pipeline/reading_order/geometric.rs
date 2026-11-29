@@ -1,58 +1,33 @@
-//! Column-aware geometric reading order strategy.
-
 use crate::error::Result;
 use crate::layout::TextSpan;
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
 
 use super::{ReadingOrderContext, ReadingOrderStrategy};
 
-/// Column-aware geometric reading order strategy.
-///
-/// This strategy detects columns based on horizontal gaps and processes
-/// each column from top to bottom before moving to the next column.
-///
-/// This is useful for multi-column documents like academic papers,
-/// newspapers, and magazines.
 pub struct GeometricStrategy {
-    /// Minimum gap between columns (in points).
     column_gap_threshold: f32,
 }
 
 impl GeometricStrategy {
-    /// Create a new geometric strategy with default settings.
     pub fn new() -> Self {
         Self {
             column_gap_threshold: 20.0,
         }
     }
 
-    /// Create a geometric strategy with custom column gap threshold.
     pub fn with_column_gap(threshold: f32) -> Self {
         Self {
             column_gap_threshold: threshold,
         }
     }
 
-    /// Detect columns based on horizontal gaps.
-    ///
-    /// Returns column boundaries as X coordinates.
-    ///
-    /// # Phase 8 Enhancement: Adaptive Column Detection
-    ///
-    /// Instead of using a fixed threshold, this method now analyzes the gap
-    /// distribution to find natural column boundaries:
-    /// 1. Collects all horizontal gaps between span right edges and next span left edges
-    /// 2. Calculates median gap to understand typical word spacing
-    /// 3. Uses a multiplier to detect column gaps (significantly larger than word gaps)
     fn detect_columns(&self, spans: &[TextSpan]) -> Vec<f32> {
         if spans.is_empty() {
             return Vec::new();
         }
 
-        // Phase 8: Adaptive threshold based on gap distribution
         let effective_threshold = self.calculate_adaptive_threshold(spans);
 
-        // Collect all X coordinates (left edges)
         let mut x_coords: Vec<f32> = spans.iter().map(|s| s.bbox.x).collect();
         x_coords.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
         x_coords.dedup();
@@ -61,7 +36,6 @@ impl GeometricStrategy {
             return vec![x_coords.first().copied().unwrap_or(0.0)];
         }
 
-        // Find significant gaps that indicate column boundaries
         let mut boundaries = vec![x_coords[0]];
 
         for i in 1..x_coords.len() {
@@ -74,18 +48,11 @@ impl GeometricStrategy {
         boundaries
     }
 
-    /// Calculate adaptive column gap threshold based on document characteristics.
-    ///
-    /// Phase 8: Uses statistical analysis of horizontal gaps to detect
-    /// column boundaries more accurately for documents with varying layouts.
-    ///
-    /// Uses left-edge-to-left-edge gaps (same as column detection) for consistency.
     fn calculate_adaptive_threshold(&self, spans: &[TextSpan]) -> f32 {
         if spans.len() < 2 {
             return self.column_gap_threshold;
         }
 
-        // Collect all X coordinates (left edges) - same as detect_columns
         let mut x_coords: Vec<f32> = spans.iter().map(|s| s.bbox.x).collect();
         x_coords.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
         x_coords.dedup();
@@ -94,7 +61,6 @@ impl GeometricStrategy {
             return self.column_gap_threshold;
         }
 
-        // Collect all gaps between left edges
         let mut gaps: Vec<f32> = Vec::new();
         for i in 1..x_coords.len() {
             let gap = x_coords[i] - x_coords[i - 1];
@@ -107,25 +73,17 @@ impl GeometricStrategy {
             return self.column_gap_threshold;
         }
 
-        // Need multiple gaps to compute meaningful statistics
-        // If only one or two gaps, use the configured threshold
         if gaps.len() < 3 {
             return self.column_gap_threshold;
         }
 
-        // Sort gaps to find percentiles
         gaps.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
 
-        // Use the 25th percentile as "typical" word spacing
-        // This is more robust than median for documents with varying layouts
         let p25_idx = gaps.len() / 4;
         let typical_gap = gaps[p25_idx];
 
-        // Column gaps should be significantly larger than typical word gaps
-        // Use 4x typical as the threshold (columns are much wider than word spacing)
         let adaptive_threshold = typical_gap * 4.0;
 
-        // Ensure threshold is at least the minimum configured threshold
         let final_threshold = adaptive_threshold.max(self.column_gap_threshold);
 
         log::debug!(
@@ -145,36 +103,16 @@ impl Default for GeometricStrategy {
     }
 }
 
-/// Strict check for whether a page's spans form a real multi-column layout.
-///
-/// Per ISO 32000-1:2008 §14.8.2.3.1 reading order proceeds top-to-bottom
-/// (and "from column to column" only "in a multiple-column layout"). The
-/// criterion for "is this multiple-column?" is up to the implementer.
-/// Phase 3 of the #457 refactor tightens it to:
-///
-///   - ≥3 distinct vertical whitespace gutters between merged text bands
-///   - Each gutter ≥ `median_char_width × 4` wide
-///   - Text bands on both sides of each gutter (implicit: a gutter is a
-///     gap between two non-empty merged x-intervals)
-///
-/// The 3-gutter bar is deliberately strict: it picks up 4+-column
-/// newsletters and not 2-column form layouts. 2-column academic papers
-/// SHOULD reach the column-aware path via the struct tree (tagged) or
-/// by passing `reading_order="column_aware"` explicitly. Untagged
-/// 2-column docs default to single-column ordering, matching pdfplumber.
 fn is_likely_columnar(spans: &[TextSpan]) -> bool {
     if spans.len() < 6 {
         return false;
     }
 
-    // Median char width estimate — font_size × 0.5 is a rough but stable
-    // proxy across most Latin fonts (lowercase x-height ≈ 0.5 em).
     let mut sizes: Vec<f32> = spans.iter().map(|s| s.font_size).collect();
     sizes.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
     let median_size = sizes[sizes.len() / 2];
     let gutter_min = (median_size * 0.5) * 4.0;
 
-    // Build merged x-intervals (text bands) across the whole page.
     let mut intervals: Vec<(f32, f32)> = spans
         .iter()
         .map(|s| (s.bbox.x, s.bbox.x + s.bbox.width))
@@ -192,7 +130,6 @@ fn is_likely_columnar(spans: &[TextSpan]) -> bool {
         merged.push((start, end));
     }
 
-    // Count gaps between merged bands that exceed the gutter minimum.
     let mut gutters = 0;
     for w in merged.windows(2) {
         let gap = w[1].0 - w[0].1;
@@ -214,11 +151,6 @@ impl ReadingOrderStrategy for GeometricStrategy {
             return Ok(Vec::new());
         }
 
-        // Single-column path (the new default per #457 Step 3).
-        // Sort by y descending (top first) using the row-aware comparator
-        // that quantizes near-equal y values into bands so same-line items
-        // sort by x within the band. Matches pdfplumber's default and
-        // resolves the form-style false-column-detection bug.
         if !is_likely_columnar(&spans) {
             let mut indexed: Vec<(usize, TextSpan)> = spans.into_iter().enumerate().collect();
             indexed.sort_by(|(_, a), (_, b)| {
@@ -233,10 +165,8 @@ impl ReadingOrderStrategy for GeometricStrategy {
                 .collect());
         }
 
-        // Detect column boundaries (multi-column path)
         let boundaries = self.detect_columns(&spans);
 
-        // Assign spans to columns (using indices instead of references)
         let mut column_indices: Vec<Vec<usize>> = vec![Vec::new(); boundaries.len().max(1)];
         for (idx, span) in spans.iter().enumerate() {
             let column_idx = boundaries
@@ -249,15 +179,11 @@ impl ReadingOrderStrategy for GeometricStrategy {
             column_indices[column_idx].push(idx);
         }
 
-        // Split each column group by large Y-gaps into sub-groups.
-        // When a column has spans far apart vertically (e.g., header at y=651
-        // and content at y=119), they should be separate groups.
         let mut sub_groups: Vec<Vec<usize>> = Vec::new();
         for column in &column_indices {
             if column.is_empty() {
                 continue;
             }
-            // Sort by Y descending (top of page first)
             let mut sorted = column.clone();
             sorted.sort_by(|&a, &b| crate::utils::safe_float_cmp(spans[b].bbox.y, spans[a].bbox.y));
 
@@ -266,7 +192,6 @@ impl ReadingOrderStrategy for GeometricStrategy {
                 continue;
             }
 
-            // Compute average line spacing within this column
             let mut gaps: Vec<f32> = Vec::new();
             for i in 1..sorted.len() {
                 let gap = spans[sorted[i - 1]].bbox.y - spans[sorted[i]].bbox.y;
@@ -275,7 +200,6 @@ impl ReadingOrderStrategy for GeometricStrategy {
                 }
             }
 
-            // Threshold: 3x average line spacing (or fallback to font_size * 4.5)
             let threshold = if gaps.is_empty() {
                 spans[sorted[0]].font_size * 4.5
             } else {
@@ -296,7 +220,6 @@ impl ReadingOrderStrategy for GeometricStrategy {
             sub_groups.push(current_sub);
         }
 
-        // Process each sub-group, assigning sequential group_ids
         let mut ordered = Vec::new();
         let mut order = 0;
 
@@ -378,10 +301,6 @@ mod tests {
 
     #[test]
     fn test_two_columns_default_to_row_order() {
-        // Phase 3 of #457: 2-column synthetic input (1 gutter) does NOT
-        // trigger column-aware mode under the strict ≥3-gutter criterion.
-        // Output is row-aware: same-y items together left-to-right, then
-        // next y row.
         let spans = vec![
             make_span("Left 1", 50.0, 100.0),
             make_span("Left 2", 50.0, 50.0),
@@ -393,7 +312,6 @@ mod tests {
         let context = ReadingOrderContext::new();
         let ordered = strategy.apply(spans, &context).unwrap();
 
-        // Top row first (y=100, x=50 then x=200), then bottom row (y=50).
         assert_eq!(ordered[0].span.text, "Left 1");
         assert_eq!(ordered[1].span.text, "Right 1");
         assert_eq!(ordered[2].span.text, "Left 2");
@@ -402,7 +320,6 @@ mod tests {
 
     #[test]
     fn test_is_likely_columnar_gating() {
-        // 1 gutter (2-column form): NOT columnar.
         let two_col = vec![
             make_span("A", 50.0, 100.0),
             make_span("B", 50.0, 80.0),
@@ -416,7 +333,6 @@ mod tests {
             "2-column layout (1 gutter) must default to single-column"
         );
 
-        // 3 gutters wide enough to qualify: IS columnar.
         let four_col = vec![
             make_span("A", 50.0, 100.0),
             make_span("A2", 50.0, 80.0),
@@ -432,7 +348,6 @@ mod tests {
             "4-column layout (3 wide gutters) must trigger column-aware mode"
         );
 
-        // Too few spans: NOT columnar (degenerate input).
         let tiny = vec![
             make_span("A", 50.0, 100.0),
             make_span("B", 200.0, 100.0),
@@ -447,11 +362,6 @@ mod tests {
 
     #[test]
     fn test_single_column_y_gap_does_not_split_under_strict_criterion() {
-        // Phase 3 of #457: a single x-band with a large y-gap is no longer
-        // partitioned into separate "groups" by the geometric strategy. The
-        // strategy is now responsible only for ordering — paragraph / section
-        // breaks are derived elsewhere (struct tree on tagged docs, line
-        // clustering on untagged). Output is simple top-to-bottom.
         let spans = vec![
             make_span("Header1", 50.0, 700.0),
             make_span("Header2", 50.0, 690.0),
@@ -465,7 +375,6 @@ mod tests {
         let context = ReadingOrderContext::new();
         let ordered = strategy.apply(spans, &context).unwrap();
 
-        // Headers come first (higher y), content second.
         assert_eq!(ordered.len(), 6);
         assert_eq!(ordered[0].span.text, "Header1");
         assert_eq!(ordered[5].span.text, "Content3");
@@ -473,16 +382,12 @@ mod tests {
 
     #[test]
     fn test_two_column_form_does_not_trigger_column_aware() {
-        // Form-style 2-column label/value layout: 1 gutter, narrower than
-        // the strict gutter_min. Must default to row-aware single-column
-        // (the bug that issue #211 PDF #3 exposed).
         let spans = vec![
             make_span("Word1", 50.0, 100.0),
             make_span("Word2", 55.0, 100.0),
             make_span("Word3", 60.0, 100.0),
             make_span("Word4", 50.0, 50.0),
             make_span("Word5", 55.0, 50.0),
-            // "Right column" — but only 140pt away with a single gutter.
             make_span("RightWord1", 200.0, 100.0),
             make_span("RightWord2", 200.0, 50.0),
         ];
@@ -491,9 +396,6 @@ mod tests {
         let context = ReadingOrderContext::new();
         let ordered = strategy.apply(spans, &context).unwrap();
 
-        // Same-y items must be adjacent (row-aware), so RightWord1 (y=100)
-        // appears immediately after Word1..Word3 in the y=100 row, not at
-        // the very end of the list.
         let pos = |t: &str| ordered.iter().position(|s| s.span.text == t).unwrap();
         assert!(
             pos("RightWord1") < pos("Word4"),

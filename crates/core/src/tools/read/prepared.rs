@@ -6,16 +6,9 @@ pub enum Attempt<T> {
 }
 
 pub enum PreparedKind {
-    /// The mode is resolved here so admission knows which reservation and which runtime
-    /// ceiling apply before any PDF work starts.
     Pdf {
         mode: PdfMode,
-        /// Bytes this call reserves, and therefore the ceiling the core enforces.
-        ///
-        /// Resolved once, here, so the number charged against the shared pool and the
-        /// number the parser is held to are the same number. Keeping them as two
-        /// independent constants is how a configured reservation ends up describing
-        /// nothing.
+
         call_bytes: usize,
     },
     Office {
@@ -36,7 +29,6 @@ pub struct PreparedRead {
     kind: PreparedKind,
 }
 
-/// Per-mode reservations.
 #[derive(Clone, Copy, Debug)]
 pub struct DocumentMemoryBudgets {
     pub text: usize,
@@ -53,7 +45,6 @@ impl DocumentMemoryBudgets {
         }
     }
 
-    /// The shipped defaults, for paths that resolve a read without a running server.
     #[cfg(any(test, feature = "bench-internals"))]
     pub const fn defaults() -> Self {
         Self {
@@ -86,10 +77,6 @@ impl PreparedRead {
         )
     }
 
-    /// Bytes this call reserves from the shared pool.
-    ///
-    /// For a PDF this is the same number the core is held to, so the pool's view of the
-    /// call and the parser's ceiling cannot drift apart.
     pub fn memory_charge(&self) -> usize {
         match self.kind {
             PreparedKind::Pdf { call_bytes, .. } | PreparedKind::Office { call_bytes, .. } => {
@@ -165,10 +152,6 @@ pub fn prepare(
         ..
     } = &kind
     {
-        // The first image render loads the process-wide system font database, which scans
-        // host font directories for seconds on cold machines. Warming here keeps that
-        // one-time scan out of the image mode's runtime budget, which measures rendering
-        // work only.
         agentshim_pdf_read::warm_render_fonts();
     }
     Ok(PreparedRead {
@@ -274,8 +257,6 @@ pub fn execute_prepared_with_budget(
     .map(Attempt::Stable)
 }
 
-/// Shared tail for PDF and Office reads: run the after-read hook, honor a forced
-/// change, and only report stability when the source fingerprint still matches.
 fn settle_structured_document(
     access: &FileAccess,
     prepared: &PreparedRead,
@@ -298,10 +279,6 @@ fn source_is_unchanged(
     file: &File,
     before: &FileFingerprint,
 ) -> Result<bool, ReadError> {
-    // The path is the authority: whatever it names now must still be the exact file
-    // version captured at prepare time, so one fresh fingerprint catches both an
-    // in-place modification and a replaced path. A vanished path only passes when the
-    // open handle shows the unlinked-but-content-stable state Unix allows.
     match open_regular(access, path) {
         Ok((_current_file, current)) => Ok(&current == before),
         Err(ReadError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {

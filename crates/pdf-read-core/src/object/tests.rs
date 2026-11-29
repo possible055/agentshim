@@ -69,7 +69,6 @@ fn test_object_stream_dict_access() {
         data: bytes::Bytes::from_static(b"stream data"),
     };
 
-    // Stream objects should also be accessible as dictionaries
     let d = obj.as_dict().unwrap();
     assert_eq!(d.get("Length").unwrap().as_integer(), Some(100));
 }
@@ -103,9 +102,9 @@ fn test_object_ref_hash() {
     let mut set = HashSet::new();
     set.insert(ObjectRef::new(1, 0));
     set.insert(ObjectRef::new(2, 0));
-    set.insert(ObjectRef::new(1, 0)); // Duplicate
+    set.insert(ObjectRef::new(1, 0));
 
-    assert_eq!(set.len(), 2); // Should only have 2 unique refs
+    assert_eq!(set.len(), 2);
 }
 
 #[test]
@@ -130,7 +129,7 @@ fn test_decode_stream_single_filter() {
     );
     let obj = Object::Stream {
         dict,
-        data: bytes::Bytes::from_static(b"48656C6C6F"), // "Hello" in hex
+        data: bytes::Bytes::from_static(b"48656C6C6F"),
     };
 
     let decoded = obj.decode_stream_data().unwrap();
@@ -140,7 +139,6 @@ fn test_decode_stream_single_filter() {
 #[test]
 fn test_decode_stream_filter_array() {
     let mut dict = HashMap::new();
-    // Note: filters are applied in order - first ASCII85, then what it produces
     dict.insert(
         "Filter".to_string(),
         Object::Array(vec![Object::Name("ASCIIHexDecode".to_string())]),
@@ -187,7 +185,6 @@ fn test_decode_dictionary_as_stream_with_filter() {
     );
     let obj = Object::Dictionary(dict);
 
-    // ASCIIHexDecode on empty data should produce empty output
     let decoded = obj.decode_stream_data().unwrap();
     assert!(decoded.is_empty());
 }
@@ -216,8 +213,6 @@ fn test_extract_filter_names_invalid() {
     assert!(names.is_empty());
 }
 
-// ---- Tests for type_name ----
-
 #[test]
 fn test_type_name_all_variants() {
     assert_eq!(Object::Null.type_name(), "Null");
@@ -241,8 +236,6 @@ fn test_type_name_all_variants() {
         "Reference"
     );
 }
-
-// ---- Tests for as_* methods returning None on wrong type ----
 
 #[test]
 fn test_as_integer_returns_none_for_non_integer() {
@@ -332,8 +325,6 @@ fn test_is_null_returns_false_for_non_null() {
     assert!(!Object::Dictionary(HashMap::new()).is_null());
 }
 
-// ---- Tests for ObjectRef ----
-
 #[test]
 fn test_object_ref_display_with_non_zero_gen() {
     let obj_ref = ObjectRef::new(42, 3);
@@ -354,13 +345,10 @@ fn test_object_ref_equality() {
 #[test]
 fn test_object_ref_copy() {
     let a = ObjectRef::new(10, 0);
-    let b = a; // Copy
+    let b = a;
     assert_eq!(a, b);
-    // a is still usable after copy
     assert_eq!(a.id, 10);
 }
-
-// ---- Tests for extract_filter_names edge cases ----
 
 #[test]
 fn test_extract_filter_names_array_with_non_names() {
@@ -394,8 +382,6 @@ fn test_extract_filter_names_boolean() {
     assert!(names.is_empty());
 }
 
-// ---- Tests for extract_decode_params ----
-
 #[test]
 fn test_extract_decode_params_none() {
     let result = extract_decode_params(None);
@@ -404,7 +390,6 @@ fn test_extract_decode_params_none() {
 
 #[test]
 fn test_extract_decode_params_defaults() {
-    // Empty dictionary should yield default params
     let dict = Object::Dictionary(HashMap::new());
     let result = extract_decode_params(Some(&dict)).unwrap();
     assert_eq!(result.predictor, 1);
@@ -430,7 +415,6 @@ fn test_extract_decode_params_custom_values() {
 
 #[test]
 fn test_extract_decode_params_from_array() {
-    // Array of dictionaries - should take the first non-null
     let mut d = HashMap::new();
     d.insert("Predictor".to_string(), Object::Integer(15));
     d.insert("Columns".to_string(), Object::Integer(640));
@@ -469,8 +453,6 @@ fn test_extract_decode_params_array_with_only_non_dicts() {
     assert!(result.is_none());
 }
 
-// ---- Tests for extract_ccitt_params ----
-
 #[test]
 fn test_extract_ccitt_params_none() {
     let result = extract_ccitt_params(None);
@@ -481,7 +463,7 @@ fn test_extract_ccitt_params_none() {
 fn test_extract_ccitt_params_defaults() {
     let dict = Object::Dictionary(HashMap::new());
     let result = extract_ccitt_params(Some(&dict)).unwrap();
-    assert_eq!(result.k, -1); // Default: Group 4
+    assert_eq!(result.k, -1);
     assert_eq!(result.columns, 1);
     assert!(result.rows.is_none());
     assert!(!result.black_is_1);
@@ -530,11 +512,8 @@ fn test_extract_ccitt_params_from_array() {
     assert_eq!(result.columns, 612);
 }
 
-// ---- Tests for extract_ccitt_params_with_width ----
-
 #[test]
 fn test_extract_ccitt_params_with_width_override() {
-    // Width override should be used when Columns is absent
     let dict = Object::Dictionary(HashMap::new());
     let result = extract_ccitt_params_with_width(Some(&dict), Some(2550)).unwrap();
     assert_eq!(result.columns, 2550);
@@ -542,7 +521,6 @@ fn test_extract_ccitt_params_with_width_override() {
 
 #[test]
 fn test_extract_ccitt_params_with_width_columns_takes_precedence() {
-    // Columns in dictionary should take precedence over image_width
     let mut d = HashMap::new();
     d.insert("Columns".to_string(), Object::Integer(1000));
     let dict = Object::Dictionary(d);
@@ -558,13 +536,10 @@ fn test_extract_ccitt_params_with_width_none_params() {
 
 #[test]
 fn test_extract_ccitt_params_with_width_no_override_no_columns() {
-    // Neither Columns nor width override: should default to 1
     let dict = Object::Dictionary(HashMap::new());
     let result = extract_ccitt_params_with_width(Some(&dict), None).unwrap();
     assert_eq!(result.columns, 1);
 }
-
-// ---- Tests for decode_stream_data_with_decryption ----
 
 #[test]
 fn test_decode_stream_with_decryption_no_decrypt() {
@@ -586,7 +561,6 @@ fn test_decode_stream_with_decryption_fn() {
         dict,
         data: bytes::Bytes::from_static(b"Hello"),
     };
-    // Simple identity "decryption" function
     let decrypt_fn = |data: &[u8]| -> Result<Vec<u8>> { Ok(data.to_vec()) };
     let decoded = obj
         .decode_stream_data_with_decryption(Some(&decrypt_fn), 1, 0)
@@ -602,7 +576,6 @@ fn test_decode_stream_with_decryption_fn_that_transforms() {
         dict,
         data: bytes::Bytes::from_static(b"\x01\x02\x03"),
     };
-    // "Decryption" that XOR-s with 0xFF
     let decrypt_fn =
         |data: &[u8]| -> Result<Vec<u8>> { Ok(data.iter().map(|b| b ^ 0xFF).collect()) };
     let decoded = obj
@@ -638,11 +611,6 @@ fn test_decode_stream_not_a_stream_with_decryption() {
     }
 }
 
-/// Stream data must be returned verbatim. The parser already
-/// consumes the single EOL that follows the `stream` keyword per
-/// ISO 32000-1:2008 §7.3.8.1, so `decode_stream_data` must not
-/// further strip leading CR/LF bytes — that would corrupt binary
-/// streams whose first byte is legitimately 0x0A or 0x0D.
 #[test]
 fn test_decode_stream_preserves_leading_cr_lf() {
     let mut dict = HashMap::new();
@@ -665,7 +633,6 @@ fn test_decode_dictionary_as_stream_empty() {
 
 #[test]
 fn test_decode_stream_with_decode_params() {
-    // Test stream with ASCIIHexDecode and DecodeParms (params should be ignored for ASCIIHex)
     let mut dict = HashMap::new();
     dict.insert(
         "Filter".to_string(),
@@ -681,8 +648,6 @@ fn test_decode_stream_with_decode_params() {
     let decoded = obj.decode_stream_data().unwrap();
     assert_eq!(decoded, b"Hello");
 }
-
-// ---- Tests for Object equality ----
 
 #[test]
 fn test_object_equality() {
@@ -702,14 +667,10 @@ fn test_object_equality() {
     assert_ne!(Object::Null, Object::Integer(0));
 }
 
-// ---- Tests for Object::Boolean values ----
-
 #[test]
 fn test_as_bool_false() {
     assert_eq!(Object::Boolean(false).as_bool(), Some(false));
 }
-
-// ---- Tests for as_dict on Stream ----
 
 #[test]
 fn test_as_dict_on_stream_returns_stream_dict() {
@@ -725,7 +686,5 @@ fn test_as_dict_on_stream_returns_stream_dict() {
     assert_eq!(result_dict.get("Type").unwrap().as_name(), Some("XObject"));
     assert_eq!(result_dict.get("Subtype").unwrap().as_name(), Some("Image"));
 }
-
-// ---- Tests for encode_pdf_text_string / Object::text_string ----
 
 mod text_strings;

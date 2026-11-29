@@ -22,10 +22,6 @@ pub(super) fn classify_embedded_font(data: &Arc<Vec<u8>>) -> (bool, bool) {
     .unwrap_or((false, false))
 }
 
-/// Resolve a single PDF content byte to a GID by consulting the font's
-/// own cmap subtables. Prefers a byte-indexed (Macintosh Roman) subtable
-/// when present; falls back to ttf-parser's default Unicode resolution
-/// for ASCII-range bytes if no byte-indexed subtable exists.
 pub(super) fn cmap_byte_to_gid(face: &ttf_parser::Face, byte: u8) -> Option<u16> {
     if let Some(cmap) = face.tables().cmap {
         for sub in cmap.subtables {
@@ -40,35 +36,12 @@ pub(super) fn cmap_byte_to_gid(face: &ttf_parser::Face, byte: u8) -> Option<u16>
     face.glyph_index(byte as char).map(|g| g.0)
 }
 
-/// Process-wide cache for the system font database.
-///
-/// `fontdb::Database::load_system_fonts()` walks every font directory on
-/// the host and parses each face it finds, which typically takes several
-/// seconds on first call. Before this cache was introduced, every
-/// `TextRasterizer::new()` (and therefore every `PageRenderer::new()`)
-/// paid that cost, and callers who constructed a fresh `PageRenderer`
-/// per page — which is the obvious first-draft usage from the Python /
-/// CLI surface — hit the scan once per page. A cold-cache ORAFOL 5400
-/// render took ~4.1 s on a warm machine for a single page because of
-/// this. See issue #331.
-///
-/// Switching to a process-wide `OnceLock<Arc<fontdb::Database>>` loads
-/// the database exactly once per process, and every subsequent
-/// `TextRasterizer` constructor takes a cheap `Arc::clone`. Wrapping
-/// in `Arc` is important so that the cache is still cheaply shareable
-/// across `TextRasterizer` instances in different rendering contexts
-/// without re-copying the full parsed font metadata. Callers that want
-/// a private / modified database can still construct one by hand and
-/// bypass this cache via `TextRasterizer::with_fontdb()`.
 static SYSTEM_FONTDB: std::sync::OnceLock<std::sync::Arc<fontdb::Database>> =
     std::sync::OnceLock::new();
 
 pub(super) fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
     SYSTEM_FONTDB
         .get_or_init(|| {
-            // Scanning system fonts is the most expensive setup on the render path, and
-            // the text path must never pay for it. The counter makes "text mode does not
-            // start the renderer" a measured fact rather than a claim about call graphs.
             crate::metrics::record_font_database_load();
             let mut db = fontdb::Database::new();
             db.load_system_fonts();
@@ -77,13 +50,6 @@ pub(super) fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
         .clone()
 }
 
-/// Process-wide cache mapping fontdb::ID → (font bytes, face index).
-///
-/// Without this cache, `load_font_data` calls `with_face_data(...to_vec())`
-/// which clones the entire font binary (often 300–500 KB for Liberation Serif
-/// or Times New Roman) on every `render_text` call. A two-page text PDF can
-/// trigger hundreds of such clones per render pass. This cache reduces each
-/// subsequent access to a cheap `Arc::clone`.
 static FONT_BYTES_CACHE: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<fontdb::ID, (Arc<Vec<u8>>, u32)>>,
 > = std::sync::OnceLock::new();
@@ -111,12 +77,6 @@ pub(super) fn cached_font_bytes(
     result
 }
 
-/// Process-wide CJK fallback font — loaded once per process, shared by all
-/// TextRasterizer instances.
-///
-/// Before this cache, every glyph that fell through to the CJK path called
-/// `load_cjk_fallback()`, which iterated 7+ fontdb queries and cloned a
-/// 10–20 MB Noto CJK binary. Now that work is done exactly once.
 static CJK_FALLBACK: std::sync::OnceLock<Option<(fontdb::ID, Arc<Vec<u8>>, u32)>> =
     std::sync::OnceLock::new();
 
@@ -171,7 +131,6 @@ pub(super) fn get_cjk_fallback_cached(
 }
 
 impl TextRasterizer {
-    /// Get font info for a specific font name from resources.
     #[allow(dead_code)]
     pub(super) fn get_font_info(
         &self,
@@ -193,28 +152,24 @@ impl TextRasterizer {
         Err(Error::InvalidPdf(format!("Font {} not found", font_name)))
     }
 
-    /// Find and load font data from system. Returns a `fontdb::ID` alongside
-    /// the `Arc`-wrapped bytes so callers can look up the parsed-face cache.
     pub(super) fn load_font_data(
         &self,
         pdf_font_name: &str,
     ) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
-        // Strip subset prefix (e.g., "ABCDEF+FontName" -> "FontName")
         let clean_name = if let Some(plus_idx) = pdf_font_name.find('+') {
             &pdf_font_name[plus_idx + 1..]
         } else {
             pdf_font_name
         };
 
-        // Handle common CJK names and encoding markers
         let is_cjk_probability = clean_name.contains("GB2312")
             || clean_name.contains("Identity")
             || clean_name.contains("楷体")
-            || clean_name.contains("æ¥·ä½") // Mojibake variant
+            || clean_name.contains("æ¥·ä½")
             || clean_name.contains("宋体")
-            || clean_name.contains("å®\u{008b}ä½") // Mojibake variant
+            || clean_name.contains("å®\u{008b}ä½")
             || clean_name.contains("黑体")
-            || clean_name.contains("é»\u{0091}ä½") // Mojibake variant
+            || clean_name.contains("é»\u{0091}ä½")
             || clean_name.contains("FangSong")
             || clean_name.contains("SimSun")
             || clean_name.contains("SimHei")
@@ -240,10 +195,8 @@ impl TextRasterizer {
             clean_name
         };
 
-        // Map well-known PDF/LaTeX font names to system font equivalents
         let mut variants = vec![final_name.to_string()];
 
-        // URW/TeX font mappings to URW base35 system fonts
         if clean_name.contains("URWPalladioL") || clean_name.contains("Palatino") {
             variants.insert(0, "P052".to_string());
             variants.push("Palatino Linotype".to_string());
@@ -261,7 +214,6 @@ impl TextRasterizer {
             || clean_name.contains("CMR")
             || clean_name.contains("CMBX")
         {
-            // Computer Modern fonts (LaTeX) — use Latin Modern or serif fallback
             variants.push("Latin Modern Roman".to_string());
             variants.push("Computer Modern".to_string());
         } else if clean_name.contains("URWBookmanL") || clean_name.contains("Bookman") {
@@ -279,7 +231,6 @@ impl TextRasterizer {
             variants.push("Droid Sans Fallback".to_string());
         }
 
-        // Generic fallbacks — detect serif vs sans-serif
         let is_serif = clean_name.contains("Roman")
             || clean_name.contains("Serif")
             || clean_name.contains("Times")
@@ -349,7 +300,6 @@ impl TextRasterizer {
         None
     }
 
-    /// Access the font database.
     pub(super) fn font_db(&self) -> &fontdb::Database {
         &self.fontdb
     }

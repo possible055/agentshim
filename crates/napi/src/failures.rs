@@ -1,5 +1,3 @@
-//! Translation from core tool errors to the adapter's failure envelope.
-
 use napi::{Error, Result};
 
 pub(crate) fn read_failure(

@@ -26,11 +26,6 @@ pub enum PdfMode {
     Image,
 }
 
-/// `Auto` is the documented default, but it must never become a `serde` default.
-/// `has_pdf_parameters()` treats a present `pdf_mode` as "route this to the PDF
-/// reader", so a defaulted field would send every plain-text read down the PDF path and
-/// charge it PDF memory instead of the 256 KiB text budget. The default is applied with
-/// `unwrap_or` inside the PDF branch only.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReadRequest {
@@ -45,12 +40,6 @@ pub struct ReadRequest {
 }
 
 impl ReadRequest {
-    /// Validate the request ranges and string contract before filesystem I/O.
-    ///
-    /// # Errors
-    ///
-    /// Returns a validation error for empty/NUL path, zero line values, or a
-    /// `line_count` above 2,000.
     pub fn validate(&self) -> Result<(), ReadError> {
         if self.path.is_empty() {
             return Err(ReadError::Validation("path must not be empty".to_owned()));
@@ -74,11 +63,6 @@ impl ReadRequest {
         }
         self.validate_continuation()?;
         self.validate_office_parameters()?;
-        self.validate_path_specific_parameters()?;
-        Ok(())
-    }
-
-    fn validate_path_specific_parameters(&self) -> Result<(), ReadError> {
         if super::office::format_hint(&self.path).is_some() && self.has_text_or_pdf_parameters() {
             return Err(ReadError::Validation(
                 "text and PDF parameters do not apply to Office input".to_owned(),
@@ -87,34 +71,19 @@ impl ReadRequest {
         Ok(())
     }
 
-    /// The single source for "any text or PDF shaping parameter is set", shared by
-    /// the Office admission path and its per-format rejection messages.
     pub(crate) fn has_text_or_pdf_parameters(&self) -> bool {
-        self.start_line.is_some()
-            || self.line_count.is_some()
-            || self.encoding.is_some()
+        self.has_line_parameters()
             || self.pdf_mode.is_some()
             || self.pages.is_some()
             || self.pdf_cursor.is_some()
     }
 
-    /// The single source for "any line-oriented text parameter is set", shared by
-    /// the PDF rejection path.
     pub(crate) fn has_line_parameters(&self) -> bool {
         self.start_line.is_some() || self.line_count.is_some() || self.encoding.is_some()
     }
 
     fn validate_office_parameters(&self) -> Result<(), ReadError> {
-        let Some(_) = self.decoded_office_cursor()? else {
-            return Ok(());
-        };
-        if self.start_line.is_some()
-            || self.line_count.is_some()
-            || self.encoding.is_some()
-            || self.pdf_mode.is_some()
-            || self.pages.is_some()
-            || self.pdf_cursor.is_some()
-        {
+        if self.decoded_office_cursor()?.is_some() && self.has_text_or_pdf_parameters() {
             return Err(ReadError::Validation(
                 "office_cursor cannot be combined with text or PDF parameters".to_owned(),
             ));
@@ -122,8 +91,6 @@ impl ReadRequest {
         Ok(())
     }
 
-    /// Continuation parameters constrain each other regardless of the file's type, so
-    /// they are checked before any filesystem work.
     fn validate_continuation(&self) -> Result<(), ReadError> {
         let Some(cursor) = self.decoded_pdf_cursor()? else {
             return Ok(());
@@ -154,9 +121,6 @@ impl ReadRequest {
         }
     }
 
-    /// # Errors
-    ///
-    /// Returns a validation error when the token was not produced by this server.
     pub fn decoded_pdf_cursor(&self) -> Result<Option<PdfCursor<'_>>, ReadError> {
         self.pdf_cursor.as_deref().map(cursor::decode).transpose()
     }
@@ -184,8 +148,7 @@ pub enum ReadError {
     #[error("read resource limit exceeded: {message}")]
     ResourceLimit {
         message: String,
-        /// Names the budget that was hit so callers can tell a payload cap apart from a
-        /// stream cap without parsing the message.
+
         resource: &'static str,
         limit_bytes: Option<u64>,
         observed_bytes: Option<u64>,
@@ -194,8 +157,7 @@ pub enum ReadError {
         "no selected PDF page has extractable text; retry pages {pages} with pdf_mode=\"image\""
     )]
     PdfImageRequired { pages: String, cursor: String },
-    /// Every selected page failed to process. A single failed page is a placeholder;
-    /// only a selection with nothing usable in it becomes an error.
+
     #[error("PDF processing failed: {0}")]
     PdfProcessing(String),
     #[error("file changed while it was being read")]
@@ -226,12 +188,6 @@ pub enum ReadError {
     Io(#[from] io::Error),
 }
 
-/// Read one regular source file through the configured filesystem access policy.
-///
-/// # Errors
-///
-/// Returns a validation, path, I/O, encoding, consistency, cancellation, or
-/// output-budget error without returning a mixed file version.
 #[cfg(any(test, feature = "bench-internals"))]
 pub fn execute(
     access: &std::sync::Arc<FileAccess>,

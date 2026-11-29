@@ -1,17 +1,9 @@
-//! Simple top-to-bottom, left-to-right reading order strategy.
-
 use crate::error::Result;
 use crate::layout::TextSpan;
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
 
 use super::{ReadingOrderContext, ReadingOrderStrategy};
 
-/// Simple top-to-bottom, left-to-right reading order.
-///
-/// This strategy sorts spans by Y coordinate (descending, so top comes first)
-/// then by X coordinate (ascending, so left comes first).
-///
-/// This is the simplest strategy and works well for single-column documents.
 pub struct SimpleStrategy;
 
 impl ReadingOrderStrategy for SimpleStrategy {
@@ -22,7 +14,6 @@ impl ReadingOrderStrategy for SimpleStrategy {
     ) -> Result<Vec<OrderedTextSpan>> {
         let mut spans_with_index: Vec<_> = spans.into_iter().enumerate().collect();
 
-        // Sort by Y descending (top first), then X ascending (left first)
         spans_with_index.sort_by(|(_, a), (_, b)| {
             let y_cmp = crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y);
             if y_cmp != std::cmp::Ordering::Equal {
@@ -85,9 +76,9 @@ mod tests {
     #[test]
     fn test_simple_ordering() {
         let spans = vec![
-            make_span("Bottom", 0.0, 50.0), // y=50 is lower on page
-            make_span("Top", 0.0, 100.0),   // y=100 is higher on page
-            make_span("Middle", 0.0, 75.0), // y=75 is in between
+            make_span("Bottom", 0.0, 50.0),
+            make_span("Top", 0.0, 100.0),
+            make_span("Middle", 0.0, 75.0),
         ];
 
         let strategy = SimpleStrategy;

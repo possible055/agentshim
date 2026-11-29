@@ -49,11 +49,7 @@ fn overlap_corpus(overlap_percent: usize) -> String {
 
 fn sized_fixture(pattern: &str, bytes: usize) -> String {
     let mut text = pattern.repeat(bytes.div_ceil(pattern.len()));
-    let mut end = bytes.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text.truncate(end);
+    text.truncate(text.floor_char_boundary(bytes));
     text
 }
 

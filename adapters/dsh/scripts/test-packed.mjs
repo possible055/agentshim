@@ -6,19 +6,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const CORDIS_VERSIONS = new Map([
-  ['0.2.0-rc.1', ['4.0.4', '1.0.9', '1.0.5', '1.0.4']],
-  ['0.2.0-rc.2', ['4.0.4', '1.0.9', '1.0.5', '1.0.4']],
-  ['0.2.1-alpha.1', ['4.0.5-alpha.1', '1.0.10-alpha.1', '1.0.6-alpha.1', '1.0.5-alpha.1']],
-  ['0.2.1-alpha.2', ['4.0.5-alpha.1', '1.0.10-alpha.1', '1.0.6-alpha.1', '1.0.5-alpha.1']],
-  ['0.2.1-alpha.3', ['4.0.5-alpha.2', '1.0.10-alpha.2', '1.0.6-alpha.2', '1.0.5-alpha.2']],
-  ['0.2.1-alpha.4', ['4.0.5-alpha.2', '1.0.10-alpha.2', '1.0.6-alpha.2', '1.0.5-alpha.2']],
-  ['0.2.1-alpha.5', ['4.0.5-alpha.2', '1.0.10-alpha.2', '1.0.6-alpha.2', '1.0.5-alpha.2']],
-  ['0.2.1-rc.1', ['4.0.5', '1.0.10', '1.0.6', '1.0.5']],
-  ['0.2.1-rc.2', ['4.0.5', '1.0.10', '1.0.6', '1.0.5']],
-  ['0.2.1-rc.5', ['4.0.5', '1.0.10', '1.0.6', '1.0.5']],
   ['0.2.2-alpha.2', ['4.0.6-alpha.1', '1.0.11-alpha.1', '1.0.7-alpha.1', '1.0.6-alpha.1']],
   ['0.2.2-alpha.3', ['4.0.6-alpha.2', '1.0.11-alpha.2', '1.0.7-alpha.2', '1.0.6-alpha.2']],
   ['0.2.2-rc.1', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
+  ['0.2.2-rc.5', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
 ])
 const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-agent',
@@ -79,7 +70,7 @@ const entryManifest = JSON.parse(await readFile(join(adapterRoot, 'package.json'
 const platformManifest = JSON.parse(await readFile(join(adapterRoot, 'npm', platform, 'package.json'), 'utf8'))
 const TARGET_DSH_VERSION = entryManifest.devDependencies['@deepseek-ai/dsh-tools']
 const dshPeerRange = entryManifest.peerDependencies['@deepseek-ai/dsh-tools']
-const PUBLISHED_DSH_VERSIONS = dshPeerRange.split(' || ').filter(version => version !== '0.2.x')
+const PUBLISHED_DSH_VERSIONS = dshPeerRange.split(' || ').filter(version => version !== '^0.2.2')
 for (const [name, range] of Object.entries(entryManifest.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, dshPeerRange, `${name} peer range drifted`)
 }
@@ -123,10 +114,11 @@ function publishedVersions(packageName) {
 }
 
 function familyPackages(version) {
-  return version.startsWith('0.2.2-')
-    ? [...DSH_FAMILY_PACKAGES, '@deepseek-ai/dsh-tool-executor-native',
-        ...(version === '0.2.2-alpha.2' ? [] : ['@deepseek-ai/dsh-fs-patch'])]
-    : DSH_FAMILY_PACKAGES
+  return [
+    ...DSH_FAMILY_PACKAGES,
+    '@deepseek-ai/dsh-tool-executor-native',
+    ...(version === '0.2.2-alpha.2' ? [] : ['@deepseek-ai/dsh-fs-patch']),
+  ]
 }
 
 function verifyPublishedPackageMatrix(versions) {
@@ -191,7 +183,6 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as agentshim from 'dsh-agentshim'
 
 const version = ${expectedVersion}
-const separateExecutor = version.startsWith('0.2.2-')
 const root = process.env.AGENTSHIM_PACKED_FIXTURE
 const resolvedEntry = import.meta.resolve('dsh-agentshim')
 assert.match(resolvedEntry, /node_modules\\/dsh-agentshim\\/lib\\/index\\.js$/)
@@ -220,7 +211,7 @@ assert.equal(typeof systemPrompt.getSectionOrder('TOOL_READ'), 'number')
 assert.equal(systemPrompt.getSectionOrder('TOOL_BASH'), 1000)
 assert.equal(systemPrompt.getSectionOrder('TOOL_READ'), 1100)
 await ctx.plugin(ToolRuntime)
-if (separateExecutor) await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
 await ctx.plugin(LocalFileSystem, { cwd: root })
 
 const inherited = {
@@ -270,24 +261,17 @@ assert.notEqual(bashSection, -1)
 assert.notEqual(readSection, -1)
 assert(bashSection < readSection)
 const signal = new AbortController().signal
-const result = separateExecutor
-  ? (await ctx.tools.execute({
-    signal,
-    calls: [{
-      type: 'tool-call',
-      id: ToolCallId('packed-read'),
-      name: 'read',
-      arguments: JSON.stringify({ path: 'notes.txt' }),
-    }],
-    agent,
-  })).results[0].result
-  : await ctx.tools.execute({
-    signal,
-    callId: ToolCallId('packed-read'),
+const { results } = await ctx.tools.execute({
+  signal,
+  calls: [{
+    type: 'tool-call',
+    id: ToolCallId('packed-read'),
     name: 'read',
-    arguments: { path: 'notes.txt' },
-    agent,
-  })
+    arguments: JSON.stringify({ path: 'notes.txt' }),
+  }],
+  agent,
+})
+const { result } = results[0]
 assert.equal(result.isError, false)
 assert((result.content[0]?.text ?? '').includes('packed native read ' + version))
 await plugin.dispose()
@@ -321,6 +305,7 @@ try {
   await mkdir(platformStage)
   await copyFile(join(adapterRoot, 'npm', platform, 'package.json'), join(platformStage, 'package.json'))
   await copyFile(join(repositoryRoot, 'LICENSE'), join(platformStage, 'LICENSE'))
+  await copyFile(join(repositoryRoot, 'THIRD-PARTY-NOTICES'), join(platformStage, 'THIRD-PARTY-NOTICES'))
   await copyFile(nativeLibrary, join(platformStage, 'agentshim_napi.node'))
 
   runPnpm(['--config.ignore-scripts=true', 'pack', '--pack-destination', packDirectory], {

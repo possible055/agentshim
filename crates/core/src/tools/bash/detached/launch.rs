@@ -1,6 +1,3 @@
-//! The detached launch transaction: resolution, log reservation, spawn, and
-//! the commit-or-rollback window that hands the tree to the roster.
-
 use std::{path::Path, sync::Arc, time::Duration};
 
 use serde_json::json;
@@ -26,9 +23,6 @@ use crate::{
     },
 };
 
-/// Resolve, reserve, spawn, and commit one detached command. Kept apart from
-/// the foreground pipeline because the pre-spawn window runs against the
-/// launch timeout rather than the background job timeout.
 #[allow(
     clippy::too_many_lines,
     reason = "admission, reservation, and spawn share one transaction"
@@ -117,8 +111,6 @@ struct DetachedLaunch<'a> {
     environment: &'a EnvironmentPlan,
 }
 
-/// A detached tree binds its lifetime to the server instance rather than to this call, so the
-/// response reports only what the agent needs to find it again: the pid and the log file.
 #[allow(
     clippy::too_many_lines,
     reason = "detached launch admission and commit share one transaction"
@@ -183,9 +175,6 @@ fn run_detached(
     let pid = tree.pid();
     let job_id = admission.job_id().to_owned();
     let output = detached_response(&job_id, pid, &log_path);
-    // The spawn-to-commit window is the last place a cancellation or shutdown can race the
-    // call. A tree that executed user code must never be adopted by a stopped roster, so a
-    // rejection is rolled back here with a bounded, verified termination.
     let rollback_deadline = admission.rollback_deadline();
     let rejected =
         if let Err(error) = verify_detached_response(&output, cancellation, output_budget) {

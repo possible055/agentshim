@@ -63,8 +63,6 @@ impl ToolEngine {
         }
     }
 
-    /// Configure the explicit base environment used by child processes and the optional
-    /// Bash executable override resolved from that same environment.
     #[must_use]
     pub fn with_process_environment(mut self, environment: ProcessEnvironment) -> Self {
         self.bash_locator = BashLocator::capture_with_override(environment.bash_override.clone());
@@ -72,11 +70,6 @@ impl ToolEngine {
         self
     }
 
-    /// Clone this engine with a narrower file capability derived from the same root.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid input when the access capability belongs to another repository root.
     pub fn with_file_access(&self, access: Arc<FileAccess>) -> io::Result<Self> {
         if access.root().path() != self.root.path() || access.scope() != self.access.scope() {
             return Err(io::Error::new(
@@ -407,9 +400,6 @@ impl ToolEngine {
         self.resources.try_admit_foreground()
     }
 
-    /// One admission-to-worker pipeline for the search tools: admit the
-    /// caller's permits, take a worker and the tool's memory charge, then run the
-    /// search on the blocking pool under a shutdown-relayed cancellation token.
     #[allow(
         clippy::type_complexity,
         reason = "the generic closure keeps read-only tools on one admission pipeline"
@@ -477,8 +467,6 @@ impl ToolEngine {
         .await
     }
 
-    /// Run `work` on the blocking pool with the request's cancellation relayed to the
-    /// shutdown token, mapping a pool worker panic to the caller's error type.
     async fn relayed_blocking<T, E>(
         &self,
         context: &OperationContext,
@@ -608,8 +596,6 @@ fn cancelled_or_busy<E>(
     }
 }
 
-/// Error types whose cancellation-shaped variants must collapse into the single
-/// `Cancelled` variant when the relayed token actually fired.
 trait CancellationClassified: Sized {
     fn cancellation_shaped(&self) -> bool;
     fn cancelled() -> Self;

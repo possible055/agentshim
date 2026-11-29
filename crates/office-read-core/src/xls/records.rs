@@ -1,5 +1,3 @@
-//! BIFF8 record types and low-level record iterator.
-
 #![allow(
     dead_code,
     reason = "defines the full spec'd record-type surface; not every constant is consumed"
@@ -7,7 +5,6 @@
 
 use super::error::{Result, XlsError};
 
-// ── Record type IDs ──
 pub const RT_BOF: u16 = 0x0809;
 pub const RT_EOF: u16 = 0x000A;
 pub const RT_BOUNDSHEET: u16 = 0x0085;
@@ -30,14 +27,12 @@ pub const RT_CODEPAGE: u16 = 0x0042;
 pub const RT_FILEPASS: u16 = 0x002F;
 pub const RT_STRING: u16 = 0x0207;
 
-/// A raw BIFF record: type + data (may span CONTINUE records).
 #[derive(Debug, Clone)]
 pub struct BiffRecord {
     pub record_type: u16,
     pub data: Vec<u8>,
 }
 
-/// Iterate over BIFF records in a byte stream, merging CONTINUE records.
 pub struct RecordIter<'a> {
     data: &'a [u8],
     pos: usize,
@@ -53,7 +48,6 @@ impl<'a> RecordIter<'a> {
         }
     }
 
-    /// Read the next raw record (without merging CONTINUE).
     fn read_raw(&mut self) -> Option<Result<(u16, Vec<u8>)>> {
         if let Err(error) = crate::budget::check_cancelled() {
             return Some(Err(map_budget_error(error)));
@@ -112,7 +106,6 @@ impl<'a> Iterator for RecordIter<'a> {
 
         self.last_type = rt;
 
-        // Merge subsequent CONTINUE records into this record's data.
         loop {
             if self.pos + 4 > self.data.len() {
                 break;
@@ -121,7 +114,6 @@ impl<'a> Iterator for RecordIter<'a> {
             if next_rt != RT_CONTINUE {
                 break;
             }
-            // Consume the CONTINUE record.
             match self.read_raw() {
                 Some(Ok((_rt, cont_data))) => {
                     let observed = data.len().saturating_add(cont_data.len());
@@ -204,7 +196,7 @@ mod tests {
         let records: Vec<_> = RecordIter::new(&stream)
             .collect::<std::result::Result<_, _>>()
             .unwrap();
-        assert_eq!(records.len(), 2); // SST (merged) + EOF
+        assert_eq!(records.len(), 2);
         assert_eq!(records[0].record_type, RT_SST);
         assert_eq!(records[0].data, &[0x01, 0x02, 0x03, 0x04, 0x05]);
     }

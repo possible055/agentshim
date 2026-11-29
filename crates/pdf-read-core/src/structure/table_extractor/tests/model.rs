@@ -91,11 +91,6 @@ fn test_table_has_header() {
     assert!(table.has_header);
 }
 
-// ============================================================================
-// find_table_elements() tests
-// ============================================================================
-
-/// Helper: create a minimal Table StructElem with MarkedContentRefs on a given page
 fn make_table_elem(page: u32, mcids: &[u32]) -> StructElem {
     let mut table = StructElem::new(StructType::Table);
     let mut tr = StructElem::new(StructType::TR);
@@ -164,7 +159,6 @@ fn test_find_table_elements_table_with_page_attribute() {
     let mut tree = StructTreeRoot::new();
     let mut table = StructElem::new(StructType::Table);
     table.page = Some(2);
-    // No MarkedContentRef children, but page attribute matches
     tree.add_root_element(table);
 
     let tables = find_table_elements(&tree, 2);
@@ -185,17 +179,9 @@ fn test_find_table_elements_mixed_pages() {
     assert_eq!(page1_tables.len(), 1);
 }
 
-// ============================================================================
-// find_table_elements_all_pages() — equivalence with the per-page walk
-// ============================================================================
-
-/// The single-walk all-pages bucketing must match, per page, the per-page
-/// `find_table_elements` walk it replaces.
 #[test]
 fn test_find_table_elements_all_pages_matches_per_page() {
     let mut tree = StructTreeRoot::new();
-    // page 0: two tables (one nested in a section), page 1: one table,
-    // plus a page-attribute-only table on page 2.
     tree.add_root_element(make_table_elem(0, &[1, 2]));
     let mut sect = StructElem::new(StructType::Sect);
     sect.add_child(StructChild::StructElem(Box::new(make_table_elem(0, &[3]))));
@@ -215,7 +201,6 @@ fn test_find_table_elements_all_pages_matches_per_page() {
             "page {page}: bucket count must match per-page walk"
         );
         for (b, p) in bucket.iter().zip(per_page.iter()) {
-            // same DFS pre-order ⇒ structurally identical elements
             assert_eq!(b.struct_type, p.struct_type);
             assert_eq!(b.page, p.page);
             assert_eq!(b.children.len(), p.children.len());
@@ -228,10 +213,6 @@ fn test_find_table_elements_all_pages_empty_tree() {
     let tree = StructTreeRoot::new();
     assert!(find_table_elements_all_pages(&tree).is_empty());
 }
-
-// ============================================================================
-// element_has_page_content() tests
-// ============================================================================
 
 #[test]
 fn test_element_has_page_content_via_mcid() {
@@ -283,10 +264,6 @@ fn test_element_has_page_content_object_ref_ignored() {
     assert!(!element_has_page_content(&elem, 0));
 }
 
-// ============================================================================
-// extract_table_from_spans() tests
-// ============================================================================
-
 fn make_text_span(text: &str, mcid: Option<u32>) -> crate::layout::TextSpan {
     use crate::layout::text_block::{Color, FontWeight};
 
@@ -322,7 +299,6 @@ fn make_text_span(text: &str, mcid: Option<u32>) -> crate::layout::TextSpan {
 
 #[test]
 fn test_extract_table_from_spans_basic() {
-    // Build a simple Table > TR > [TD, TD] structure
     let mut table_elem = StructElem::new(StructType::Table);
     let mut tr = StructElem::new(StructType::TR);
     let mut td1 = StructElem::new(StructType::TD);
@@ -367,12 +343,11 @@ fn test_extract_table_from_spans_no_matching_mcids() {
     tr.add_child(StructChild::StructElem(Box::new(td)));
     table_elem.add_child(StructChild::StructElem(Box::new(tr)));
 
-    // Spans have different MCIDs
     let spans = vec![make_text_span("Other", Some(99))];
 
     let result = extract_table_from_spans(&table_elem, &spans).unwrap();
     assert_eq!(result.rows.len(), 1);
-    assert_eq!(result.rows[0].cells[0].text, ""); // No matching content
+    assert_eq!(result.rows[0].cells[0].text, "");
 }
 
 #[test]
@@ -388,7 +363,6 @@ fn test_extract_table_from_spans_filters_no_mcid_spans() {
     tr.add_child(StructChild::StructElem(Box::new(td)));
     table_elem.add_child(StructChild::StructElem(Box::new(tr)));
 
-    // Mix of spans with and without MCIDs
     let spans = vec![
         make_text_span("No MCID", None),
         make_text_span("Has MCID", Some(5)),
@@ -402,7 +376,6 @@ fn test_extract_table_from_spans_filters_no_mcid_spans() {
 fn test_extract_table_from_spans_with_thead() {
     let mut table_elem = StructElem::new(StructType::Table);
 
-    // THead > TR > TH
     let mut thead = StructElem::new(StructType::THead);
     let mut hdr_tr = StructElem::new(StructType::TR);
     let mut th = StructElem::new(StructType::TH);
@@ -415,7 +388,6 @@ fn test_extract_table_from_spans_with_thead() {
     thead.add_child(StructChild::StructElem(Box::new(hdr_tr)));
     table_elem.add_child(StructChild::StructElem(Box::new(thead)));
 
-    // TBody > TR > TD
     let mut tbody = StructElem::new(StructType::TBody);
     let mut body_tr = StructElem::new(StructType::TR);
     let mut td = StructElem::new(StructType::TD);

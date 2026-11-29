@@ -1,13 +1,8 @@
 use super::*;
 
-// ========================================================================
-// COVERAGE TESTS: Sort spans by columns (multi-column)
-// ========================================================================
-
 #[test]
 fn test_sort_spans_by_columns() {
     let mut extractor = TextExtractor::new();
-    // Create spans in two distinct columns
     let columns = vec![(0.0, 250.0), (300.0, 550.0)];
 
     extractor.spans = vec![
@@ -70,14 +65,9 @@ fn test_sort_spans_by_columns() {
     ];
 
     extractor.sort_spans_by_columns(&columns);
-    // Left column should come first
     assert_eq!(extractor.spans[0].text, "Left Col");
     assert_eq!(extractor.spans[1].text, "Right Col");
 }
-
-// ========================================================================
-// COVERAGE TESTS: Sort spans reading order (single vs multi column)
-// ========================================================================
 
 #[test]
 fn test_sort_spans_single_column() {
@@ -142,17 +132,10 @@ fn test_sort_spans_single_column() {
     ];
 
     extractor.sort_spans_by_reading_order();
-    assert_eq!(extractor.spans[0].text, "Line1"); // higher Y first
+    assert_eq!(extractor.spans[0].text, "Line1");
     assert_eq!(extractor.spans[1].text, "Line2");
 }
 
-/// A scanned vertical-CJK OCR layer can emit hundreds of single-glyph
-/// `wmode=1` spans whose X-centers step by a fraction of the median
-/// span width: every adjacent pair looks "same column" under a pairwise
-/// `|a - b| <= tol` check, but the first and last span are hundreds of
-/// points apart, so the comparator claims contradictory orderings
-/// (A<B, B<C, C<A) and Rust's `sort_by` panics with "does not correctly
-/// implement a total order" instead of returning a reading order.
 #[test]
 fn test_sort_spans_vertical_tategaki_chained_x_centers_does_not_panic() {
     let mut extractor = TextExtractor::new();
@@ -171,6 +154,6 @@ fn test_sort_spans_vertical_tategaki_chained_x_centers_does_not_panic() {
         })
         .collect();
 
-    extractor.sort_spans_by_reading_order(); // must not panic
+    extractor.sort_spans_by_reading_order();
     assert_eq!(extractor.spans.len(), 240);
 }

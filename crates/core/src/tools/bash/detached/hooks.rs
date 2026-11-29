@@ -1,8 +1,3 @@
-//! Test-only lifecycle hooks: deterministic injection points for spawn,
-//! liveness, log reads, and termination failures. Gated behind
-//! `cfg(any(test, feature = "test-hooks"))`; the root crate's server tests
-//! enable the feature from outside, so this surface is real there.
-
 use std::sync::{Arc, Mutex};
 
 use super::{DetachedTrees, RosterState};

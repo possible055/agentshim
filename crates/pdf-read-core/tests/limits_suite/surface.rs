@@ -27,9 +27,6 @@ fn the_public_surface_is_read_only() {
     assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
 }
 
-/// A document is opened from a handle the caller already holds. There is deliberately no
-/// path-based constructor: the tool layer's capability check and fingerprint contract
-/// both depend on the handle, and reopening by path would bypass them.
 #[test]
 fn documents_are_opened_only_from_a_handle() {
     let mut file = tempfile::tempfile().expect("temporary file");
@@ -39,8 +36,6 @@ fn documents_are_opened_only_from_a_handle() {
     assert!(PdfReadDocument::from_file(file, ParserLimits::default()).is_err());
 }
 
-/// The removed classifier inferred document origin and materialised image streams to do
-/// it. Its replacement answers two separate operational questions and decodes nothing.
 #[test]
 fn origin_guessing_is_not_part_of_the_surface() {
     let statuses = [

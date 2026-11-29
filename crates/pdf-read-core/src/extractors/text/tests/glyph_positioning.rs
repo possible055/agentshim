@@ -15,7 +15,6 @@ fn test_set_stroke_color_separation() {
         .unwrap();
 
     let state = extractor.state_stack.current();
-    // gray = 1.0 - 0.6 = 0.4
     assert!((state.stroke_color_rgb.0 - 0.4).abs() < 0.01);
 }
 
@@ -104,24 +103,17 @@ fn test_set_stroke_color_unknown() {
             components: vec![0.5],
         })
         .unwrap();
-    // Should not panic
 }
-
-// ========================================================================
-// COVERAGE TESTS: SetFillColorN / SetStrokeColorN
-// ========================================================================
 
 #[test]
 fn test_set_fill_color_n_with_pattern() {
     let mut extractor = TextExtractor::new();
-    // Pattern color space with name
     extractor
         .execute_operator_public(Operator::SetFillColorN {
             components: vec![],
             name: Some(Box::new("P1".to_string())),
         })
         .unwrap();
-    // Should not panic (pattern ignored)
 }
 
 #[test]
@@ -197,7 +189,6 @@ fn test_set_fill_color_n_cmyk() {
         .unwrap();
 
     let state = extractor.state_stack.current();
-    // White (no ink)
     assert!((state.fill_color_rgb.0 - 1.0).abs() < 0.01);
 }
 
@@ -324,7 +315,6 @@ fn test_set_stroke_color_n_with_pattern() {
             name: Some(Box::new("P2".to_string())),
         })
         .unwrap();
-    // Should not panic
 }
 
 #[test]
@@ -394,7 +384,7 @@ fn test_set_stroke_color_n_cmyk() {
         .unwrap();
     extractor
         .execute_operator_public(Operator::SetStrokeColorN {
-            components: vec![0.0, 0.0, 1.0, 0.0], // yellow
+            components: vec![0.0, 0.0, 1.0, 0.0],
             name: None,
         })
         .unwrap();
@@ -517,13 +507,6 @@ fn test_set_stroke_color_n_devicen_single() {
     assert!((state.stroke_color_rgb.0 - 0.9).abs() < 0.01);
 }
 
-// ========================================================================
-// REGRESSION: named / unknown color space references
-// ========================================================================
-
-/// Named color space reference like "Cs1" should fall back by component
-/// count rather than emitting a warn! (regression: warn spam on PDFs
-/// with ICCBased color spaces registered under user-defined names).
 #[test]
 fn test_named_fill_color_space_fallback_gray() {
     let mut e = TextExtractor::new();

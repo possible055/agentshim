@@ -1,52 +1,12 @@
-//! Process-level cross-document font cache.
-//!
-//! When processing multiple PDFs in sequence or parallel, the same font programs
-//! (e.g., Helvetica, Times-Roman, Arial) appear repeatedly across documents.
-//! This module provides a global LRU cache keyed by font identity hash so that
-//! already-parsed `FontInfo` instances can be reused across documents without
-//! re-parsing.
-//!
-//! The cache is safe for concurrent access from multiple threads and uses an
-//! LRU eviction policy to bound memory usage.
-//!
-//! # Usage
-//!
-//! The cache is integrated automatically into `PdfDocument::load_fonts()`.
-//! For explicit memory management, call `clear_global_font_cache` between
-//! batches or when reclaiming memory.
-//!
-//! ```no_run
-//! use pdf_oxide::fonts::global_cache::{clear_global_font_cache, global_font_cache_stats};
-//!
-//! // Process many PDFs... fonts are cached automatically
-//!
-//! // Check cache statistics
-//! let (size, capacity) = global_font_cache_stats();
-//! println!("Global font cache: {}/{} entries", size, capacity);
-//!
-//! // Clear when done to free memory
-//! clear_global_font_cache();
-//! ```
-
 use super::FontInfo;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, OnceLock, RwLock};
 
-/// Default maximum number of entries in the global font cache.
-/// 1024 fonts covers typical batch processing workloads (most documents use
-/// 5-15 fonts, so this handles ~70-200 unique documents before eviction).
 const DEFAULT_MAX_ENTRIES: usize = 1024;
 
-/// A bounded font cache with FIFO eviction.
-///
-/// Lookups are read-only (`&self`) so the cache can live behind an `RwLock`
-/// and serve concurrent readers without contention — font loading is read-heavy
-/// (one insert per unique font, many hits). Eviction is first-in-first-out
-/// rather than LRU; the cache is correctness-neutral (a miss just re-parses the
-/// same font to the same result), so the policy only affects memory/perf.
 struct FifoFontCache {
     entries: HashMap<u64, Arc<FontInfo>>,
-    /// Keys in insertion order, for FIFO eviction.
+
     order: VecDeque<u64>,
     max_entries: usize,
 }
@@ -65,8 +25,6 @@ impl FifoFontCache {
     }
 
     fn insert(&mut self, key: u64, font: Arc<FontInfo>) {
-        // A present key is replaced in place, keeping its FIFO position; a new
-        // key gets an `order` entry and may evict the oldest if over capacity.
         if self.entries.insert(key, font).is_some() {
             return;
         }
@@ -107,70 +65,28 @@ impl FifoFontCache {
     }
 }
 
-/// Global singleton font cache, initialized on first access.
 static GLOBAL_FONT_CACHE: OnceLock<RwLock<FifoFontCache>> = OnceLock::new();
 
-/// Get or initialize the global font cache.
 fn cache() -> &'static RwLock<FifoFontCache> {
     GLOBAL_FONT_CACHE.get_or_init(|| RwLock::new(FifoFontCache::new(DEFAULT_MAX_ENTRIES)))
 }
 
-/// Look up a font in the global cross-document cache.
-///
-/// Returns `Some(Arc<FontInfo>)` if a font with the given identity hash was
-/// previously cached (from any document), or `None` on cache miss.
-///
-/// This is called from `PdfDocument::load_fonts()` before attempting to parse
-/// a font from its dictionary.
 pub fn global_font_cache_get(identity_hash: u64) -> Option<Arc<FontInfo>> {
-    // Concurrent read lock; on poison (another thread panicked) skip the cache
-    // rather than propagating the panic — font loading should still work.
     cache().read().ok()?.get(identity_hash)
 }
 
-/// Insert a parsed font into the global cross-document cache.
-///
-/// Called after successfully parsing a `FontInfo` from a font dictionary.
-/// The font is keyed by its identity hash so that structurally identical fonts
-/// in other documents will get a cache hit.
 pub fn global_font_cache_insert(identity_hash: u64, font: Arc<FontInfo>) {
     if let Ok(mut guard) = cache().write() {
         guard.insert(identity_hash, font);
     }
 }
 
-/// Clear all entries from the global font cache.
-///
-/// Call this between batch processing runs or when you need to reclaim memory.
-/// Subsequent `PdfDocument` operations will rebuild the cache as fonts are
-/// encountered.
-///
-/// # Example
-///
-/// ```no_run
-/// use pdf_oxide::fonts::global_cache::clear_global_font_cache;
-///
-/// // After processing a batch of PDFs
-/// clear_global_font_cache();
-/// ```
 pub fn clear_global_font_cache() {
     if let Ok(mut guard) = cache().write() {
         guard.clear();
     }
 }
 
-/// Return the current size and capacity of the global font cache.
-///
-/// Returns `(current_entries, max_capacity)`.
-///
-/// # Example
-///
-/// ```no_run
-/// use pdf_oxide::fonts::global_cache::global_font_cache_stats;
-///
-/// let (size, capacity) = global_font_cache_stats();
-/// println!("Global font cache: {}/{} entries", size, capacity);
-/// ```
 pub fn global_font_cache_stats() -> (usize, usize) {
     cache()
         .read()
@@ -178,20 +94,6 @@ pub fn global_font_cache_stats() -> (usize, usize) {
         .unwrap_or((0, 0))
 }
 
-/// Set the maximum number of entries in the global font cache.
-///
-/// If `max_entries` is smaller than the current cache size, the least-recently-used
-/// entries are evicted immediately. Setting this to 0 effectively disables caching
-/// (all inserts are immediately evicted).
-///
-/// # Example
-///
-/// ```no_run
-/// use pdf_oxide::fonts::global_cache::set_global_font_cache_capacity;
-///
-/// // Increase cache for large batch processing
-/// set_global_font_cache_capacity(4096);
-/// ```
 pub fn set_global_font_cache_capacity(max_entries: usize) {
     if let Ok(mut guard) = cache().write() {
         guard.set_capacity(max_entries);
@@ -204,7 +106,6 @@ mod tests {
     use crate::fonts::font_dict::Encoding;
     use std::collections::HashMap;
 
-    /// Create a minimal FontInfo for testing.
     fn make_test_font(name: &str) -> FontInfo {
         FontInfo {
             base_font: name.to_string(),
@@ -249,8 +150,6 @@ mod tests {
         }
     }
 
-    // ---- Unit tests for FifoFontCache (no global state, safe for parallel execution) ----
-
     #[test]
     fn test_fifo_cache_insert_and_get() {
         let mut cache = FifoFontCache::new(16);
@@ -272,10 +171,8 @@ mod tests {
         cache.insert(20, Arc::new(make_test_font("F2")));
         cache.insert(30, Arc::new(make_test_font("F3")));
 
-        // Reads do not affect eviction order (FIFO, not LRU).
         cache.get(10);
 
-        // Insert F4 — evicts F1 (first in).
         cache.insert(40, Arc::new(make_test_font("F4")));
 
         assert!(
@@ -308,7 +205,6 @@ mod tests {
         }
         assert_eq!(cache.len(), 5);
 
-        // Shrink to 2 — evicts the 3 oldest entries (0,1,2); 3,4 survive.
         cache.set_capacity(2);
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.capacity(), 2);
@@ -335,7 +231,6 @@ mod tests {
         cache.insert(2, Arc::new(make_test_font("B")));
         cache.insert(3, Arc::new(make_test_font("C")));
 
-        // Reads don't change order; inserting evicts the first-inserted key.
         cache.get(1);
         cache.get(3);
         cache.insert(4, Arc::new(make_test_font("D")));
@@ -345,38 +240,29 @@ mod tests {
         assert!(cache.get(4).is_some());
     }
 
-    // ---- Integration test for global API (single test to avoid parallel interference) ----
-
     #[test]
     fn test_global_api_insert_get_clear_stats() {
-        // Use very high unique keys to avoid collisions with other tests
         let key_base = 9_000_000u64;
 
-        // Insert
         let font = Arc::new(make_test_font("GlobalTestFont"));
         global_font_cache_insert(key_base, Arc::clone(&font));
 
-        // Get (hit)
         let cached = global_font_cache_get(key_base);
         assert!(cached.is_some());
         assert_eq!(cached.unwrap().base_font, "GlobalTestFont");
 
-        // Get (miss)
         assert!(global_font_cache_get(key_base + 999).is_none());
 
-        // Stats: size should be at least 1
         let (size, cap) = global_font_cache_stats();
         assert!(size >= 1);
         assert!(cap > 0);
 
-        // Clear and verify
         clear_global_font_cache();
         assert!(global_font_cache_get(key_base).is_none());
 
         let (size_after, _) = global_font_cache_stats();
         assert_eq!(size_after, 0);
 
-        // Restore capacity in case another test changed it
         set_global_font_cache_capacity(DEFAULT_MAX_ENTRIES);
     }
 }

@@ -25,33 +25,25 @@ use super::{
 };
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
-/// Host response slack beyond `CLEANUP_DEADLINE`.
+
 pub const PROTOCOL_SLACK: Duration = Duration::from_secs(5);
 
-/// The per-call timeout used when the caller omits `timeout_ms`. Clamped below the
-/// timeout ceiling so a shelf smaller than `DEFAULT_TIMEOUT_MS` (e.g. Cursor's
-/// 120-second shelf) cannot produce a default that exceeds the validated maximum.
 #[must_use]
 pub fn default_timeout_within(max_timeout_ms: u64) -> u64 {
     DEFAULT_TIMEOUT_MS.min(max_timeout_ms)
 }
-/// The default shelf when no per-instance ceiling is supplied. Matches the
-/// `tool_timeout_sec = 600` documented in every example.
+
 const DEFAULT_SHELF: Duration = Duration::from_secs(600);
-/// The default shelf in milliseconds, for hosts that configure one in `u64` ms.
+
 pub const DEFAULT_TOOL_TIMEOUT_SHELF_MS: u64 = 600_000;
 #[cfg(unix)]
 pub const TERM_GRACE: Duration = Duration::from_millis(250);
 pub const CLEANUP_DEADLINE: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 pub const IO_CANCELLATION_DEADLINE: Duration = Duration::from_secs(1);
-/// How long descendants may outlive the primary process before the owned containment is
-/// terminated. A detached tree is how a command intentionally outlives its call.
+
 pub const DESCENDANT_EXIT_GRACE: Duration = Duration::from_millis(250);
 
-/// The max execution time the caller may request, derived below the configured shelf by
-/// the cleanup deadline plus protocol slack, so the client never gives up before the
-/// server does.
 #[must_use]
 pub fn max_timeout_ms_from_shelf(shelf: Duration) -> u64 {
     shelf
@@ -62,15 +54,11 @@ pub fn max_timeout_ms_from_shelf(shelf: Duration) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-/// The ceiling derived from the default shelf; the value tests and hosts get when no
-/// instance configures a shelf.
 #[must_use]
 pub fn default_max_timeout_ms() -> u64 {
     max_timeout_ms_from_shelf(DEFAULT_SHELF)
 }
 
-/// Pipe topology for one call. `Merged` points the child's stdout and stderr at a single pipe
-/// so the parent observes both in pipe-write order; it cannot attribute a line to a stream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Streams {
     Separate,
@@ -86,15 +74,12 @@ impl Streams {
     }
 }
 
-/// Environment mutations applied in order: `injected`, then `removed`, then `overrides`.
-/// Facets differ only in what they put here; the core never names a tool.
 #[derive(Clone, Debug, Default)]
 pub struct EnvironmentPlan {
     pub injected: Vec<(String, String)>,
     pub removed: Vec<String>,
     pub overrides: Vec<(String, String)>,
-    /// Full base environment for hosts that supply one explicitly (native hosts
-    /// pass a scrubbed parent environment); `None` inherits the server's own.
+
     pub base: Option<Arc<Vec<(String, String)>>>,
 }
 
@@ -120,8 +105,7 @@ pub struct ExecPlan<'a> {
     pub stdin: Option<&'a str>,
     pub streams: Streams,
     pub timeout: Duration,
-    /// Page byte ceiling the in-memory capture rings are sized against, taken from the
-    /// call's output budget so a host with a smaller page retains less raw output.
+
     pub capture_page_bytes: usize,
 }
 
@@ -201,8 +185,6 @@ pub fn launcher_label(resolved: &ResolvedProgram) -> &'static str {
     Launcher::label(resolved.launcher)
 }
 
-/// Resolve a requested working directory. Absolute paths deliberately escape the repository
-/// root; relative paths stay inside it through the capability.
 pub fn resolve_cwd(root: &RepositoryRoot, requested: Option<&str>) -> Result<PathBuf, String> {
     let candidate = requested.map_or_else(|| root.path().to_owned(), PathBuf::from);
     let candidate = if candidate.is_absolute() {

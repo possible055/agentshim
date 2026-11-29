@@ -45,10 +45,7 @@ pub struct TraversalSummary {
     pub io_errors: usize,
     pub escaped_entries: usize,
     pub non_unicode_entries: usize,
-    /// Whether this walk applied gitignore filtering. The `ignore` crate drops those
-    /// entries before the visitor runs, so they cannot be counted; this records only
-    /// that the policy was active, which is what a caller needs to decide whether an
-    /// empty result is worth retrying with `include_ignored`.
+
     pub gitignore_filtered: bool,
     pub skips: SkipNotes,
 }
@@ -116,12 +113,6 @@ pub enum TraversalError {
     Io(#[from] io::Error),
 }
 
-/// Traverse one admitted directory with the fixed ignore policy.
-///
-/// # Errors
-///
-/// Returns an error when the root is unavailable, the base is not a directory,
-/// or cancellation is requested.
 pub fn walk(
     access: &FileAccess,
     base: &ResolvedPath,
@@ -179,7 +170,6 @@ pub fn walk(
     Ok(summary)
 }
 
-/// One shared `WalkBuilder` configuration for both traversal modes.
 fn configure_walk(
     base: &ResolvedPath,
     include_ignored: bool,
@@ -211,9 +201,6 @@ enum ClassifiedEntry<'entry> {
     Admitted(Cow<'entry, Path>),
 }
 
-/// Per-entry preprocessing shared by both modes: skip the root, name the skip reason
-/// for escaped and non-Unicode keys, and admit the walk key when a visitor should see
-/// the entry. Recording the skips stays with each mode's summary type.
 fn classify_entry<'entry>(
     access: &FileAccess,
     base: &ResolvedPath,
@@ -229,12 +216,6 @@ fn classify_entry<'entry>(
     }
 }
 
-/// Traverse one admitted directory with parallel workers and bounded batches.
-///
-/// # Errors
-///
-/// Returns an error when the root is unavailable, the base is not a directory,
-/// or cancellation is requested.
 pub fn walk_parallel_batched<P, V>(
     access: &FileAccess,
     base: &ResolvedPath,

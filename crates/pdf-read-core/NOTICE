@@ -10,6 +10,9 @@ PDFOxide is the product; "pdf_oxide" is the name of its packages/crate.
 The upstream source is available under the MIT license OR the Apache License,
 Version 2.0. This derivative uses the Apache License, Version 2.0.
 
+The source license identifiers are Apache-2.0 for src/lib.rs and
+MIT OR Apache-2.0 for src/functions/mod.rs.
+
 Copyright in the upstream PDFOxide code base is held by Yury Fedoseev and the
 project's contributors.
 

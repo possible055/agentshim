@@ -4,67 +4,56 @@ use quick_xml::events::Event;
 
 use crate::core::xml;
 
-/// All numbering definitions from `word/numbering.xml`.
 #[derive(Debug, Clone, Default)]
 pub struct NumberingDefinitions {
-    /// Abstract numbering definitions, keyed by abstract ID.
     pub abstract_nums: HashMap<u32, AbstractNum>,
-    /// Concrete numbering instances, keyed by `numId`.
+
     pub instances: HashMap<u32, NumberingInstance>,
 }
 
-/// An abstract numbering definition.
 #[derive(Debug, Clone)]
 pub struct AbstractNum {
-    /// Abstract numbering ID.
     pub abstract_num_id: u32,
-    /// Per-level definitions, keyed by level index (0-based).
+
     pub levels: HashMap<u8, NumberingLevel>,
 }
 
-/// A single level within a numbering definition.
 #[derive(Debug, Clone)]
 pub struct NumberingLevel {
-    /// Starting value for this level.
     pub start: u32,
-    /// Number format (decimal, bullet, roman, etc.).
+
     pub format: NumberFormat,
 }
 
-/// A concrete numbering instance referencing an abstract definition.
 #[derive(Debug, Clone)]
 pub struct NumberingInstance {
-    /// Numbering instance ID referenced by paragraphs.
     pub num_id: u32,
-    /// ID of the abstract numbering this instance references.
+
     pub abstract_num_id: u32,
-    /// Level overrides within this instance.
+
     pub overrides: HashMap<u8, NumberingLevel>,
 }
 
-/// Number format type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumberFormat {
-    /// Arabic decimal numbers (1, 2, 3, …).
     Decimal,
-    /// Bullet character.
+
     Bullet,
-    /// Lowercase letters (a, b, c, …).
+
     LowerLetter,
-    /// Uppercase letters (A, B, C, …).
+
     UpperLetter,
-    /// Lowercase Roman numerals (i, ii, iii, …).
+
     LowerRoman,
-    /// Uppercase Roman numerals (I, II, III, …).
+
     UpperRoman,
-    /// No numbering.
+
     None,
-    /// Any other format value.
+
     Other(String),
 }
 
 impl NumberingDefinitions {
-    /// Parse `word/numbering.xml` content.
     pub fn parse(xml_data: &[u8]) -> crate::core::Result<Self> {
         let mut reader = xml::make_fast_reader(xml_data);
         let mut defs = NumberingDefinitions::default();
@@ -114,7 +103,6 @@ impl NumberingDefinitions {
         Ok(defs)
     }
 
-    /// Resolve a numbering level for a given numId + ilvl.
     pub fn resolve_level(&self, num_id: u32, ilvl: u8) -> Option<&NumberingLevel> {
         let instance = self.instances.get(&num_id)?;
         if let Some(level) = instance.overrides.get(&ilvl) {
@@ -177,24 +165,20 @@ fn parse_numbering_level(
     loop {
         crate::budget::check_cancelled().map_err(crate::map_office_error_to_core)?;
         match reader.read_event()? {
-            Event::Start(ref e) | Event::Empty(ref e) => {
-                match e.local_name().as_ref() {
-                    b"start" => {
-                        if let Some(val) = xml::optional_attr_str(e, b"w:val")? {
-                            start_val = val.parse()?;
-                        }
+            Event::Start(ref e) | Event::Empty(ref e) => match e.local_name().as_ref() {
+                b"start" => {
+                    if let Some(val) = xml::optional_attr_str(e, b"w:val")? {
+                        start_val = val.parse()?;
                     }
-                    b"numFmt" => {
-                        if let Some(val) = xml::optional_attr_str(e, b"w:val")? {
-                            format = parse_number_format(&val);
-                        }
-                    }
-                    b"pPr" | b"rPr" => {
-                        // Skip sub-properties for now (they apply to the numbering marker)
-                    }
-                    _ => {}
                 }
-            }
+                b"numFmt" => {
+                    if let Some(val) = xml::optional_attr_str(e, b"w:val")? {
+                        format = parse_number_format(&val);
+                    }
+                }
+                b"pPr" | b"rPr" => {}
+                _ => {}
+            },
             Event::End(ref e) if e.local_name().as_ref() == b"lvl" => {
                 break;
             }

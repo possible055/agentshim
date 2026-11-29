@@ -87,7 +87,7 @@ fn test_extract_gaps() {
 
     let gaps = extract_gaps(&spans);
     assert_eq!(gaps.len(), 1);
-    assert_eq!(gaps[0], 5.0); // 35.0 - 30.0
+    assert_eq!(gaps[0], 5.0);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn test_calculate_statistics() {
     assert_eq!(stats.count, 5);
     assert_eq!(stats.min, 0.1);
     assert_eq!(stats.max, 0.3);
-    assert!(stats.mean > 0.19 && stats.mean < 0.21); // approx 0.20
+    assert!(stats.mean > 0.19 && stats.mean < 0.21);
 }
 
 #[test]
@@ -126,8 +126,6 @@ fn test_adaptive_threshold_config_defaults() {
     let config = AdaptiveThresholdConfig::default();
     assert_eq!(config.median_multiplier, 1.5);
     assert_eq!(config.min_threshold_pt, 0.05);
-    // Phase 7 FIX: max_threshold_pt was increased from 1.0 to 100.0
-    // to allow computed thresholds for documents with larger word spacing
     assert_eq!(config.max_threshold_pt, 100.0);
     assert!(!config.use_iqr);
     assert_eq!(config.min_samples, 10);

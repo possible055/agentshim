@@ -1,6 +1,3 @@
-//! The detached admission protocol: slot reservation, log-path exclusivity,
-//! commit-or-rollback, and the durable log file pair.
-
 use std::{
     fs::File,
     path::{Path, PathBuf},
