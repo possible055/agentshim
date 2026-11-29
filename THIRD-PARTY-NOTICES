@@ -1,5 +1,5 @@
 Third-party notices
-Cargo.lock SHA256: 32318b56f074efde6fba6786e490613512ba95d53307eb375d8216fe21c5074b
+Cargo.lock SHA256: abb7b70c785135c0ef1f2c06385e61f8dcd50f32e281bed6cb213e5860d2aa32
 Regenerate with cargo-about 0.9.3 (cli feature): python3 scripts/generate-third-party-notices.py
 
 agentshim-office-read
@@ -3091,7 +3091,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.7-alpha.6, agentshim-gigatoken 0.1.0+gigatoken.0.10.0
+Used by: agentshim 0.1.7, agentshim-gigatoken 0.1.0+gigatoken.0.10.0
 
 MIT License
 
@@ -3116,7 +3116,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.7-alpha.6, agentshim 0.1.7-alpha.6, agentshim 0.1.7-alpha.6, agentshim 0.1.7-alpha.6
+Used by: agentshim 0.1.7, agentshim 0.1.7, agentshim 0.1.7, agentshim 0.1.7
 
 MIT License
 
@@ -3141,7 +3141,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.7-alpha.6
+Used by: agentshim 0.1.7
 
 MIT License
 
@@ -3166,7 +3166,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim-core 0.1.7-alpha.6, agentshim-napi 0.1.7-alpha.6, agentshim-test-support 0.1.7-alpha.6, brotli-decompressor 5.0.3, chrono 0.4.45, libm 0.2.16, napi 3.16.3, napi-derive 3.7.2, napi-derive-backend 8.0.0, napi-sys 3.4.1, qcms 0.3.0, windows-core 0.62.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
+Used by: agentshim-core 0.1.7, agentshim-napi 0.1.7, agentshim-test-support 0.1.7, brotli-decompressor 5.0.3, chrono 0.4.45, libm 0.2.16, napi 3.16.3, napi-derive 3.7.2, napi-derive-backend 8.0.0, napi-sys 3.4.1, qcms 0.3.0, windows-core 0.62.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
 
 MIT License
 
