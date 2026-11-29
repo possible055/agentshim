@@ -3,16 +3,26 @@ set -eu
 
 allow_dirty=0
 version=""
+office_version=""
+usage="usage: $0 [--allow-dirty] [--office-version VERSION] VERSION"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --allow-dirty)
             allow_dirty=1
             shift
             ;;
+        --office-version)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+                echo "$usage" >&2
+                exit 2
+            fi
+            office_version=$2
+            shift 2
+            ;;
         --)
             shift
             if [ "$#" -ne 1 ]; then
-                echo "usage: $0 [--allow-dirty] VERSION" >&2
+                echo "$usage" >&2
                 exit 2
             fi
             version=$1
@@ -24,7 +34,7 @@ while [ "$#" -gt 0 ]; do
             ;;
         *)
             if [ -n "$version" ]; then
-                echo "usage: $0 [--allow-dirty] VERSION" >&2
+                echo "$usage" >&2
                 exit 2
             fi
             version=$1
@@ -34,7 +44,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ -z "$version" ]; then
-    echo "usage: $0 [--allow-dirty] VERSION" >&2
+    echo "$usage" >&2
     exit 2
 fi
 
@@ -139,6 +149,10 @@ if ! semver_compare "$version" "$version" >/dev/null; then
     echo "VERSION must be a valid SemVer value" >&2
     exit 1
 fi
+if [ -n "$office_version" ] && ! semver_compare "$office_version" "$office_version" >/dev/null; then
+    echo "Office version must be a valid SemVer value" >&2
+    exit 1
+fi
 
 if ! remote_tags=$(git -C "$repository" ls-remote --refs --tags origin 'refs/tags/v*'); then
     echo "could not inspect release tags on origin" >&2
@@ -176,17 +190,18 @@ fi
 update_cargo_manifest() {
     target_manifest=$1
     target_version=$2
+    dependency_version=${3:-$target_version}
     tmp_manifest=$(mktemp)
-    awk -v version="$target_version" '
+    awk -v version="$target_version" -v dependency_version="$dependency_version" '
         !changed && $0 ~ /^version[[:space:]]*=[[:space:]]*"[^"]+"[[:space:]]*$/ {
             sub(/"[^"]+"/, "\"" version "\"")
             changed=1
         }
         $0 ~ /^agentshim-core[[:space:]]*=/ && $0 ~ /version[[:space:]]*=[[:space:]]*"[^"]+"/ {
-            sub(/version[[:space:]]*=[[:space:]]*"[^"]+"/, "version = \"" version "\"")
+            sub(/version[[:space:]]*=[[:space:]]*"[^"]+"/, "version = \"" dependency_version "\"")
         }
         $0 ~ /^agentshim-test-support[[:space:]]*=/ && $0 ~ /version[[:space:]]*=[[:space:]]*"[^"]+"/ {
-            sub(/version[[:space:]]*=[[:space:]]*"[^"]+"/, "version = \"" version "\"")
+            sub(/version[[:space:]]*=[[:space:]]*"[^"]+"/, "version = \"" dependency_version "\"")
         }
         { print }
         END { if (!changed) exit 1 }
@@ -231,7 +246,14 @@ update_cargo_manifest "$manifest_path" "$version"
 update_cargo_manifest "$core_manifest_path" "$version"
 update_cargo_manifest "$napi_manifest_path" "$version"
 update_cargo_manifest "$test_support_manifest_path" "$version"
-update_local_dependency_version "$office_manifest_path" "agentshim-test-support" "$version"
+if [ -n "$office_version" ]; then
+    update_cargo_manifest "$office_manifest_path" "$office_version" "$version"
+    office_requirement=${office_version%%+*}
+    update_local_dependency_version "$manifest_path" "agentshim-office-read" "$office_requirement"
+    update_local_dependency_version "$core_manifest_path" "agentshim-office-read" "$office_requirement"
+else
+    update_local_dependency_version "$office_manifest_path" "agentshim-test-support" "$version"
+fi
 
 update_json_package "$dsh_package_path" "$version"
 for path in $platform_package_paths; do

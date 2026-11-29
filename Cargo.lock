@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agentshim"
-version = "0.1.7"
+version = "0.1.7-alpha.6"
 dependencies = [
  "agentshim-core",
  "agentshim-gigatoken",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "agentshim-core"
-version = "0.1.7"
+version = "0.1.7-alpha.6"
 dependencies = [
  "agentshim-office-read",
  "agentshim-pdf-read",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "agentshim-napi"
-version = "0.1.7"
+version = "0.1.7-alpha.6"
 dependencies = [
  "agentshim-core",
  "base64",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "agentshim-office-read"
-version = "0.1.5"
+version = "0.1.0+office-oxide.0.1.8"
 dependencies = [
  "agentshim-test-support",
  "encoding_rs",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "agentshim-test-support"
-version = "0.1.7"
+version = "0.1.7-alpha.6"
 dependencies = [
  "tempfile",
 ]

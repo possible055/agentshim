@@ -1,6 +1,6 @@
 use super::*;
 use crate::tools::bash::{detached as job_registry, status};
-use agentshim_test_support::poll::{poll_until_within, wait_for_quiet};
+use agentshim_test_support::poll::{hold_until, poll_until_within};
 use std::time::Instant;
 
 pub(super) fn detach_request(command: &str, log_path: &str) -> BashRequest {
@@ -606,10 +606,7 @@ fn shutdown_racing_a_detached_call_rolls_back_the_late_commit() {
             &worker_root,
             &worker_locator,
             Some(admission),
-            &detach_request(
-                "while :; do printf x >> late-marker; sleep 0.1; done",
-                "late.log",
-            ),
+            &detach_request("while :; do printf x; sleep 0.1; done", "late.log"),
             Duration::from_millis(crate::tools::exec::DEFAULT_TIMEOUT_MS),
             &CancellationToken::new(),
         )
@@ -627,15 +624,13 @@ fn shutdown_racing_a_detached_call_rolls_back_the_late_commit() {
     assert!(matches!(error, ProcessError::Cancelled), "{error}");
     assert_eq!(trees.live_count(), 0, "the late tree entered the roster");
     assert_eq!(trees.reserved_count(), 0, "the reservation was released");
-    let settled = wait_for_quiet(
-        &fixture.path().join("late-marker"),
-        Duration::from_millis(300),
-        Instant::now() + Duration::from_secs(3),
-        "late-marker to stay settled after the rolled-back shutdown",
-    );
-    assert_eq!(
-        settled, 0,
-        "the rolled-back tree kept running after shutdown"
+    let log = fixture.path().join("late.log");
+    // The child can write before the rollback finishes.
+    let rolled_back_size = std::fs::metadata(&log).expect("late log").len();
+    hold_until(
+        Instant::now() + Duration::from_millis(300),
+        "the rolled-back tree kept writing after shutdown",
+        || std::fs::metadata(&log).expect("late log").len() == rolled_back_size,
     );
 }
 

@@ -2,7 +2,9 @@
 param(
     [Parameter(Mandatory, Position = 0)]
     [string]$Version,
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [ValidateNotNullOrEmpty()]
+    [string]$OfficeVersion
 )
 
 $ErrorActionPreference = "Stop"
@@ -167,6 +169,9 @@ if (-not $AllowDirty) {
 }
 
 $requestedSemVer = ConvertTo-SemVer -Value $Version
+if ($OfficeVersion) {
+    $null = ConvertTo-SemVer -Value $OfficeVersion
+}
 
 $remoteTagLines = @(& git -C $repository ls-remote --refs --tags origin "refs/tags/v*")
 if ($LASTEXITCODE -ne 0) {
@@ -210,6 +215,15 @@ Update-CargoManifestVersion -Path $coreManifestPath -NewVersion $Version
 Update-CargoManifestVersion -Path $napiManifestPath -NewVersion $Version
 Update-CargoManifestVersion -Path $testSupportManifestPath -NewVersion $Version
 $officeContent = [IO.File]::ReadAllText($officeManifestPath)
+if ($OfficeVersion) {
+    $officeContent = Set-PackageVersion -Content $officeContent -NewVersion $OfficeVersion
+    $officeRequirement = ($OfficeVersion -split '\+', 2)[0]
+    foreach ($path in @($manifestPath, $coreManifestPath)) {
+        $content = [IO.File]::ReadAllText($path)
+        $updated = Set-LocalDependencyVersion -Content $content -Dependency "agentshim-office-read" -NewVersion $officeRequirement
+        [IO.File]::WriteAllText($path, $updated, [Text.UTF8Encoding]::new($false))
+    }
+}
 $officeUpdated = Set-LocalDependencyVersion -Content $officeContent -Dependency "agentshim-test-support" -NewVersion $Version
 [IO.File]::WriteAllText($officeManifestPath, $officeUpdated, [Text.UTF8Encoding]::new($false))
 
