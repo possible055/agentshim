@@ -1,4 +1,6 @@
-import { access, copyFile, mkdtemp, stat, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { access, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -511,7 +513,7 @@ describe('native addon loading', () => {
     await engine.close()
   })
 
-  it.skipIf(stagedAddon === undefined)('times out a native background tree without polling', async () => {
+  it.skipIf(stagedAddon === undefined)('times out and terminates a native background process tree', async () => {
     process.env.AGENTSHIM_DSH_NATIVE_DLL = stagedAddon!
     const result = loadNativeAddon()
     if (result.engine === undefined) throw new Error('unreachable')
@@ -519,32 +521,46 @@ describe('native addon loading', () => {
     const host = new result.engine.NativeHostRuntime({
       env: nativeEngineEnv({}),
       backgroundJobTimeoutMaxMs: 600_000,
-      captureRoot: captureRootFor(),
+      captureRoot: join(root, '.captures'),
     })
     const engine = host.openEngine(root)
-    const marker = join(root, 'marker.txt')
-    const prepared = engine.prepareBash({
-      command: 'while :; do printf x >> marker.txt; sleep 0.02; done',
-      timeoutMs: 2_000,
-      background: true,
+    let childSocket: Socket | undefined
+    let socketError: NodeJS.ErrnoException | undefined
+    const server = createServer(socket => {
+      childSocket = socket
+      socket.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ECONNRESET') socketError = error
+      })
+      socket.resume()
     })
-    const handle = engine.startBackgroundPrepared(prepared.handle)
-    const markerDeadline = Date.now() + 5_000
-    while (true) {
+    try {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const address = server.address()
+      if (address === null || typeof address === 'string') throw new Error('missing child probe address')
+
+      const node = process.execPath.replaceAll('\\', '/')
+      const prepared = engine.prepareBash({
+        command: `"${node}" -e 'require("node:net").connect(${address.port}, "127.0.0.1").resume()' & wait`,
+        timeoutMs: 2_000,
+        background: true,
+      })
+      const handle = engine.startBackgroundPrepared(prepared.handle)
       try {
-        await access(marker)
-        break
-      } catch {
-        if (Date.now() >= markerDeadline) throw new Error('background tree never wrote its marker')
-        await new Promise(resolve => setTimeout(resolve, 20))
+        await waitForCondition(() => childSocket?.destroyed === false, 5_000, 'the background child to connect')
+        const outcome = await handle.done()
+        expect(outcome).toMatchObject({ status: 'timed_out', detail: 'background timeout elapsed after 2000 ms' })
+        await waitForCondition(() => childSocket?.destroyed === true, 5_000, 'the timed-out child to disconnect')
+        expect(socketError).toBeUndefined()
+      } finally {
+        await handle.dispose()
       }
+    } finally {
+      childSocket?.destroy()
+      server.close()
+      await engine.close()
+      await rm(root, { recursive: true, force: true })
     }
-    const outcome = await handle.done()
-    expect(outcome.status).toBe('timed_out')
-    const first = (await stat(marker)).size
-    await waitForCondition(async () => (await stat(marker)).size === first, 5_000, 'the timed-out tree to stop writing')
-    await handle.dispose()
-    await engine.close()
   })
 
   it.skipIf(stagedAddon === undefined)('settles a timeout, cancel, and close race exactly once', async () => {

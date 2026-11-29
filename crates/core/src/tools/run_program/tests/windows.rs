@@ -214,13 +214,20 @@ fn windows_timeout_terminates_grandchild_job_tree() {
 }
 
 #[cfg(windows)]
+const ALLOCATION_REFUSED_EXIT: u8 = 73;
+
+#[cfg(windows)]
 #[test]
 fn windows_memory_limit_child_fixture() {
+    const ALLOCATION_BYTES: usize = 256 * 1024 * 1024;
     if env::var("AGENTSHIM_PROCESS_FIXTURE").as_deref() != Ok("memory") {
         return;
     }
-    let mut allocation = Vec::with_capacity(256 * 1024 * 1024);
-    allocation.resize(256 * 1024 * 1024, 1_u8);
+    let mut allocation = Vec::new();
+    if allocation.try_reserve_exact(ALLOCATION_BYTES).is_err() {
+        std::process::exit(i32::from(ALLOCATION_REFUSED_EXIT));
+    }
+    allocation.resize(ALLOCATION_BYTES, 1_u8);
     std::hint::black_box(allocation);
 }
 
@@ -253,16 +260,12 @@ fn windows_job_memory_limit_fixture() {
 }
 
 #[cfg(windows)]
-fn assert_nonzero_exit_report(output: &str, context: &str) {
-    let exit = output
+fn reported_exit_code(output: &str, context: &str) -> u32 {
+    output
         .lines()
-        .find(|line| line.starts_with("Exit code: "))
-        .unwrap_or_else(|| panic!("{context} omitted the exit diagnostic: {output}"));
-    let code = exit
-        .strip_prefix("Exit code: ")
+        .find_map(|line| line.strip_prefix("Exit code: "))
         .and_then(|code| code.parse::<u32>().ok())
-        .unwrap_or_else(|| panic!("{context} did not report a numeric exit: {output}"));
-    assert_ne!(code, 0, "{context} unexpectedly succeeded");
+        .unwrap_or_else(|| panic!("{context} did not report a numeric exit: {output}"))
 }
 
 #[cfg(windows)]
@@ -301,7 +304,11 @@ fn windows_active_process_limit_blocks_a_grandchild() {
     })
     .expect("primary process report");
 
-    assert_nonzero_exit_report(&output, "active-process limit");
+    assert_ne!(
+        reported_exit_code(&output, "active-process limit"),
+        0,
+        "{output}"
+    );
     assert!(
         !pid_file.exists(),
         "limited job created a grandchild PID file"
@@ -314,32 +321,48 @@ fn windows_process_memory_limit_refuses_an_oversized_allocation() {
     let fixture = tempfile::tempdir().expect("fixture");
     let root = Arc::new(RepositoryRoot::open(fixture.path()).expect("root"));
     let executable = env::current_exe().expect("test executable");
-    let mut limited = request(executable.to_string_lossy().into_owned());
-    limited.args = vec![
+    let mut probe = request(executable.to_string_lossy().into_owned());
+    probe.args = vec![
         "--exact".to_owned(),
         "tools::run_program::tests::windows::windows_memory_limit_child_fixture".to_owned(),
         "--nocapture".to_owned(),
     ];
-    limited
+    probe
         .env
         .insert("AGENTSHIM_PROCESS_FIXTURE".to_owned(), "memory".to_owned());
     let policy = crate::platform::process::WindowsJobLimits {
         process_memory_bytes: Some(64 * 1024 * 1024),
         ..Default::default()
     };
-
-    let output = crate::platform::process::with_windows_job_limits_for_test(policy, || {
-        execute(
-            &root,
-            &ProcessResolver::capture(),
-            &limited,
-            Duration::from_secs(5),
-            &CancellationToken::new(),
-        )
-    })
-    .expect("limited process report");
-
-    assert_nonzero_exit_report(&output, "per-process memory limit");
+    let resolver = ProcessResolver::capture();
+    for (limits, expected_exit, context) in [
+        (
+            crate::platform::process::WindowsJobLimits::default(),
+            0,
+            "unlimited process",
+        ),
+        (
+            policy,
+            u32::from(ALLOCATION_REFUSED_EXIT),
+            "per-process memory limit",
+        ),
+    ] {
+        let output = crate::platform::process::with_windows_job_limits_for_test(limits, || {
+            execute(
+                &root,
+                &resolver,
+                &probe,
+                Duration::from_secs(5),
+                &CancellationToken::new(),
+            )
+        })
+        .expect("allocation probe process report");
+        assert_eq!(
+            reported_exit_code(&output, context),
+            expected_exit,
+            "{output}"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -374,5 +397,9 @@ fn windows_job_memory_limit_refuses_aggregate_allocations() {
     })
     .expect("aggregate-limited process report");
 
-    assert_nonzero_exit_report(&output, "aggregate job memory limit");
+    assert_ne!(
+        reported_exit_code(&output, "aggregate job memory limit"),
+        0,
+        "{output}"
+    );
 }

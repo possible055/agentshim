@@ -19,8 +19,88 @@ jobs:
     name: Repository quality
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Resolve comparison baseline
+        id: baseline
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]]; then
+            echo "::error::The checkout does not match the workflow SHA"
+            exit 1
+          fi
+
+          case "$EVENT_NAME" in
+            pull_request) base="$PR_BASE_SHA" ;;
+            push)
+              if [[ "$BEFORE_SHA" =~ ^0{40}$ ]]; then
+                echo "Checking all test files and introduced history on the initial push"
+                empty_tree=$(git hash-object -w -t tree --stdin </dev/null)
+                printf 'sleep-base=%s\n' "$empty_tree" >> "$GITHUB_OUTPUT"
+                printf 'scan-revisions=%s\n' "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              base="$BEFORE_SHA"
+              ;;
+            workflow_dispatch)
+              echo "Manual dispatch has no comparison baseline. Scanning the checked-out files for secrets."
+              exit 0
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          if [[ ! "$base" =~ ^[0-9a-fA-F]{40}$ || "$base" =~ ^0{40}$ ]]; then
+            echo "::error::Missing or invalid $EVENT_NAME baseline SHA"
+            exit 1
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            if ! git fetch --no-tags origin "$base" || ! git cat-file -e "${base}^{commit}"; then
+              echo "::error::Cannot fetch $EVENT_NAME baseline commit $base"
+              exit 1
+            fi
+          fi
+          if [[ "$EVENT_NAME" == pull_request && "$(git rev-parse --verify HEAD^1)" != "$base" ]]; then
+            echo "::error::The PR baseline is not the first parent of the checked-out merge commit"
+            exit 1
+          fi
+
+          printf 'sleep-base=%s\nscan-revisions=%s..%s\n' "$base" "$base" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Scan for secrets
+        env:
+          SCAN_REVISIONS: ${{ steps.baseline.outputs.scan-revisions }}
+        run: |
+          download_dir=$(mktemp -d)
+          trap 'rm -rf "$download_dir"' EXIT
+          archive="$download_dir/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$download_dir" gitleaks
+
+          if [[ -n "$SCAN_REVISIONS" ]]; then
+            "$download_dir/gitleaks" git --no-banner --redact=100 \
+              --log-opts="--diff-merges=first-parent $SCAN_REVISIONS" .
+          fi
+          "$download_dir/gitleaks" dir --no-banner --redact=100 .
+      - name: Test sleep gate
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASELINE: ${{ steps.baseline.outputs.sleep-base }}
+          HEAD_SHA: ${{ github.sha }}
+        run: bash scripts/check-test-sleeps.sh "${BASELINE:?Comparison baseline is required}" "$HEAD_SHA"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: 0.12.10
@@ -38,10 +118,16 @@ jobs:
           uv run --frozen --group dev -- mypy --config-file=pyproject.toml --no-error-summary evals scripts
       - name: Check contract snapshots
         run: uv run --frozen --group dev -- python scripts/generate-contracts.py --check
+      - name: Run repository hook self-tests
+        run: uv run --frozen --group dev -- python -m unittest discover -s scripts -p test_hooks.py
       - name: Check GitHub Actions workflows
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -shellcheck= -pyflakes=
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Check Rust workspace metadata
+        run: cargo metadata --locked --no-deps --format-version 1
 
   windows-validation:
     name: Windows x86-64 CI
@@ -51,13 +137,10 @@ jobs:
       platform: windows
       runner_arch: X64
       os_architecture: X64
-      setup_node: false
-      run_format: true
-      build_docs: true
-      run_metadata: true
+      profile: windows
 
-  linux-engine-validation:
-    name: Linux x86-64 Core/NAPI CI
+  linux-workspace-validation:
+    name: Linux x86-64 CI
     uses: ./.github/workflows/rust-validation.yml
     with:
       runner: ubuntu-24.04
@@ -65,7 +148,7 @@ jobs:
       system: Linux
       machine: x86_64
       runner_arch: X64
-      engine_only: true
+      profile: workspace
 
   linux-arm64-validation:
     name: Linux ARM64 Core/NAPI CI
@@ -76,4 +159,3 @@ jobs:
       system: Linux
       machine: aarch64
       runner_arch: ARM64
-      engine_only: true

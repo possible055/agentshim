@@ -35,9 +35,8 @@ def parse_args() -> argparse.Namespace:
         nargs="+",
         default=None,
         help=(
-            "Targets to evaluate "
-            "(default: agentshim fastctx pi opencode; "
-            "dsh suite uses agentshim_dsh fastctx pi opencode)"
+            "Targets to evaluate (default: agentshim fastctx pi opencode; "
+            "dsh uses agentshim_dsh fastctx pi opencode; run-program uses agentshim)"
         ),
     )
     parser.add_argument(
@@ -161,6 +160,8 @@ def main() -> None:
         targets: list[str] = list(args.targets)
     elif args.suite == "dsh":
         targets = list(DSH_TARGETS)
+    elif args.suite == "run-program":
+        targets = ["agentshim"]
     else:
         targets = list(COMPARE_TARGETS)
     scales: list[str] = list(args.scales)

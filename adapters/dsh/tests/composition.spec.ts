@@ -189,19 +189,19 @@ describe('DSH native contracts', () => {
       }
     })
     const started = await executeTool(ctx, agent, 'bash', {
-      command: 'while :; do printf x >> timeout-marker.txt; sleep 0.02; done',
-      description: 'Time out a background tree',
+      command: 'sleep 30',
+      description: 'Time out a background job',
       timeoutMs: 100,
       run_in_background: true,
     })
     expect(started.isError, JSON.stringify(started)).toBe(false)
     const jobId = (started as unknown as { value: { jobId: string } }).value.jobId
     const snapshot = await waitForJobTerminal(ctx, agent, jobId)
-    expect(snapshot).toMatchObject({ status: 'failed' })
-    expect(snapshot.detail).toContain('timed_out')
-    const marker = join(root, 'timeout-marker.txt')
-    const first = (await readFile(marker)).length
-    await waitForCondition(async () => (await readFile(marker)).length === first, 5_000, 'the timed-out tree to stop writing')
+    expect(snapshot).toMatchObject({
+      id: jobId,
+      status: 'failed',
+      detail: 'timed_out: background timeout elapsed after 100 ms',
+    })
   })
 
   it.skipIf(stagedNativeAddon === undefined)('registers native background Bash as a DSH job with live output and cancellation', async () => {

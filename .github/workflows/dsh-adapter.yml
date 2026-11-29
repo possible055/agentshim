@@ -4,27 +4,7 @@ on:
   push:
     branches:
       - main
-    paths:
-      - adapters/dsh/**
-      - crates/core/**
-      - crates/napi/**
-      - crates/pdf-read-core/**
-      - crates/office-read-core/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .github/workflows/dsh-adapter.yml
   pull_request:
-    paths:
-      - adapters/dsh/**
-      - crates/core/**
-      - crates/napi/**
-      - crates/pdf-read-core/**
-      - crates/office-read-core/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .github/workflows/dsh-adapter.yml
   workflow_dispatch:
 
 permissions:
@@ -35,8 +15,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: DSH adapter scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verify: ${{ steps.changes.outputs.verify }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Determine whether DSH validation is required
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          verify=true
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "Running full DSH validation for $EVENT_NAME"
+          elif [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]]; then
+            echo "::error::The checkout does not match the workflow SHA"
+            exit 1
+          elif [[ ! "$PR_BASE_SHA" =~ ^[0-9a-fA-F]{40}$ || "$(git rev-parse --verify HEAD^1)" != "$PR_BASE_SHA" ]]; then
+            echo "::warning::The PR baseline could not be verified; running full DSH validation"
+          elif git diff --quiet --no-ext-diff --no-textconv --no-renames "$PR_BASE_SHA" "$HEAD_SHA" -- . \
+            ':(exclude,top,glob)README[.]md' \
+            ':(exclude,top,glob)README.zh-CN[.]md' \
+            ':(exclude,top,glob)CONTRIBUTING[.]md' \
+            ':(exclude,top,glob)knowledge/**/*.md'; then
+            verify=false
+            echo "No DSH validation inputs changed"
+          elif [[ $? -eq 1 ]]; then
+            echo "Running full DSH validation because repository inputs changed"
+          else
+            echo "::warning::Could not compare the PR with its baseline; running full DSH validation"
+          fi
+          printf 'verify=%s\n' "$verify" >> "$GITHUB_OUTPUT"
+
   quality:
     name: Adapter quality
+    needs: scope
+    if: needs.scope.outputs.verify == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -59,6 +83,8 @@ jobs:
 
   native:
     name: Adapter native (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.verify == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -80,12 +106,47 @@ jobs:
       - run: cargo build --locked -p agentshim-napi
       - run: pnpm --dir adapters/dsh test:platform
       - run: pnpm --dir adapters/dsh test:composition
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: matrix.os == 'ubuntu-24.04' || matrix.os == 'windows-2025'
       - run: pnpm --dir adapters/dsh test:e2e
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          AGENTSHIM_REAL_E2E: '1'
+      - name: Run Windows six-tool E2E smoke test
+        if: matrix.os == 'windows-2025'
+        run: pnpm --dir adapters/dsh test:e2e -t 'executes all six tools and managed Bash termination without starting agentshim serve'
         env:
           AGENTSHIM_REAL_E2E: '1'
       - run: pnpm --dir adapters/dsh build
       - run: pnpm --dir adapters/dsh test:packed
+        if: matrix.os != 'ubuntu-24.04'
       - run: pnpm --dir adapters/dsh test:packed:matrix
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: matrix.os == 'ubuntu-24.04'
+
+  gate:
+    name: DSH adapter gate
+    needs: [scope, quality, native]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require DSH validation for in-scope changes
+        shell: bash
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          VERIFY: ${{ needs.scope.outputs.verify }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          if [[ "$SCOPE_RESULT" != success ]]; then
+            echo "::error::DSH validation scope result: $SCOPE_RESULT"
+            exit 1
+          fi
+
+          if [[ "$VERIFY" == true && "$QUALITY_RESULT" == success && "$NATIVE_RESULT" == success ]]; then
+            echo "DSH validation passed"
+          elif [[ "$VERIFY" == false && "$QUALITY_RESULT" == skipped && "$NATIVE_RESULT" == skipped ]]; then
+            echo "No DSH validation inputs changed"
+          else
+            echo "::error::Unexpected DSH validation results (verify=$VERIFY, quality=$QUALITY_RESULT, native=$NATIVE_RESULT)"
+            exit 1
+          fi

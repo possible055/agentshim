@@ -4,18 +4,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ARGS=(hook-impl --config=.pre-commit-config.yaml --hook-type=pre-push --hook-dir "$HERE" -- "$@")
 
-if command -v pre-commit >/dev/null 2>&1; then
-    COMMAND=(pre-commit)
-elif command -v uv >/dev/null 2>&1; then
-    COMMAND=(uv run --frozen --group dev -- pre-commit)
-else
-    echo 'pre-commit not found on PATH; install it or unset core.hooksPath' >&2
+if ! command -v uv >/dev/null 2>&1; then
+    echo 'uv not found on PATH; install it or unset core.hooksPath' >&2
     exit 1
 fi
 
 OUTPUT="$(mktemp)"
 trap 'rm -f "$OUTPUT"' EXIT
-if "${COMMAND[@]}" "${ARGS[@]}" >"$OUTPUT" 2>&1; then
+if uv run --frozen --group dev -- pre-commit "${ARGS[@]}" >"$OUTPUT" 2>&1; then
     exit 0
 else
     status=$?

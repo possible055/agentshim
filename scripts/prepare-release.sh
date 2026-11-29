@@ -57,12 +57,11 @@ office_manifest_path=$repository/crates/office-read-core/Cargo.toml
 lock_path=$repository/Cargo.lock
 
 dsh_package_path=$repository/adapters/dsh/package.json
-platform_package_paths="
-$repository/adapters/dsh/npm/darwin-arm64/package.json
-$repository/adapters/dsh/npm/linux-arm64-gnu/package.json
-$repository/adapters/dsh/npm/linux-x64-gnu/package.json
-$repository/adapters/dsh/npm/win32-x64-msvc/package.json
-"
+set -- \
+    "$repository/adapters/dsh/npm/darwin-arm64/package.json" \
+    "$repository/adapters/dsh/npm/linux-arm64-gnu/package.json" \
+    "$repository/adapters/dsh/npm/linux-x64-gnu/package.json" \
+    "$repository/adapters/dsh/npm/win32-x64-msvc/package.json"
 
 if [ "$allow_dirty" -eq 0 ]; then
     status=$(git -C "$repository" status --porcelain --untracked-files=all)
@@ -256,8 +255,8 @@ else
 fi
 
 update_json_package "$dsh_package_path" "$version"
-for path in $platform_package_paths; do
-    [ -n "$path" ] && update_json_package "$path" "$version"
+for path do
+    update_json_package "$path" "$version"
 done
 
 if ! cargo update --manifest-path "$manifest_path" --workspace; then
@@ -292,13 +291,11 @@ for crate in agentshim agentshim-core agentshim-napi agentshim-test-support; do
     fi
 done
 
-for json_file in "$dsh_package_path" $platform_package_paths; do
-    if [ -n "$json_file" ]; then
-        pkg_version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | sed -n '1p')
-        if [ "$pkg_version" != "$version" ]; then
-            echo "$json_file reports version $pkg_version; expected $version" >&2
-            exit 1
-        fi
+for json_file in "$dsh_package_path" "$@"; do
+    pkg_version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$json_file" | sed -n '1p')
+    if [ "$pkg_version" != "$version" ]; then
+        echo "$json_file reports version $pkg_version; expected $version" >&2
+        exit 1
     fi
 done
 

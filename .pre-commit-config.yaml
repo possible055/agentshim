@@ -67,7 +67,7 @@ repos:
     hooks:
       - id: hook-output-tests
         name: Repository / Hook self-tests
-        entry: python3 -m unittest discover -s scripts -p test_hooks.py
+        entry: uv run --frozen --group dev -- python -m unittest discover -s scripts -p test_hooks.py
         language: system
         files: '^scripts/(hooks/(pre-commit|pre-push)|check-test-sleeps\.sh|test_hooks\.py)$'
         pass_filenames: false
@@ -81,7 +81,7 @@ repos:
 
       - id: contract-snapshot-check
         name: Repository / Contract snapshots current
-        entry: python3
+        entry: uv run --frozen --group dev -- python
         args: ["scripts/generate-contracts.py", "--check"]
         language: system
         files: '^(contracts/|scripts/generate-contracts\.py$)'
@@ -89,7 +89,7 @@ repos:
 
       - id: proc-stat-eval-tests
         name: Evals / proc_stat parser self-tests
-        entry: python3
+        entry: uv run --frozen --group dev -- python
         args:
           [
             "-c",
@@ -154,18 +154,6 @@ repos:
       - id: dsh-build
         name: DSH / Production build and types
         entry: pnpm --dir adapters/dsh build
-        language: system
-        stages: [pre-push]
-        pass_filenames: false
-        always_run: true
-
-      - id: cargo-clippy-linux
-        name: Rust / Linux Clippy (workspace)
-        entry: >-
-          bash -c 'if [ "$(uname -s)" = Linux ]; then
-          exec cargo clippy --locked --target x86_64-unknown-linux-gnu
-          --workspace --all-targets --all-features -- -D warnings;
-          fi'
         language: system
         stages: [pre-push]
         pass_filenames: false

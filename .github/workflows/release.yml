@@ -151,64 +151,35 @@ jobs:
             echo "using existing remote tag $tag at $commit_sha"
           fi
 
-          runs="$(gh api -X GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f branch=main \
-            -f event=push \
-            -f head_sha="$commit_sha" \
-            -f status=success \
-            -f per_page=100)"
-          if ! ci_url="$(jq -er --arg sha "$commit_sha" '
-            .workflow_runs
-            | map(select(
-                .head_sha == $sha
-                and .head_branch == "main"
-                and .event == "push"
-                and .status == "completed"
-                and .conclusion == "success"
-              ))
-            | first
-            | .html_url
-          ' <<<"$runs")"; then
-            echo "commit $commit_sha has no successful completed CI push run on main" >&2
-            exit 1
-          fi
-
-          dsh_runs="$(gh api -X GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/dsh-adapter.yml/runs" \
-            -f branch=main \
-            -f event=push \
-            -f head_sha="$commit_sha" \
-            -f status=success \
-            -f per_page=100)"
-          if ! dsh_ci_url="$(jq -er --arg sha "$commit_sha" '
-            .workflow_runs
-            | map(select(
-                .head_sha == $sha
-                and .head_branch == "main"
-                and .event == "push"
-                and .status == "completed"
-                and .conclusion == "success"
-              ))
-            | first
-            | .html_url
-          ' <<<"$dsh_runs" 2>/dev/null)"; then
-            dsh_runs_all="$(gh api -X GET \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/dsh-adapter.yml/runs" \
+          require_successful_workflow() {
+            local workflow="$1"
+            local events="$2"
+            local run_url
+            if ! run_url="$(gh api -X GET \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/$workflow/runs" \
               -f branch=main \
-              -f event=push \
-              -f status=completed \
-              -f per_page=10)"
-            latest_conclusion="$(jq -er '.workflow_runs[0].conclusion // empty' <<<"$dsh_runs_all" 2>/dev/null || true)"
-            latest_sha="$(jq -er '.workflow_runs[0].head_sha // empty' <<<"$dsh_runs_all" 2>/dev/null || true)"
-            if [[ "$latest_conclusion" == "success" && -n "$latest_sha" ]] && git merge-base --is-ancestor "$latest_sha" "$commit_sha"; then
-              dsh_ci_url="$(jq -er '.workflow_runs[0].html_url' <<<"$dsh_runs_all")"
-              echo "commit $commit_sha did not trigger dsh-adapter.yml; validated against ancestor run on $latest_sha: $dsh_ci_url"
-            else
-              echo "commit $commit_sha has no successful completed DSH adapter CI push run on main" >&2
-              exit 1
+              -f head_sha="$commit_sha" \
+              -f per_page=100 |
+              jq -er --arg sha "$commit_sha" --argjson events "$events" '
+                [.workflow_runs[]
+                  | select(.head_sha == $sha and .head_branch == "main")
+                  | select(.event as $event | $events | index($event))]
+                | max_by([.created_at, .run_number])
+                | if . == null then error("no matching workflow run")
+                  elif .status == "completed" and .conclusion == "success" then .html_url
+                  else error("latest run \(.html_url) is \(.conclusion // .status)")
+                  end
+                | strings | select(length > 0)
+              ')"; then
+              echo "commit $commit_sha requires a successful $workflow run on main for events $events" >&2
+              return 1
             fi
-          fi
+            echo "validated $workflow run: $run_url"
+          }
+
+          require_successful_workflow ci.yml '["push"]'
+          require_successful_workflow dsh-adapter.yml '["push", "workflow_dispatch"]'
+          require_successful_workflow dependencies.yml '["push", "schedule", "workflow_dispatch"]'
 
           if [[ "$version" == *-* ]]; then
             if [[ "$version" == *-alpha* ]]; then
@@ -224,8 +195,6 @@ jobs:
             npm_dist_tag="latest"
           fi
 
-          echo "validated CI run: $ci_url"
-          echo "validated DSH adapter CI run: $dsh_ci_url"
           echo "commit_sha=$commit_sha" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -367,7 +336,7 @@ jobs:
           }
       - name: Check third-party notices match Cargo.lock
         run: >-
-          node -e "const fs = require('fs'); const crypto = require('crypto'); const hash = crypto.createHash('sha256').update(fs.readFileSync('Cargo.lock')).digest('hex'); if (!fs.readFileSync('THIRD-PARTY-NOTICES', 'utf8').includes('Cargo.lock SHA256: ' + hash + '\n')) throw new Error('Regenerate THIRD-PARTY-NOTICES for the current Cargo.lock');"
+          node -e "const fs = require('fs'); const crypto = require('crypto'); const hash = crypto.createHash('sha256').update(fs.readFileSync('Cargo.lock')).digest('hex'); if (!fs.readFileSync('THIRD-PARTY-NOTICES', 'utf8').split(/\r?\n/).includes('Cargo.lock SHA256: ' + hash)) throw new Error('Regenerate THIRD-PARTY-NOTICES for the current Cargo.lock');"
       - name: Stage Unix archive contents
         if: matrix.platform != 'windows'
         shell: bash

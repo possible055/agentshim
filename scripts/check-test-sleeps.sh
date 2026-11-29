@@ -8,67 +8,67 @@ fi
 base=$1
 head=$2
 
-changed=$(git diff --name-only "$base" "$head")
-test_files=$(printf '%s\n' "$changed" |
-    grep -E '(^tests/|^benches/|^crates/[^/]+/tests/|^adapters/dsh/tests/)|(/tests/|/tests\.rs$)' |
-    grep -E '\.(rs|ts)$' || true)
-
-inline_files=$(printf '%s\n' "$changed" |
-    grep -E '^(src/|crates/[^/]+/src/)' |
-    grep -E '\.rs$' |
-    grep -vE '(^tests/|^benches/|/tests/|/tests\.rs$|^crates/test-support/src/)' || true)
+changed=$(mktemp)
+trap 'rm -f "$changed"' EXIT
+git diff --name-only --diff-filter=ACMRT -z "$base" "$head" > "$changed"
 
 status=0
-while IFS= read -r file; do
-    [ -n "$file" ] || continue
+while IFS= read -r -d '' file; do
     case "$file" in
         crates/test-support/src/* | adapters/dsh/tests/helpers/*) continue ;;
     esac
-    git diff "$base" "$head" -- "$file" | awk -v file="$file" '
-        /^\+\+\+|^---/ { next }
-        /^ /           { prev = substr($0, 2); next }
-        /^-/           { next }
-        /^\+/ {
-            line = substr($0, 2)
-            is_rs_sleep = line ~ /thread::sleep[ \t]*\(/
-            is_ts_sleep = line ~ /setTimeout\(/ && line ~ /[0-9]/
-            if ((is_rs_sleep || is_ts_sleep) &&
-                line !~ /sleep-allow:/ && prev !~ /sleep-allow:/) {
-                printf "%s: new sleep without a sleep-allow marker: %s\n", file, line
-                bad = 1
-            }
-            prev = line
-            next
-        }
-        END { exit bad }
-    ' || status=1
-done <<EOF
-$test_files
-EOF
+    case "$file" in
+        *.rs | *.ts) ;;
+        *) continue ;;
+    esac
 
-while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    boundary=$(git show "$head:$file" 2>/dev/null | awk '
-        prev ~ /^#\[cfg\(test\)\]$/ && /^mod tests([ ]*[{]|$)/ { print NR; exit }
-        /^mod tests[ ]*[{]$/ { print NR; exit }
-        { prev = $0 }
-    ' || true)
-    [ -n "$boundary" ] || continue
-    git diff "$base" "$head" -- "$file" | awk -v file="$file" -v boundary="$boundary" '
+    test_ranges=
+    case "$file" in
+        tests/* | benches/* | */tests/* | */tests.rs) ;;
+        src/*.rs | crates/*/src/*.rs)
+            test_ranges=$(git show "$head:$file" | awk '
+                !start && /^[[:space:]]*mod (tests|test_suite)[[:space:]]*\{/ {
+                    match($0, /^[[:blank:]]*/)
+                    indent = substr($0, 1, RLENGTH)
+                    start = NR
+                    next
+                }
+                start && $0 ~ ("^" indent "[}][[:space:]]*(//.*)?$") {
+                    print start, NR
+                    start = 0
+                }
+            ')
+            [ -n "$test_ranges" ] || continue
+            ;;
+        *) continue ;;
+    esac
+
+    git diff --no-ext-diff --unified=1 "$base" "$head" -- "$file" |
+    awk -v file="$file" -v test_ranges="$test_ranges" '
+        BEGIN { count = split(test_ranges, bounds, /[[:space:]]+/) }
+        function in_test(line, i) {
+            if (count == 0) return 1
+            for (i = 1; i < count; i += 2) {
+                if (line >= bounds[i] && line <= bounds[i + 1]) return 1
+            }
+            return 0
+        }
         /^\+\+\+|^---/ { next }
         /^@@ / {
             split(substr($0, index($0, "+") + 1), range, ",")
             newline = range[1] + 0
+            prev = ""
             next
         }
         /^ / { newline++; prev = substr($0, 2); next }
         /^-/ { next }
         /^\+/ {
             line = substr($0, 2)
-            is_sleep = line ~ /thread::sleep[ \t]*\(/ || line ~ /tokio::time::sleep[ \t]*\(/
-            if (newline >= boundary && is_sleep &&
+            is_rs_sleep = file ~ /\.rs$/ && line ~ /(thread|tokio::time)::sleep[[:space:]]*\(/
+            is_ts_sleep = file ~ /\.ts$/ && line ~ /(^|[^[:alnum:]_$])setTimeout[[:space:]]*\(/
+            if ((is_rs_sleep || is_ts_sleep) && in_test(newline) &&
                 line !~ /sleep-allow:/ && prev !~ /sleep-allow:/) {
-                printf "%s: new sleep in an inline test module without a sleep-allow marker: %s\n", file, line
+                printf "%s:%d: new sleep without a sleep-allow marker: %s\n", file, newline, line
                 bad = 1
             }
             newline++
@@ -77,9 +77,7 @@ while IFS= read -r file; do
         }
         END { exit bad }
     ' || status=1
-done <<EOF
-$inline_files
-EOF
+done < "$changed"
 
 if [ "$status" -ne 0 ]; then
     echo "test-sleep gate: fixed sleeps are not allowed in test code; poll with a deadline" >&2

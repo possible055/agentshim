@@ -24,26 +24,11 @@ on:
         required: false
         type: string
         default: ""
-      setup_node:
+      profile:
+        description: Rust validation profile (workspace, windows, or runtime)
         required: false
-        type: boolean
-        default: false
-      run_format:
-        required: false
-        type: boolean
-        default: false
-      build_docs:
-        required: false
-        type: boolean
-        default: false
-      run_metadata:
-        required: false
-        type: boolean
-        default: false
-      engine_only:
-        required: false
-        type: boolean
-        default: false
+        type: string
+        default: runtime
 
 permissions:
   contents: read
@@ -57,129 +42,11 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Test sleep gate
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_SHA: ${{ github.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          case "$EVENT_NAME" in
-            pull_request)
-              base="$BASE_SHA"
-              ;;
-            push)
-              if [[ "$BEFORE_SHA" =~ ^[0-9a-fA-F]{40}$ && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-                base="$BEFORE_SHA"
-              else
-                echo "no push baseline available; skipping test sleep gate"
-                exit 0
-              fi
-              ;;
-            *)
-              echo "no baseline for $EVENT_NAME; skipping test sleep gate"
-              exit 0
-              ;;
-          esac
-          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            if ! git fetch --no-tags --depth=1 origin "$base"; then
-              echo "baseline fetch failed; skipping test sleep gate"
-              exit 0
-            fi
-          fi
-          bash scripts/check-test-sleeps.sh "$base" "$HEAD_SHA"
-      - name: Determine validation scope
-        id: validation-scope
-        if: ${{ !inputs.engine_only }}
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_SHA: ${{ github.sha }}
-          PULL_REQUEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-
-          scope=full
-          reason="manual or unsupported event"
-          base_sha=""
-
-          case "$EVENT_NAME" in
-            pull_request)
-              base_sha="$PULL_REQUEST_BASE_SHA"
-              ;;
-            push)
-              reason="push events always run full validation"
-              ;;
-          esac
-
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            if [[ ! "$base_sha" =~ ^[0-9a-fA-F]{40}$ || "$base_sha" =~ ^0{40}$ ]]; then
-              reason="base commit is unavailable; using full validation"
-            elif [[ ! "$HEAD_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-              reason="head commit is invalid; using full validation"
-            else
-              if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
-                if ! git fetch --no-tags --depth=1 origin "$base_sha"; then
-                  reason="base commit fetch failed; using full validation"
-                  base_sha=""
-                fi
-              fi
-
-              if [[ -n "$base_sha" ]]; then
-                set +e
-                git diff --quiet "$base_sha" "$HEAD_SHA" -- \
-                  crates/pdf-read-core \
-                  crates/office-read-core \
-                  crates/gigatoken-core \
-                  Cargo.toml \
-                  Cargo.lock \
-                  rust-toolchain.toml \
-                  .gitattributes \
-                  .github/workflows/ci.yml \
-                  .github/workflows/optional-platform-ci.yml \
-                  .github/workflows/rust-validation.yml
-                diff_status=$?
-                set -e
-
-                case "$diff_status" in
-                  0)
-                    scope=root
-                    reason="no derivative validation inputs changed"
-                    ;;
-                  1)
-                    reason="derivative validation inputs changed"
-                    ;;
-                  *)
-                    reason="change detection failed; using full validation"
-                    ;;
-                esac
-              fi
-            fi
-          fi
-
-          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
-          {
-            printf '### Validation scope\n\n'
-            printf -- '- Scope: `%s`\n' "$scope"
-            printf -- '- Reason: %s\n' "$reason"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
-        with:
-          tool: cargo-nextest@0.9.149
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: inputs.setup_node
-        with:
-          node-version: "26.13.0"
       - name: Unix runner preflight
         if: inputs.platform == 'unix'
         shell: bash
         run: |
-          set -euo pipefail
-          rustup show active-toolchain
-          rustc -vV
+          cargo -vV
           test "$(uname -s)" = "${{ inputs.system }}"
           test "$(uname -m)" = "${{ inputs.machine }}"
           test "${RUNNER_ARCH}" = "${{ inputs.runner_arch }}"
@@ -187,55 +54,53 @@ jobs:
         if: inputs.platform == 'windows'
         shell: pwsh
         run: |
-          rustup show active-toolchain
-          rustc -vV
+          cargo -vV
           $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
           Write-Host "RuntimeInformation.OSArchitecture=$architecture"
           Write-Host "RUNNER_ARCH=$env:RUNNER_ARCH"
           if ($architecture -ne "${{ inputs.os_architecture }}" -or $env:RUNNER_ARCH -ne "${{ inputs.runner_arch }}") {
               throw "Runner architecture does not match the validation contract"
           }
-      - name: Format
-        if: ${{ !inputs.engine_only && inputs.run_format }}
-        run: cargo fmt --all -- --check
-      - name: Lint root package
-        if: ${{ !inputs.engine_only }}
-        run: cargo clippy --locked -p agentshim --all-targets --all-features -- -D warnings
-      - name: Test root package default features
-        if: ${{ !inputs.engine_only }}
-        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim
-      - name: Test bench-internals profiled paths
-        if: ${{ !inputs.engine_only }}
-        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim-core --features bench-internals --lib profiled
-      - name: Lint engine packages
-        run: cargo clippy --locked -p agentshim-core -p agentshim-napi -p agentshim-test-support --all-targets --all-features -- -D warnings
-      - name: Test engine packages default features
-        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim-core -p agentshim-napi -p agentshim-test-support
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-nextest@0.9.149
+      - name: Lint Rust packages
+        shell: bash
+        env:
+          VALIDATION_PROFILE: ${{ inputs.profile }}
+        run: |
+          packages=(-p agentshim-core -p agentshim-napi -p agentshim-test-support)
+          case "$VALIDATION_PROFILE" in
+            workspace) packages=(--workspace) ;;
+            windows) packages+=(-p agentshim) ;;
+            runtime) ;;
+            *)
+              echo "::error::Unsupported Rust validation profile: $VALIDATION_PROFILE"
+              exit 1
+              ;;
+          esac
+          cargo clippy --locked "${packages[@]}" --all-targets --all-features -- -D warnings
+      - name: Test workspace default features
+        if: inputs.profile == 'workspace'
+        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky --workspace
       - name: Check root package targets
-        if: ${{ inputs.engine_only }}
+        if: inputs.profile == 'runtime'
         run: cargo check --locked -p agentshim --all-targets
-      - name: Test root package on unix runner
-        if: ${{ inputs.engine_only }}
+      - name: Test root package default features
+        if: inputs.profile != 'workspace'
         run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim
-      - name: Lint derivative packages
-        if: ${{ !inputs.engine_only && steps.validation-scope.outputs.scope == 'full' }}
-        run: cargo clippy --locked -p agentshim-pdf-read -p agentshim-office-read -p agentshim-gigatoken --all-targets --all-features -- -D warnings
-      - name: Test derivative packages default features
-        if: ${{ !inputs.engine_only && steps.validation-scope.outputs.scope == 'full' }}
-        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim-pdf-read -p agentshim-office-read -p agentshim-gigatoken
+      - name: Test engine packages default features
+        if: inputs.profile != 'workspace'
+        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim-core -p agentshim-napi -p agentshim-test-support
+      - name: Test bench-internals profiled paths
+        if: inputs.profile != 'runtime'
+        run: cargo nextest run --locked --retries 2 --flaky-result fail --final-status-level flaky -p agentshim-core --features bench-internals --lib profiled
       - name: Check PDF rendering-only feature profile
-        if: ${{ !inputs.engine_only && steps.validation-scope.outputs.scope == 'full' }}
+        if: inputs.profile == 'workspace'
         run: cargo check --locked -p agentshim-pdf-read --all-targets --no-default-features --features rendering
-      - name: Build root package documentation
-        if: ${{ !inputs.engine_only && inputs.build_docs }}
+      - name: Build Rust documentation
+        if: inputs.profile == 'workspace'
         env:
           RUSTDOCFLAGS: -Dwarnings
-        run: cargo doc --locked -p agentshim --all-features --no-deps
-      - name: Build derivative package documentation
-        if: ${{ !inputs.engine_only && inputs.build_docs && steps.validation-scope.outputs.scope == 'full' }}
-        env:
-          RUSTDOCFLAGS: -Dwarnings
-        run: cargo doc --locked -p agentshim-pdf-read -p agentshim-office-read -p agentshim-gigatoken --all-features --no-deps
-      - name: Metadata
-        if: ${{ !inputs.engine_only && inputs.run_metadata }}
-        run: cargo metadata --locked --no-deps --format-version 1
+        run: cargo doc --locked -p agentshim -p agentshim-pdf-read -p agentshim-office-read -p agentshim-gigatoken --all-features --no-deps

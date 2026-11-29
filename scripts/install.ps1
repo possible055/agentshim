@@ -8,7 +8,20 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version 2.0
 
-$DefaultVersion = ""
+$DefaultVersion = "" # @agentshim:default-version
+
+function Get-ReplacementErrorCode {
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+
+    $exception = $ErrorRecord.Exception
+    while ($null -ne $exception) {
+        $candidate = $exception.HResult -band 0xFFFF
+        if ($candidate -in 5, 32, 33, 183) {
+            return $candidate
+        }
+        $exception = $exception.InnerException
+    }
+}
 
 function Get-ReplacementFailureMessage {
     param(
@@ -18,16 +31,7 @@ function Get-ReplacementFailureMessage {
         [System.Management.Automation.ErrorRecord]$ErrorRecord
     )
 
-    $exception = $ErrorRecord.Exception
-    $errorCode = $null
-    while ($null -ne $exception) {
-        $candidate = $exception.HResult -band 0xFFFF
-        if ($candidate -in 5, 32, 33, 183) {
-            $errorCode = $candidate
-            break
-        }
-        $exception = $exception.InnerException
-    }
+    $errorCode = Get-ReplacementErrorCode -ErrorRecord $ErrorRecord
     $detail = $ErrorRecord.Exception.Message
     $reason = switch ($errorCode) {
         5 { "Access was denied while replacing the destination." }
@@ -136,7 +140,21 @@ try {
     $replacementCompleted = $false
     try {
         if (Test-Path -LiteralPath $destination -PathType Leaf) {
-            [IO.File]::Replace($staged, $destination, $backup, $true)
+            $replacementWait = [Diagnostics.Stopwatch]::StartNew()
+            while ($true) {
+                try {
+                    [IO.File]::Replace($staged, $destination, $backup, $true)
+                    break
+                } catch {
+                    $errorCode = Get-ReplacementErrorCode -ErrorRecord $_
+                    if ($errorCode -notin 32, 33 -or $replacementWait.ElapsedMilliseconds -ge 2000 -or
+                        (Test-Path -LiteralPath $backup) -or
+                        -not [IO.File]::Exists($staged) -or -not [IO.File]::Exists($destination)) {
+                        throw
+                    }
+                    Start-Sleep -Milliseconds 50
+                }
+            }
         } else {
             Move-Item -LiteralPath $staged -Destination $destination
         }

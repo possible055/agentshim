@@ -430,26 +430,14 @@ def main() -> int:
 
     root = Path(__file__).resolve().parent.parent
     source_path = root / "contracts" / "tool-contract-v1.json"
-    snapshot_path = root / "contracts" / "tool-contract-v1.snapshot.json"
     generated_dir = root / "contracts" / "generated"
     contract = validate(load_json(source_path))
-    expected = canonical_json(contract)
     projections = {
         generated_dir / "mcp-tools-v1.json": mcp_schemas(contract),
         generated_dir / "dsh-tools-v1.json": dsh_schemas(contract),
     }
 
     if args.check:
-        if not snapshot_path.is_file():
-            print(f"contract generator: missing {snapshot_path}", file=sys.stderr)
-            return 1
-        actual = snapshot_path.read_text(encoding="utf-8")
-        if actual != expected:
-            print(
-                f"contract generator: {snapshot_path} is stale; run scripts/generate-contracts.py",
-                file=sys.stderr,
-            )
-            return 1
         for path, value in projections.items():
             if not path.is_file() or path.read_text(encoding="utf-8") != canonical_json(value):
                 print(
@@ -460,7 +448,6 @@ def main() -> int:
         return 0
 
     generated_dir.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text(expected, encoding="utf-8")
     for path, value in projections.items():
         path.write_text(canonical_json(value), encoding="utf-8")
     return 0

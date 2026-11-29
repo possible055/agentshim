@@ -38,7 +38,7 @@ const builtNativeDll = fileURLToPath(new URL(
   import.meta.url,
 ))
 
-const stagedNativeAddon = await (async (): Promise<string | undefined> => {
+const stagedNativeAddon = enabled ? await (async (): Promise<string | undefined> => {
   try {
     const directory = await mkdtemp(join(tmpdir(), 'agentshim-real-native-'))
     const staged = join(directory, 'agentshim_napi.node')
@@ -47,7 +47,7 @@ const stagedNativeAddon = await (async (): Promise<string | undefined> => {
   } catch {
     return undefined
   }
-})()
+})() : undefined
 
 if (enabled && stagedNativeAddon === undefined) {
   throw new Error('real native E2E requires `cargo build -p agentshim-napi`')
