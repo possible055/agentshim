@@ -213,10 +213,9 @@ impl PageRenderer {
             (src_w, src_h, rgba_image.into_raw(), image_transform)
         };
 
-        if let Some(img_pixmap) = Pixmap::from_vec(
-            blit_data,
-            tiny_skia::IntSize::from_wh(blit_w, blit_h).unwrap(),
-        ) {
+        if let Some(img_pixmap) = tiny_skia::IntSize::from_wh(blit_w, blit_h)
+            .and_then(|size| Pixmap::from_vec(blit_data, size))
+        {
             pixmap.draw_pixmap(0, 0, img_pixmap.as_ref(), &paint, blit_transform, clip_mask);
         }
 

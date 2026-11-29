@@ -1,4 +1,10 @@
-use std::io;
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use super::{
     CliCommand, ReceiveFrameReader, ServeOptions, ShutdownReader, parse_command,
@@ -129,8 +135,10 @@ async fn oversized_receive_frame_cancels_server_shutdown() {
     let mut input = vec![b'x'; MAX_RECEIVE_FRAME_BYTES + 1];
     input.push(b'\n');
     let shutdown = tokio_util::sync::CancellationToken::new();
+    let graceful_shutdown = Arc::new(AtomicBool::new(false));
     let mut reader = ShutdownReader {
         inner: ReceiveFrameReader::new(std::io::Cursor::new(input)),
+        graceful_shutdown: Arc::clone(&graceful_shutdown),
         shutdown: shutdown.clone(),
         termination_reported: false,
     };
@@ -143,6 +151,7 @@ async fn oversized_receive_frame_cancels_server_shutdown() {
 
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert!(shutdown.is_cancelled());
+    assert!(!graceful_shutdown.load(Ordering::Acquire));
     assert!(output.len() <= MAX_RECEIVE_FRAME_BYTES);
 }
 

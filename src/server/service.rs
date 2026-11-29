@@ -10,7 +10,7 @@ use rmcp::{
     model::{
         CacheScope, CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation,
         InitializeRequestParams, InitializeResult, ListToolsResult, MetaObject,
-        PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerInfo, Tool,
+        PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
     },
     service::{NotificationContext, RequestContext},
 };
@@ -404,12 +404,12 @@ impl AgentShim {
         (protocol, client.name, client.version)
     }
 
-    fn server_info(read_scope: ReadScope) -> ServerInfo {
+    fn server_info(read_scope: ReadScope) -> ServerConfig {
         let instructions = match read_scope {
             ReadScope::Normal => SERVER_INSTRUCTIONS,
             ReadScope::Unrestricted => UNRESTRICTED_SERVER_INSTRUCTIONS,
         };
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("agentshim", env!("CARGO_PKG_VERSION")))
             .with_protocol_version(ProtocolVersion::V_2026_07_28)
             .with_instructions(instructions)
@@ -421,7 +421,7 @@ impl AgentShim {
     reason = "protocol handlers must stay lazy until their futures are polled"
 )]
 impl ServerHandler for AgentShim {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         Self::server_info(self.read_scope())
     }
 

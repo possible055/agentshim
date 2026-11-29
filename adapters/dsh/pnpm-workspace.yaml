@@ -1,6 +1,9 @@
 packages:
   - npm/*
 
+overrides:
+  '@deepseek-ai/dsh-http-proxy@0.2.2-rc.5>undici': 8.12.2
+
 allowBuilds:
   '@deepseek-ai/dsh-subprocess-local': false
   koffi: false

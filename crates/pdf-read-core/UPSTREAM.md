@@ -67,6 +67,7 @@ be evaluated and verified as a separate Cargo edition migration.
 
 | Date | Upstream basis | Change |
 |---|---|---|
+| 2026-11-30 | `v0.3.78` ([#1036](https://github.com/yfedoseev/pdf_oxide/pull/1036), [#1020](https://github.com/yfedoseev/pdf_oxide/pull/1020)) | Bound column gutter scans and skip degenerate image blits. |
 | 2026-08-09 | `10b87f153200cd5c4d4a4defee471757091e6559` | Established provenance and characterization baseline. |
 | 2026-08-09 | `10b87f153200cd5c4d4a4defee471757091e6559` | Added the file-backed reader and narrow `PdfReadDocument` facade; removed `source_bytes` and the path-based public entry points. |
 | 2026-08-09 | `10b87f153200cd5c4d4a4defee471757091e6559` | Removed writer, editor, redaction, compliance, Office, OCR/ML, signature, binding, server, CLI, batch, parallel, and benchmark source closures and dependencies. |

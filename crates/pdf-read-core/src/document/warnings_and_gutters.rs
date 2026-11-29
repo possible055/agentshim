@@ -300,7 +300,7 @@ impl PdfDocument {
             .map(|s| s.bbox.x + s.bbox.width)
             .fold(f32::NEG_INFINITY, f32::max);
         let content_w = cmax - cmin;
-        if !content_w.is_finite() || content_w < 100.0 {
+        if !(100.0..=MAX_GUTTER_SCAN_WIDTH).contains(&content_w) {
             return None;
         }
         let band_w = 0.6 * content_w;
@@ -348,7 +348,11 @@ impl PdfDocument {
                 close(run_start, x, &mut corridors, &mut best_w, &mut best_mid);
                 in_run = false;
             }
-            x += step;
+            let next_x = x + step;
+            if next_x <= x {
+                return None;
+            }
+            x = next_x;
         }
         if in_run {
             close(run_start, hi, &mut corridors, &mut best_w, &mut best_mid);
@@ -387,5 +391,27 @@ impl PdfDocument {
         }
         let chars: usize = spans.iter().map(|s| s.text.trim().chars().count()).sum();
         chars as f32 / lines as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Rect;
+
+    #[test]
+    fn gutter_scans_reject_oversized_content_width() {
+        let spans: Vec<TextSpan> = (0..8)
+            .flat_map(|row| {
+                [50.0, 200_050.0].map(move |x| TextSpan {
+                    text: "Column text".into(),
+                    bbox: Rect::new(x, 700.0 - row as f32 * 12.0, 60.0, 12.0),
+                    ..TextSpan::default()
+                })
+            })
+            .collect();
+
+        assert!(PdfDocument::density_central_gutter(&spans).is_none());
+        assert!(PdfDocument::classifier_column_gutter(&spans).is_none());
     }
 }

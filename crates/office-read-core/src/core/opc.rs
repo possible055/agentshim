@@ -184,10 +184,14 @@ pub struct OpcReader<R: Read + Seek> {
 impl<R: Read + Seek> OpcReader<R> {
     pub fn new(reader: R) -> Result<Self> {
         let mut archive = ZipArchive::new(reader)?;
+        if archive.has_duplicate_names() {
+            return Err(Error::InvalidPartName("duplicate ZIP entry".to_owned()));
+        }
         crate::budget::check_zip_entries(archive.len()).map_err(map_budget_error)?;
         let mut entry_names = std::collections::HashSet::with_capacity(archive.len());
         for name in archive.file_names() {
-            let normalized = name?.replace('\\', "/");
+            let mut normalized = name?.replace('\\', "/");
+            normalized.make_ascii_lowercase();
             if normalized.starts_with('/')
                 || normalized.split('/').any(|segment| segment == "..")
                 || !entry_names.insert(normalized)
@@ -351,5 +355,32 @@ fn map_budget_error(error: crate::OfficeReadError) -> Error {
         },
         crate::OfficeReadError::Cancelled => Error::Cancelled,
         _ => Error::Cancelled,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Cursor, Write};
+
+    use super::*;
+
+    #[test]
+    fn rejects_case_only_duplicate_part_names() {
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        archive
+            .start_file("[Content_Types].xml", options)
+            .expect("content types entry");
+        archive.write_all(b"<Types/>").expect("content types XML");
+        for name in ["word/document.xml", "WORD/document.xml"] {
+            archive.start_file(name, options).expect("document entry");
+        }
+        let mut reader = archive.finish().expect("finish fixture");
+        reader.set_position(0);
+
+        let result = OpcReader::new(reader);
+        assert!(
+            matches!(result, Err(Error::InvalidPartName(message)) if message.contains("duplicate ZIP entry"))
+        );
     }
 }

@@ -43,3 +43,4 @@ is a comparison checkout and is excluded from the Cargo workspace.
 | XLS sparse row construction | `xls/workbook.rs` | Avoid maximum-coordinate rectangular allocation |
 | Strict legacy empty-success paths | DOC/XLS/PPT readers | Missing required structures are invalid or unsupported, not empty success |
 | Serial slide/sheet parsing | PPTX/XLSX readers | Keep work inside the caller-managed structured-document worker |
+| Reject duplicate ZIP entries | `v0.1.13` ([#414](https://github.com/yfedoseev/office_oxide/issues/414)) | Detect raw duplicates and compare package names with the same case rules as OPC part names |

@@ -321,7 +321,7 @@ impl PdfDocument {
             .map(|s| s.bbox.x + s.bbox.width)
             .fold(f32::NEG_INFINITY, f32::max);
         let content_w = cmax - cmin;
-        if !content_w.is_finite() || content_w < 100.0 {
+        if !(100.0..=MAX_GUTTER_SCAN_WIDTH).contains(&content_w) {
             return None;
         }
         let ymin = body.iter().map(|s| s.bbox.y).fold(f32::INFINITY, f32::min);
@@ -369,7 +369,11 @@ impl PdfDocument {
                 }
                 in_run = false;
             }
-            x += step;
+            let next_x = x + step;
+            if next_x <= x {
+                return None;
+            }
+            x = next_x;
         }
         if in_run {
             let w = hi - run_start;

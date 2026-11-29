@@ -4,7 +4,7 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -182,8 +182,10 @@ pub(super) async fn run(config: RuntimeLimits, command: CliCommand) -> Result<()
                 return Err(io::Error::other(message).into());
             }
             let (stdin, stdout) = stdio();
+            let graceful_shutdown = Arc::new(AtomicBool::new(false));
             let reader = ShutdownReader {
                 inner: ReceiveFrameReader::new(stdin),
+                graceful_shutdown: Arc::clone(&graceful_shutdown),
                 shutdown: service.shutdown_token(),
                 termination_reported: false,
             };
@@ -208,39 +210,36 @@ pub(super) async fn run(config: RuntimeLimits, command: CliCommand) -> Result<()
                 service.clone(),
                 Arc::clone(&last_activity),
                 shutdown_token.clone(),
+                Arc::clone(&graceful_shutdown),
             );
             let drain_service = service.clone();
-            let running = match service.serve_with_ct(transport, shutdown_token).await {
-                Ok(running) => running,
-                Err(error) => {
-                    drain_service.shutdown_processes().await;
-                    let _ = shutdown_watcher.await;
-                    let _ = idle_watchdog.await;
-                    tracing::error!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "error", error_class = initialize_error_class(&error));
-                    return Err(error.into());
+            let outcome = match service.serve_with_ct(transport, shutdown_token).await {
+                Ok(running) => {
+                    tracing::info!(target: "agentshim", event = "server_ready", phase = "lifecycle");
+                    Ok(running.waiting().await)
                 }
+                Err(error) => Err(error),
             };
-            tracing::info!(target: "agentshim", event = "server_ready", phase = "lifecycle");
-            let outcome = running.waiting().await;
             drain_service.shutdown_processes().await;
             let _ = shutdown_watcher.await;
             let _ = idle_watchdog.await;
             match outcome {
-                Ok(QuitReason::Closed) if transport_failure.failed() => {
+                Err(error) => {
+                    return finish_startup(error, &graceful_shutdown, transport_failure.failed());
+                }
+                Ok(Ok(QuitReason::Closed | QuitReason::Cancelled))
+                    if transport_failure.failed() =>
+                {
                     tracing::error!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "error", error_class = "transport");
                     return Err("MCP transport failed".into());
                 }
-                Ok(QuitReason::Closed) => {
+                Ok(Ok(QuitReason::Closed)) => {
                     tracing::info!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "success", reason = "transport_closed");
                 }
-                Ok(QuitReason::Cancelled) if transport_failure.failed() => {
-                    tracing::error!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "error", error_class = "transport");
-                    return Err("MCP transport failed".into());
-                }
-                Ok(QuitReason::Cancelled) => {
+                Ok(Ok(QuitReason::Cancelled)) => {
                     tracing::info!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "success", reason = "shutdown");
                 }
-                Ok(QuitReason::JoinError(error)) | Err(error) => {
+                Ok(Ok(QuitReason::JoinError(error)) | Err(error)) => {
                     tracing::error!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "error", error_class = "framework");
                     return Err(error.into());
                 }
@@ -261,10 +260,29 @@ pub(super) async fn run(config: RuntimeLimits, command: CliCommand) -> Result<()
     Ok(())
 }
 
+fn finish_startup(
+    error: ServerInitializeError,
+    graceful_shutdown: &AtomicBool,
+    transport_failed: bool,
+) -> Result<(), Box<dyn Error>> {
+    if matches!(
+        error,
+        ServerInitializeError::ConnectionClosed(_) | ServerInitializeError::Cancelled
+    ) && graceful_shutdown.load(Ordering::Acquire)
+        && !transport_failed
+    {
+        tracing::info!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "success", reason = "shutdown");
+        return Ok(());
+    }
+    tracing::error!(target: "agentshim", event = "server_stop", phase = "lifecycle", outcome = "error", error_class = initialize_error_class(&error));
+    Err(error.into())
+}
+
 fn spawn_idle_watchdog(
     service: AgentShim,
     last_activity: Arc<AtomicU64>,
     shutdown: tokio_util::sync::CancellationToken,
+    graceful_shutdown: Arc<AtomicBool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let Some(timeout) = service.runtime_limits().idle_timeout else {
@@ -286,6 +304,7 @@ fn spawn_idle_watchdog(
                     continue;
                 }
                 tracing::info!(target: "agentshim", event = "idle_shutdown", phase = "lifecycle", idle_secs = timeout.as_secs());
+                graceful_shutdown.store(true, Ordering::Release);
                 shutdown.cancel();
                 return;
             };

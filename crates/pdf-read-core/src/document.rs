@@ -117,6 +117,7 @@ impl BufRead for PdfReader {
 }
 
 const MAX_RECURSION_DEPTH: u32 = 100;
+const MAX_GUTTER_SCAN_WIDTH: f32 = 100_000.0;
 
 #[cfg(feature = "rendering")]
 #[derive(Debug, Clone)]

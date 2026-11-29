@@ -12,7 +12,10 @@ use std::{
 
 use rmcp::{
     RoleServer,
-    model::{ClientNotification, JsonRpcMessage, RequestId},
+    model::{
+        ClientNotification, ClientRequest, ErrorCode, JsonRpcMessage, ProtocolVersion, RequestId,
+        ServerResult,
+    },
     service::{RxJsonRpcMessage, TxJsonRpcMessage},
     transport::{IntoTransport, Transport},
 };
@@ -137,6 +140,7 @@ fn monotonic_millis() -> u64 {
 
 pub(super) struct ShutdownReader<R> {
     pub(super) inner: R,
+    pub(super) graceful_shutdown: Arc<AtomicBool>,
     pub(super) shutdown: CancellationToken,
     pub(super) termination_reported: bool,
 }
@@ -163,6 +167,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for ShutdownReader<R> {
             Poll::Ready(Ok(())) if buffer.filled().len() == before => {
                 if !self.termination_reported {
                     tracing::info!(target: "agentshim", event = "stdin_eof", phase = "transport", outcome = "shutdown");
+                    self.graceful_shutdown.store(true, Ordering::Release);
                     self.termination_reported = true;
                 }
                 self.shutdown.cancel();
@@ -184,6 +189,7 @@ impl TransportFailure {
 
 pub(super) struct DiagnosticTransport<T> {
     inner: T,
+    initialize_version_override: Option<RequestId>,
     backlog: Arc<Mutex<RequestBacklog>>,
     failure: TransportFailure,
     shutdown: CancellationToken,
@@ -255,6 +261,7 @@ impl<T> DiagnosticTransport<T> {
         (
             Self {
                 inner,
+                initialize_version_override: None,
                 backlog: Arc::new(Mutex::new(RequestBacklog::default())),
                 failure: failure.clone(),
                 shutdown,
@@ -292,8 +299,26 @@ where
 
     fn send(
         &mut self,
-        item: TxJsonRpcMessage<RoleServer>,
+        mut item: TxJsonRpcMessage<RoleServer>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send + 'static {
+        if let JsonRpcMessage::Response(response) = &mut item
+            && let ServerResult::InitializeResult(result) = &mut response.result
+            && self
+                .initialize_version_override
+                .take_if(|id| id == &response.id)
+                .is_some()
+        {
+            result.protocol_version = ProtocolVersion::V_2026_07_28;
+        }
+        if let JsonRpcMessage::Error(response) = &item
+            && response.error.code == ErrorCode::INVALID_PARAMS
+            && response
+                .error
+                .message
+                .starts_with("request _meta is missing or has malformed required fields:")
+        {
+            tracing::warn!(target: "agentshim", event = "rmcp_internal", framework = "rmcp", framework_target = "rmcp::service", framework_event = "invalid_request_metadata");
+        }
         let response_id = match &item {
             JsonRpcMessage::Response(response) => Some(response.id.clone()),
             JsonRpcMessage::Error(error) => error.id.clone(),
@@ -344,6 +369,7 @@ where
         let failure = self.failure.clone();
         let shutdown = self.shutdown.clone();
         let last_activity = Arc::clone(&self.last_activity);
+        let initialize_version_override = &mut self.initialize_version_override;
         let receive = self.inner.receive();
         async move {
             let mut message = receive.await;
@@ -375,6 +401,16 @@ where
                         request_bytes_limit = MAX_PENDING_MCP_REQUEST_BYTES
                     );
                     return None;
+                }
+                if let ClientRequest::InitializeRequest(initialize) = &request.request {
+                    let version = &initialize.params.protocol_version;
+                    // Preserve the legacy initialize response advertised before rmcp
+                    // restricted initialize negotiation to pre-2026 versions.
+                    let needs_override = !version.has_initialize()
+                        || !agentshim::supported_protocol_versions()
+                            .iter()
+                            .any(|supported| supported == version.as_str());
+                    *initialize_version_override = needs_override.then(|| request.id.clone());
                 }
             }
             if let Some(JsonRpcMessage::Notification(notification)) = &mut message
