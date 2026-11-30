@@ -140,7 +140,84 @@ pub struct SameParentReader<'a> {
     directory: Option<Dir>,
 }
 
+#[cfg(windows)]
+pub(crate) struct PinnedRepositoryParent<'a> {
+    parent: &'a Path,
+    directories: Vec<Dir>,
+    leaf_options: OpenOptions,
+}
+
+#[cfg(windows)]
+impl PinnedRepositoryParent<'_> {
+    pub(crate) fn open_leaf(&self, path: &ResolvedPath) -> io::Result<File> {
+        if path.backend != PathBackend::Repository || batch_parent(path)? != self.parent {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "candidate is outside the pinned repository directory",
+            ));
+        }
+        let name = path.capability_key().file_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "missing candidate file name")
+        })?;
+        self.directories
+            .last()
+            .expect("repository parent has at least one pinned component")
+            .open_with(name, &self.leaf_options)
+    }
+}
+
 impl FileAccess {
+    #[cfg(windows)]
+    pub(crate) fn pin_repository_parent<'a>(
+        &self,
+        path: &'a ResolvedPath,
+    ) -> io::Result<Option<PinnedRepositoryParent<'a>>> {
+        use cap_std::fs::{MetadataExt as _, OpenOptionsExt as _};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_READ,
+            FILE_SHARE_WRITE,
+        };
+
+        if path.backend != PathBackend::Repository {
+            return Ok(None);
+        }
+        let parent = batch_parent(path)?;
+        if parent.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        let mut directories: Vec<Dir> = Vec::new();
+        let mut directory_options = OpenOptions::new();
+        directory_options
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        for component in parent.components() {
+            let Component::Normal(name) = component else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid repository parent component",
+                ));
+            };
+            let anchor = directories.last().unwrap_or(self.root.capability());
+            let child = anchor.open_with(name, &directory_options)?;
+            let attributes = child.metadata()?.file_attributes();
+            if attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+                || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                return Ok(None);
+            }
+            directories.push(Dir::from_std_file(child.into_std()));
+        }
+        let mut leaf_options = capability_read_options();
+        leaf_options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN);
+        Ok(Some(PinnedRepositoryParent {
+            parent,
+            directories,
+            leaf_options,
+        }))
+    }
+
     #[must_use]
     pub fn new(root: Arc<RepositoryRoot>, scope: ReadScope) -> Self {
         let codex_roots = if scope == ReadScope::Normal {

@@ -46,7 +46,7 @@ The entry package exact-pins its platform package. There is no install script or
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `root` | `process.cwd()` | Plugin activation and configuration context. Each call uses the session's current canonical cwd from DSH `workingDirectory` when available, otherwise its original header cwd. Agents without an effective cwd are left untouched. |
-| `env` | `{}` | Child variables layered over DSH's credential-scrubbed parent environment. `AGENTSHIM_BASH` set here also directs load-time bash discovery. Accepts a GNU Bash executable (Git Bash `bash.exe`), a BusyBox-w32 dispatcher binary (`busybox64u.exe`), or an applet-named BusyBox copy (`sh.exe`/`ash.exe`/`bash.exe`); the shell flavor and invocation form are auto-detected by the probe. `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` is parsed once at activation after this merge, so config overrides the parent environment. |
+| `env` | `{}` | Child variables layered over DSH's credential-scrubbed parent environment. Set `AGENTSHIM_BASH` to the absolute path of GNU Bash (Git Bash `bash.exe`), a BusyBox-w32 dispatcher (`busybox64u.exe`), an applet-named BusyBox copy (`sh.exe`/`ash.exe`/`bash.exe`), or `brush.exe` on Windows (Brush v0.5.0 or later). `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` is parsed once at activation after this merge, so config overrides the parent environment. |
 | `toolCallTimeoutMs` | `600000` | DSH deadline shelf; values below 600000 are rejected and the process ceiling is 590000 ms. |
 | `readScope` | `unrestricted` | `normal` is opt-in for `read`, `grep`, and `glob`; it does not configure process confinement. |
 | `captureRoot` | Platform data directory | Private persistent process-artifact root; an explicit value must be absolute. |

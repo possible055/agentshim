@@ -136,6 +136,10 @@ fn launch_args_follow_the_flavor_and_dispatch_form() {
         runtime_with_flavor(locate::ShellFlavor::Ash, None).launch_args("echo hi"),
         ["-c".to_owned(), "echo hi".to_owned()]
     );
+    assert_eq!(
+        runtime_with_flavor(locate::ShellFlavor::Brush, None).launch_args("echo hi"),
+        ["--no-config", "--noprofile", "--norc", "-c", "echo hi"]
+    );
 }
 
 #[test]
@@ -229,17 +233,19 @@ fn disabled_msys_conversion_is_a_noop_outside_windows() {
 
 #[cfg(windows)]
 #[test]
-fn an_ash_runtime_never_receives_the_msys2_conversion_override() {
-    let plan = bash_environment(
-        &runtime_with_flavor(locate::ShellFlavor::Ash, None),
-        MsysArgumentConversion::Disabled,
-    );
-
-    assert!(
-        plan.overrides
-            .iter()
-            .all(|(name, _)| name != "MSYS2_ARG_CONV_EXCL")
-    );
+fn non_msys_shells_do_not_receive_the_msys2_conversion_override() {
+    for flavor in [locate::ShellFlavor::Ash, locate::ShellFlavor::Brush] {
+        let plan = bash_environment(
+            &runtime_with_flavor(flavor, None),
+            MsysArgumentConversion::Disabled,
+        );
+        assert!(
+            plan.overrides
+                .iter()
+                .all(|(name, _)| name != "MSYS2_ARG_CONV_EXCL"),
+            "{flavor:?} received an MSYS2 conversion override"
+        );
+    }
 }
 
 #[test]

@@ -66,6 +66,41 @@ pub(super) fn open_candidate(
     fingerprint_opened_candidate(file?, profiler, fingerprint_stage, include_identity)
 }
 
+#[cfg(windows)]
+pub(in crate::tools::grep) fn open_pinned_candidate(
+    access: &FileAccess,
+    path: &ResolvedPath,
+    profiler: &GrepProfiler,
+    open_leaf: impl FnOnce() -> io::Result<File>,
+) -> io::Result<OpenedCandidate> {
+    let _open_span = profiler.span(GrepStage::SearchOpenWorker);
+    let handle_span = profiler.span(GrepStage::SearchOpenHandleWorker);
+    let file = open_leaf();
+    drop(handle_span);
+    let prepared = file.and_then(|file| {
+        let _fingerprint_span = profiler.span(GrepStage::SearchBeforeFingerprintWorker);
+        let (fingerprint, reparse) = FileFingerprint::from_file_state_and_reparse(&file)?;
+        if reparse {
+            return Ok(None);
+        }
+        regular_candidate(file, fingerprint).map(Some)
+    });
+    match prepared {
+        Ok(Some(opened)) => return Ok(opened),
+        Ok(None) => {}
+        Err(error) => {
+            tracing::debug!(target: "agentshim", event = "grep_pinned_leaf_unavailable", %error);
+        }
+    }
+    open_candidate(
+        access,
+        path,
+        profiler,
+        GrepStage::SearchBeforeFingerprintWorker,
+        false,
+    )
+}
+
 pub fn fingerprint_opened_candidate(
     file: File,
     profiler: &GrepProfiler,
@@ -79,6 +114,10 @@ pub fn fingerprint_opened_candidate(
         FileFingerprint::from_file_state(&file)?
     };
     drop(fingerprint_span);
+    regular_candidate(file, fingerprint)
+}
+
+fn regular_candidate(file: File, fingerprint: FileFingerprint) -> io::Result<OpenedCandidate> {
     if fingerprint.regular {
         Ok(OpenedCandidate { file, fingerprint })
     } else {
@@ -89,7 +128,7 @@ pub fn fingerprint_opened_candidate(
     }
 }
 
-pub fn requires_path_identity(policy: PathnameReopenPolicy) -> bool {
+pub(in crate::tools::grep) fn requires_path_identity(policy: PathnameReopenPolicy) -> bool {
     #[cfg(any(test, feature = "bench-internals"))]
     {
         policy != PathnameReopenPolicy::Off

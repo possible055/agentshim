@@ -173,7 +173,7 @@ impl locate::BashRuntime {
     ) -> (Vec<String>, EnvironmentPlan) {
         let environment = bash_environment(self, msys_argument_conversion);
         #[cfg(windows)]
-        if self.flavor == ShellFlavor::Bash && command.len() > 8000 {
+        if matches!(self.flavor, ShellFlavor::Bash | ShellFlavor::Brush) && command.len() > 8000 {
             let mut environment = environment;
             environment
                 .overrides
@@ -198,6 +198,7 @@ impl locate::BashRuntime {
                 vec!["sh".to_owned(), "-c".to_owned(), command.to_owned()]
             }
             ShellFlavor::Ash => vec!["-c".to_owned(), command.to_owned()],
+            ShellFlavor::Brush => locate::brush_args(command).map(str::to_owned).into(),
         }
     }
 }

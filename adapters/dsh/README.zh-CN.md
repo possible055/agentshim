@@ -52,7 +52,7 @@ dsh --profile headless --dump-config
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
 | `root` | `process.cwd()` | 仅用于插件激活与配置上下文；每次呼叫優先使用 DSH `workingDirectory` 的目前目錄，缺少該服務時使用 session header 的原始目錄；沒有有效目錄的 agent 保持不變。 |
-| `env` | `{}` | 叠加在 DSH 凭据清洗（credential-scrubbed）父环境变量之上的子环境变量。在此设定的 `AGENTSHIM_BASH` 也会在加载时驱动 Bash 探测。接受 GNU Bash 可执行文件（Git Bash `bash.exe`）、BusyBox-w32 派发器二进制文件（`busybox64u.exe`）或按 applet 命名的 BusyBox 副本（`sh.exe`/`ash.exe`/`bash.exe`）；shell 类型与调用形式由探针自动判定。`AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` 在激活合并后解析一次，因此配置会覆盖父环境中的值。 |
+| `env` | `{}` | 叠加在 DSH 凭据清洗（credential-scrubbed）父环境变量之上的子环境变量。将 `AGENTSHIM_BASH` 设为 GNU Bash（Git Bash `bash.exe`）、BusyBox-w32 派发器（`busybox64u.exe`）、按 applet 命名的 BusyBox 副本（`sh.exe`/`ash.exe`/`bash.exe`）或 Windows 上的 `brush.exe`（Brush v0.5.0 或更新版本）的绝对路径。`AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` 在激活合并后解析一次，因此配置会覆盖父环境中的值。 |
 | `toolCallTimeoutMs` | `600000` | DSH 工具超时阈值；低于 600000 的值会被拒绝，进程超时上限为 590000 毫秒。 |
 | `readScope` | `unrestricted` | 只有显式设置 `normal` 才限制 `read`、`grep` 和 `glob`；它不配置进程 confinement。 |
 | `captureRoot` | 平台数据目录 | 私有持久化进程产物根目录；若显式指定则必须为绝对路径。 |

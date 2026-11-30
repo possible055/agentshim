@@ -209,6 +209,7 @@ fn probe_parser_requires_the_version_marker_on_the_first_line() {
         "C.UTF-8\nAGENTSHIM_BASH_PROBE_V1:5.2.37\n",
         "AGENTSHIM_BASH_PROBE_V1:\nC.UTF-8\n",
         "AGENTSHIM_BASH_PROBE_V1:\n",
+        "AGENTSHIM_BASH_PROBE_V1:brush:\n",
     ] {
         assert!(parse_probe_output(output).is_none(), "accepted {output:?}");
     }
@@ -232,6 +233,10 @@ fn probe_parser_selects_preferred_locale_or_fallback() {
     assert_eq!(
         parse_probe_output("AGENTSHIM_BASH_PROBE_V1:busybox-ash\n"),
         Some((ShellFlavor::Ash, FALLBACK_LOCALE.to_owned()))
+    );
+    assert_eq!(
+        parse_probe_output("AGENTSHIM_BASH_PROBE_V1:brush:0.5.0\r\n"),
+        Some((ShellFlavor::Brush, FALLBACK_LOCALE.to_owned()))
     );
 }
 
@@ -271,10 +276,10 @@ fn probe_args_carry_the_sh_prefix_only_for_a_dispatcher() {
 }
 
 #[test]
-fn the_probe_environment_strips_an_inherited_bash_version() {
+fn the_probe_environment_strips_inherited_shell_versions() {
     let plan = probe_environment(Some("/toolchain/bin"));
 
-    for name in ["BASH_ENV", "ENV", "BASH_VERSION"] {
+    for name in ["BASH_ENV", "ENV", "BASH_VERSION", "BRUSH_VERSION"] {
         assert!(
             plan.removed.iter().any(|removed| removed == name),
             "{name} must be removed from the probe environment"

@@ -22,6 +22,10 @@ use crate::{
     },
 };
 
+#[cfg(windows)]
+use super::file_search::{
+    OpenedCandidate, open_pinned_candidate, requires_path_identity, search_candidate_with_opened,
+};
 use super::{
     candidates::{Candidate, candidate},
     file_search::{
@@ -38,8 +42,39 @@ use super::{
 
 type SearchResult = Result<FileOutcome, GrepError>;
 
+const MAX_SEARCH_BATCH: usize = 8;
+#[cfg(windows)]
+const MAX_PINNED_PARENT_DEPTH: usize = 4;
+
+fn search_batch_size(worker_count: usize, memory: GrepMemoryPolicy, mode: GrepMode) -> usize {
+    if worker_count == 0 {
+        return 1;
+    }
+    let permit = crate::runtime::MEMORY_PERMIT_BYTES;
+    let available = (memory.request_bytes / permit)
+        .saturating_sub(memory.base_reservation_bytes().div_ceil(permit));
+    let per_worker = available / worker_count;
+    (2..=MAX_SEARCH_BATCH)
+        .rev()
+        .find(|&size| memory.speculative_batch_bytes(mode, size).div_ceil(permit) <= per_worker)
+        .unwrap_or(1)
+}
+
+enum SearchJob {
+    Single(Candidate),
+    Batch(Vec<Candidate>),
+}
+
+enum SearchResults {
+    Single(SearchResult),
+    Batch {
+        results: Vec<SearchResult>,
+        remaining: Vec<Candidate>,
+    },
+}
+
 struct QueuedOutcome {
-    result: Option<SearchResult>,
+    results: Option<SearchResults>,
     _memory: OwnedSemaphorePermit,
     _credit: FileWorkCredit,
     profiler: GrepProfiler,
@@ -48,7 +83,7 @@ struct QueuedOutcome {
 
 impl QueuedOutcome {
     fn new(
-        result: SearchResult,
+        results: SearchResults,
         memory: OwnedSemaphorePermit,
         credit: FileWorkCredit,
         profiler: GrepProfiler,
@@ -56,16 +91,12 @@ impl QueuedOutcome {
     ) -> Self {
         profiler.record_outcome_queued(bytes);
         Self {
-            result: Some(result),
+            results: Some(results),
             _memory: memory,
             _credit: credit,
             profiler,
             bytes,
         }
-    }
-
-    fn take_result(&mut self) -> SearchResult {
-        self.result.take().expect("queued outcome consumed once")
     }
 }
 
@@ -80,6 +111,7 @@ type SharedPipelineState = Arc<Mutex<PipelineState>>;
 struct PipelineState {
     page: Page,
     pending: usize,
+    batch: Vec<Candidate>,
     candidate_count: usize,
     stopped: bool,
     terminal_error: Option<GrepError>,
@@ -96,6 +128,7 @@ struct PipelineContext {
     profiler: GrepProfiler,
     resources: RuntimeResources,
     memory: GrepMemoryPolicy,
+    batch_size: usize,
 }
 
 #[allow(
@@ -132,6 +165,7 @@ pub fn pipelined_search(
         profiler: profiler.clone(),
         resources: resources.clone(),
         memory: plan.memory,
+        batch_size: search_batch_size(pool.extra_capacity(), plan.memory, plan.mode),
     };
     let state = Arc::new(Mutex::new(PipelineState {
         page: Page::new(
@@ -141,13 +175,17 @@ pub fn pipelined_search(
             !single_file && pool.extra_capacity() > 0,
         ),
         pending: 0,
+        batch: Vec::new(),
         candidate_count: 0,
         stopped: false,
         terminal_error: None,
     }));
     profiler.set_workload(0, lanes);
 
-    let outcome_bytes = plan.memory.speculative_batch_bytes(plan.mode, 1).max(1);
+    let outcome_bytes = plan
+        .memory
+        .speculative_batch_bytes(plan.mode, context.batch_size)
+        .max(1);
     let queue_capacity = outcome_queue_capacity(plan.memory.request_bytes, outcome_bytes, &pool);
     let (sender, receiver) = crossbeam_channel::bounded(queue_capacity);
     if single_file {
@@ -170,10 +208,18 @@ pub fn pipelined_search(
             &receiver,
             &pool,
         )?;
-        drop(traversal_span);
         let mut state_guard = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        flush_batch(
+            &mut state_guard,
+            request,
+            &context,
+            &sender,
+            &receiver,
+            &pool,
+        );
+        drop(traversal_span);
         state_guard.page.set_traversal_summary(summary);
     }
 
@@ -288,7 +334,7 @@ fn traverse(
             };
             state.candidate_count = state.candidate_count.saturating_add(1);
             if !schedule_candidate(
-                &mut state, &candidate, request, context, sender, receiver, pool,
+                &mut state, candidate, request, context, sender, receiver, pool,
             ) {
                 return TraversalControl::Stop;
             }
@@ -394,7 +440,7 @@ fn visit_entry(
         }
     };
     state.candidate_count = state.candidate_count.saturating_add(1);
-    if schedule_candidate(state, &candidate, request, context, sender, receiver, pool) {
+    if schedule_candidate(state, candidate, request, context, sender, receiver, pool) {
         TraversalControl::Continue
     } else {
         TraversalControl::Stop
@@ -430,7 +476,61 @@ fn matches_candidate_entry(
 
 fn schedule_candidate(
     state: &mut PipelineState,
-    candidate: &Candidate,
+    candidate: Candidate,
+    request: &GrepRequest,
+    context: &PipelineContext,
+    sender: &Sender<QueuedOutcome>,
+    receiver: &Receiver<QueuedOutcome>,
+    pool: &FileWorkPool,
+) -> bool {
+    if context.batch_size == 1 {
+        return schedule_batch(
+            state,
+            std::slice::from_ref(&candidate),
+            request,
+            context,
+            sender,
+            receiver,
+            pool,
+        );
+    }
+    #[cfg(windows)]
+    if state
+        .batch
+        .first()
+        .is_some_and(|first| !first.path.has_same_parent(&candidate.path))
+        && !flush_batch(state, request, context, sender, receiver, pool)
+    {
+        return false;
+    }
+    state.batch.push(candidate);
+    if state.batch.len() < context.batch_size {
+        return !state.stopped;
+    }
+    flush_batch(state, request, context, sender, receiver, pool)
+}
+
+fn flush_batch(
+    state: &mut PipelineState,
+    request: &GrepRequest,
+    context: &PipelineContext,
+    sender: &Sender<QueuedOutcome>,
+    receiver: &Receiver<QueuedOutcome>,
+    pool: &FileWorkPool,
+) -> bool {
+    if state.stopped || state.batch.is_empty() {
+        return !state.stopped;
+    }
+    let mut candidates = std::mem::take(&mut state.batch);
+    let keep_going = schedule_batch(state, &candidates, request, context, sender, receiver, pool);
+    candidates.clear();
+    state.batch = candidates;
+    keep_going
+}
+
+fn schedule_batch(
+    state: &mut PipelineState,
+    candidates: &[Candidate],
     request: &GrepRequest,
     context: &PipelineContext,
     sender: &Sender<QueuedOutcome>,
@@ -441,13 +541,12 @@ fn schedule_candidate(
         if state.stopped {
             return false;
         }
-        if try_dispatch(candidate, context, sender, pool) {
+        if try_dispatch(candidates, context, sender, pool) {
             state.pending = state.pending.saturating_add(1);
             return true;
         }
         if state.pending == 0 {
-            let outcome = run_candidate(candidate, context);
-            reduce_candidate(state, outcome, Some(candidate), request, false, context);
+            scan_inline(state, candidates, request, context);
             return !state.stopped;
         }
         if let Err(error) = receive_one(state, receiver, request, context) {
@@ -458,7 +557,7 @@ fn schedule_candidate(
 }
 
 fn try_dispatch(
-    candidate: &Candidate,
+    candidates: &[Candidate],
     context: &PipelineContext,
     sender: &Sender<QueuedOutcome>,
     pool: &FileWorkPool,
@@ -470,24 +569,34 @@ fn try_dispatch(
         drop(credit);
         return false;
     };
-    let charge = context.memory.speculative_batch_bytes(context.plan.mode, 1);
+    let charge = context
+        .memory
+        .speculative_batch_bytes(context.plan.mode, candidates.len());
     let Some(memory) = context.resources.try_reserve_memory(charge) else {
         drop((credit, open_file));
         return false;
     };
     context.profiler.record_speculative_lease(charge, true);
-    let candidate = candidate.clone();
+    let search = match candidates {
+        [candidate] => SearchJob::Single(candidate.clone()),
+        _ => SearchJob::Batch(candidates.to_vec()),
+    };
     let context = context.clone();
     let sender = sender.clone();
     let job = move |credit| {
         let _worker_activity = GrepWorkerActivity::enter();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_candidate(&candidate, &context)
+        let results = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match search {
+            SearchJob::Single(candidate) => {
+                SearchResults::Single(run_candidate(&candidate, &context))
+            }
+            SearchJob::Batch(candidates) => run_batch(candidates, &context),
         }))
-        .unwrap_or_else(|_| Err(GrepError::Worker("grep worker panicked".to_owned())));
+        .unwrap_or_else(|_| {
+            SearchResults::Single(Err(GrepError::Worker("grep worker panicked".to_owned())))
+        });
         drop(open_file);
         let mut outcome =
-            QueuedOutcome::new(result, memory, credit, context.profiler.clone(), charge);
+            QueuedOutcome::new(results, memory, credit, context.profiler.clone(), charge);
         loop {
             match sender.send_timeout(outcome, Duration::from_millis(10)) {
                 Ok(()) | Err(SendTimeoutError::Disconnected(_)) => break,
@@ -514,12 +623,10 @@ fn receive_one(
 ) -> Result<(), GrepError> {
     loop {
         match receiver.recv_timeout(Duration::from_millis(10)) {
-            Ok(mut outcome) => {
+            Ok(outcome) => {
                 state.pending = state.pending.saturating_sub(1);
                 if !state.stopped {
-                    let result = outcome.take_result();
-                    drop(outcome);
-                    reduce_candidate(state, result, None, request, false, context);
+                    reduce_batch(state, outcome, request, false, context);
                 }
                 return Ok(());
             }
@@ -550,7 +657,7 @@ fn drain_pending(
         if pending == 0 {
             return Ok(());
         }
-        let mut outcome = loop {
+        let outcome = loop {
             match receiver.recv_timeout(Duration::from_millis(10)) {
                 Ok(outcome) => break outcome,
                 Err(RecvTimeoutError::Timeout) if context.cancellation.is_cancelled() => {
@@ -567,9 +674,72 @@ fn drain_pending(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.pending = state.pending.saturating_sub(1);
         if !state.stopped {
-            let result = outcome.take_result();
+            reduce_batch(&mut state, outcome, request, single_file, context);
+        }
+    }
+}
+
+fn reduce_batch(
+    state: &mut PipelineState,
+    mut outcome: QueuedOutcome,
+    request: &GrepRequest,
+    single_file: bool,
+    context: &PipelineContext,
+) {
+    let (mut results, remaining) = match outcome
+        .results
+        .take()
+        .expect("queued outcome consumed once")
+    {
+        SearchResults::Single(result) => {
             drop(outcome);
-            reduce_candidate(&mut state, result, None, request, single_file, context);
+            reduce_candidate(state, result, None, request, single_file, context);
+            return;
+        }
+        SearchResults::Batch { results, remaining } => (results, remaining),
+    };
+    let Some(last) = results.pop() else {
+        return;
+    };
+    for result in results {
+        reduce_candidate(state, result, None, request, single_file, context);
+        if state.stopped {
+            return;
+        }
+    }
+
+    drop(outcome);
+    reduce_candidate(state, last, None, request, single_file, context);
+    if !state.stopped {
+        scan_inline(state, &remaining, request, context);
+    }
+}
+
+fn needs_retry(outcome: &SearchResult) -> bool {
+    outcome
+        .as_ref()
+        .is_ok_and(|outcome| outcome.retry.is_some())
+}
+
+fn scan_inline(
+    state: &mut PipelineState,
+    candidates: &[Candidate],
+    request: &GrepRequest,
+    context: &PipelineContext,
+) {
+    let mut searcher = None;
+    for candidate in candidates {
+        let outcome = run_with_searcher(
+            candidate,
+            context,
+            searcher.get_or_insert_with(|| build_searcher(context.plan, context.variant.source)),
+        );
+        if needs_retry(&outcome) {
+            searcher = None;
+        }
+        reduce_candidate(state, outcome, Some(candidate), request, false, context);
+        if state.stopped {
+            break;
         }
     }
 }
@@ -627,12 +797,104 @@ fn reduce_candidate(
     }
 }
 
+fn run_batch(mut candidates: Vec<Candidate>, context: &PipelineContext) -> SearchResults {
+    let mut searcher = build_searcher(context.plan, context.variant.source);
+    #[cfg(windows)]
+    let mut preopened = preopen_same_parent(&candidates, context);
+    let mut results = Vec::with_capacity(candidates.len());
+    for candidate in &candidates {
+        #[cfg(not(windows))]
+        let result = run_with_searcher(candidate, context, &mut searcher);
+        #[cfg(windows)]
+        let result = match preopened.as_mut().and_then(|(files, _)| files.next()) {
+            Some(opened) => search_candidate_with_opened(
+                candidate,
+                &file_context(context),
+                &mut searcher,
+                opened,
+                || {},
+            ),
+            None => run_with_searcher(candidate, context, &mut searcher),
+        };
+        let stop = result.is_err() || needs_retry(&result);
+        results.push(result);
+        if stop {
+            break;
+        }
+    }
+    let remaining = if results.last().is_some_and(needs_retry) {
+        candidates.split_off(results.len())
+    } else {
+        Vec::new()
+    };
+    SearchResults::Batch { results, remaining }
+}
+
+#[cfg(windows)]
+fn preopen_same_parent(
+    candidates: &[Candidate],
+    context: &PipelineContext,
+) -> Option<(
+    std::vec::IntoIter<std::io::Result<OpenedCandidate>>,
+    OwnedSemaphorePermit,
+)> {
+    if candidates.len() < 2 || requires_path_identity(context.variant.pathname_reopen) {
+        return None;
+    }
+    let first = &candidates.first()?.path;
+    if first.is_external() {
+        return None;
+    }
+    let depth = first.capability_key().parent()?.components().count();
+    if !(1..=MAX_PINNED_PARENT_DEPTH).contains(&depth) {
+        return None;
+    }
+    let _directory_permits = context
+        .resources
+        .try_acquire_open_files(u32::try_from(depth).ok()?)?;
+    let file_permits = context
+        .resources
+        .try_acquire_open_files(u32::try_from(candidates.len() - 1).ok()?)?;
+    let parent = match context.access.pin_repository_parent(first) {
+        Ok(parent) => parent?,
+        Err(error) => {
+            tracing::debug!(target: "agentshim", event = "grep_parent_pin_unavailable", %error);
+            return None;
+        }
+    };
+    let mut files = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        if context.cancellation.is_cancelled() {
+            return None;
+        }
+        files.push(open_pinned_candidate(
+            &context.access,
+            &candidate.path,
+            &context.profiler,
+            || parent.open_leaf(&candidate.path),
+        ));
+    }
+    Some((files.into_iter(), file_permits))
+}
+
 fn run_candidate(candidate: &Candidate, context: &PipelineContext) -> SearchResult {
     if context.cancellation.is_cancelled() {
         return Err(GrepError::Cancelled);
     }
-    let mut searcher: Searcher = build_searcher(context.plan, context.variant.source);
-    let file_context = FileSearchContext {
+    let mut searcher = build_searcher(context.plan, context.variant.source);
+    run_with_searcher(candidate, context, &mut searcher)
+}
+
+fn run_with_searcher(
+    candidate: &Candidate,
+    context: &PipelineContext,
+    searcher: &mut Searcher,
+) -> SearchResult {
+    search_file_with_searcher(candidate, &file_context(context), searcher, || {})
+}
+
+fn file_context(context: &PipelineContext) -> FileSearchContext<'_> {
+    FileSearchContext {
         access: &context.access,
         matcher: &context.matcher,
         plan: context.plan,
@@ -641,8 +903,7 @@ fn run_candidate(candidate: &Candidate, context: &PipelineContext) -> SearchResu
         variant: context.variant,
         profiler: &context.profiler,
         resources: Some(&context.resources),
-    };
-    search_file_with_searcher(candidate, &file_context, &mut searcher, || {})
+    }
 }
 
 fn run_isolated_retry(

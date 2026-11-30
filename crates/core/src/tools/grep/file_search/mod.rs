@@ -164,6 +164,19 @@ pub fn search_file_with_searcher(
         requires_path_identity(context.variant.pathname_reopen),
     );
     drop(open_span);
+    search_candidate_with_opened(candidate, context, searcher, opened, after_search)
+}
+
+pub(super) fn search_candidate_with_opened(
+    candidate: &Candidate,
+    context: &FileSearchContext<'_>,
+    searcher: &mut Searcher,
+    opened: io::Result<OpenedCandidate>,
+    after_search: impl FnOnce(),
+) -> Result<FileOutcome, GrepError> {
+    if context.cancellation.is_cancelled() {
+        return Err(GrepError::Cancelled);
+    }
     let Ok(OpenedCandidate {
         file,
         fingerprint: before,
@@ -407,9 +420,13 @@ mod source;
 
 #[cfg(any(test, feature = "bench-internals"))]
 use crate::tools::grep::request::PathnameReopenPolicy;
+use open::open_candidate;
 #[cfg(any(test, feature = "bench-internals"))]
 use open::open_identity_candidate;
-use open::{OpenedCandidate, open_candidate, requires_path_identity};
+#[cfg(windows)]
+pub(super) use open::{OpenedCandidate, open_pinned_candidate, requires_path_identity};
+#[cfg(not(windows))]
+use open::{OpenedCandidate, requires_path_identity};
 use source::{SourceHandling, classify_source, memory_source_limit, search_transcoded};
 
 impl FileOutcome {

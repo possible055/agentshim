@@ -213,24 +213,32 @@ impl FileFingerprint {
 
     #[cfg(windows)]
     pub fn from_file_state(file: &File) -> io::Result<Self> {
+        Self::from_file_state_and_reparse(file).map(|(state, _)| state)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn from_file_state_and_reparse(file: &File) -> io::Result<(Self, bool)> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_DIRECTORY, FILE_BASIC_INFO, FileBasicInfo,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FileBasicInfo,
         };
 
         let handle = file.as_raw_handle();
         let info = query_by_handle(handle)?;
         let basic: FILE_BASIC_INFO = query_file_information(handle, FileBasicInfo)?;
-        Ok(Self {
-            regular: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0,
-            platform: PlatformFingerprint {
-                volume: 0,
-                file_index: 0,
-                length: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
-                last_write_time: filetime_as_i64(info.ftLastWriteTime),
-                change_time: basic.ChangeTime,
+        Ok((
+            Self {
+                regular: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0,
+                platform: PlatformFingerprint {
+                    volume: 0,
+                    file_index: 0,
+                    length: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+                    last_write_time: filetime_as_i64(info.ftLastWriteTime),
+                    change_time: basic.ChangeTime,
+                },
             },
-        })
+            info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+        ))
     }
 
     #[cfg(not(windows))]

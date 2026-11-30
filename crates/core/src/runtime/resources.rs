@@ -232,6 +232,16 @@ impl RuntimeResources {
         self.capacity.open_files.clone().try_acquire_owned().ok()
     }
 
+    #[cfg(windows)]
+    #[must_use]
+    pub(crate) fn try_acquire_open_files(&self, count: u32) -> Option<OwnedSemaphorePermit> {
+        self.capacity
+            .open_files
+            .clone()
+            .try_acquire_many_owned(count)
+            .ok()
+    }
+
     pub(crate) async fn reserve_memory(
         &self,
         bytes: usize,

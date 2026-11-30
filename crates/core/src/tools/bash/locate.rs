@@ -25,12 +25,15 @@ const PROBE_MARKER: &str = "AGENTSHIM_BASH_PROBE_V1:";
 
 const ASH_FLAVOR_VERSION: &str = "busybox-ash";
 const PROBE_SCRIPT: &str = "printf 'AGENTSHIM_BASH_PROBE_V1:%s\\n' \"${BASH_VERSION:-busybox-ash}\"\ncommand locale -a 2>/dev/null || true";
+const BRUSH_PROBE_SCRIPT: &str = "printf 'AGENTSHIM_BASH_PROBE_V1:brush:%s\\n' \"${BRUSH_VERSION:-}\"\ncommand locale -a 2>/dev/null || true";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellFlavor {
     Bash,
 
     Ash,
+
+    Brush,
 }
 
 #[derive(Clone, Debug)]
@@ -590,6 +593,10 @@ fn probe_args(busybox_dispatch: bool) -> &'static [&'static str] {
     }
 }
 
+pub(super) fn brush_args(command: &str) -> [&str; 5] {
+    ["--no-config", "--noprofile", "--norc", "-c", command]
+}
+
 fn probe_candidate(
     executable: PathBuf,
     inputs: &BashInputs,
@@ -597,18 +604,28 @@ fn probe_candidate(
     cancellation: &CancellationToken,
 ) -> Result<Option<BashRuntime>, ProbeError> {
     record_probe_for_tests(inputs);
-    let dispatch = busybox_dispatch(&executable);
-    let path = toolchain_path(&executable, &inputs.inherited_path, dispatch);
-    let output = probe_output(
-        &executable,
-        probe_args(dispatch),
-        path.as_deref(),
-        budget,
-        cancellation,
-    )?;
+    let brush = cfg!(windows)
+        && inputs.override_path.is_some()
+        && executable
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("brush.exe"));
+    let dispatch = !brush && busybox_dispatch(&executable);
+    let path = if brush {
+        None
+    } else {
+        toolchain_path(&executable, &inputs.inherited_path, dispatch)
+    };
+    let brush_probe_args = brush_args(BRUSH_PROBE_SCRIPT);
+    let args = if brush {
+        &brush_probe_args[..]
+    } else {
+        probe_args(dispatch)
+    };
+    let output = probe_output(&executable, args, path.as_deref(), budget, cancellation)?;
     Ok(output
         .as_deref()
         .and_then(parse_probe_output)
+        .filter(|(flavor, _)| brush == (*flavor == ShellFlavor::Brush))
         .map(|(flavor, locale)| BashRuntime {
             executable,
             locale,
@@ -624,7 +641,12 @@ fn parse_probe_output(output: &str) -> Option<(ShellFlavor, String)> {
     if version.is_empty() {
         return None;
     }
-    let flavor = if version == ASH_FLAVOR_VERSION {
+    let flavor = if let Some(brush_version) = version.strip_prefix("brush:") {
+        if brush_version.trim().is_empty() {
+            return None;
+        }
+        ShellFlavor::Brush
+    } else if version == ASH_FLAVOR_VERSION {
         ShellFlavor::Ash
     } else {
         ShellFlavor::Bash
@@ -741,7 +763,9 @@ fn probe_environment(path: Option<&str>) -> EnvironmentPlan {
     environment
         .removed
         .extend(super::STRIPPED_INHERITED_ENV.map(str::to_owned));
-    environment.removed.push("BASH_VERSION".to_owned());
+    environment
+        .removed
+        .extend(["BASH_VERSION", "BRUSH_VERSION"].map(str::to_owned));
     environment
         .overrides
         .push(("LC_ALL".to_owned(), "C".to_owned()));
@@ -764,12 +788,12 @@ fn probe_capture(mut captures: Vec<Capture>) -> Option<String> {
 #[cfg(windows)]
 fn missing_bash_message() -> String {
     format!(
-        "no GNU bash was found. Install Git for Windows (https://git-scm.com/download/win), \
+        "no supported Bash executable was found. Install Git for Windows (https://git-scm.com/download/win), \
          which provides <install>\\usr\\bin\\bash.exe, or install busybox-w32 \
          (https://frippery.org/busybox/, prefer busybox64u.exe) and place it on your PATH. \
-         Alternatively, set {BASH_OVERRIDE_ENV} to the absolute path of a bash.exe or a \
-         busybox64u.exe. C:\\Windows\\System32\\bash.exe is the WSL launcher, not a \
-         standalone bash, and is never used"
+         Alternatively, set {BASH_OVERRIDE_ENV} to the absolute path of bash.exe, \
+         busybox64u.exe, or brush.exe (https://brush.sh/). C:\\Windows\\System32\\bash.exe is \
+         the WSL launcher, not a standalone bash, and is never used"
     )
 }
 

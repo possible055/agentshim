@@ -98,12 +98,11 @@ fn slash_switch_detection_separates_windows_switches_from_posix_paths() {
 }
 
 #[test]
-fn msys_retry_hint_is_suppressed_for_the_ash_flavor() {
+fn msys_retry_hint_is_suppressed_for_non_msys_shells() {
     let request = request("robocopy /E src dst");
-    assert!(!super::msys_retry_available(
-        &request,
-        locate::ShellFlavor::Ash
-    ));
+    for flavor in [locate::ShellFlavor::Ash, locate::ShellFlavor::Brush] {
+        assert!(!super::msys_retry_available(&request, flavor), "{flavor:?}");
+    }
 }
 
 #[cfg(windows)]

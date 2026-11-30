@@ -252,6 +252,21 @@ Git Bash converts arguments that look like POSIX paths before launching native W
 { "command": "robocopy \"$source\" \"$destination\" /E", "msys_argument_conversion": "disabled" }
 ```
 
+### Brush on Windows
+
+To use [Brush](https://github.com/reubeno/brush/releases/tag/brush-shell-v0.5.0)
+for the `bash` tool, install Brush v0.5.0 or later and set `AGENTSHIM_BASH`
+to the absolute path of `brush.exe` before starting AgentShim. For example, in
+PowerShell:
+
+```powershell
+$env:AGENTSHIM_BASH = 'C:\Tools\brush\brush.exe'
+```
+
+Brush is opt-in on Windows. AgentShim skips its startup files and configuration.
+Brush uses the inherited `PATH` to locate external tools. The
+`msys_argument_conversion` option applies only to Git Bash.
+
 </details>
 
 <details>
@@ -302,7 +317,7 @@ The response tells you how far it got and how to continue. A document that mixes
 | `AGENTSHIM_WINDOWS_ACTIVE_PROCESS_LIMIT` | off | Optional Windows Job Object active-process hard limit per foreground or detached tree; 1–256. |
 | `AGENTSHIM_WINDOWS_JOB_MEMORY_BYTES` | off | Optional Windows Job Object aggregate committed-memory hard limit; 67108864–17179869184. |
 | `AGENTSHIM_WINDOWS_PROCESS_MEMORY_BYTES` | off | Optional Windows Job Object per-process committed-memory hard limit; 67108864–17179869184. |
-| `AGENTSHIM_BASH` | probed | Absolute path to a GNU bash (Git Bash `bash.exe`), a BusyBox-w32 dispatcher (`busybox64u.exe`), or an applet-named BusyBox copy; the shell flavor and invocation form are auto-detected by the probe. In the DSH adapter, the same key set in plugin config `env` also drives load-time bash discovery, so it need not be preset on the host process. |
+| `AGENTSHIM_BASH` | probed | Absolute path to GNU Bash (Git Bash `bash.exe`), a BusyBox-w32 dispatcher (`busybox64u.exe`), an applet-named BusyBox copy, or `brush.exe` on Windows. In the DSH adapter, set the same key in plugin config `env` to select the shell. |
 | `AGENTSHIM_LOG_MODE` | `errors` | One of `off`, `errors`, `all`. |
 | `AGENTSHIM_LOG_DIR` | platform default | Override the log directory with an absolute path. |
 | `AGENTSHIM_RESPECT_GITIGNORE` | `false` | When `true`, `grep` and `glob` apply `.gitignore` / `.ignore` filters. Omitted `include_ignored` follows this default. Because the caller cannot read this setting, an empty result under active filtering ends with a line recommending `include_ignored=true`. `.git` and `node_modules`, `target`, `.venv`, `venv`, `dist`, `build`, `__pycache__` stay excluded either way. Binary, output-budget, and memory limits still apply. |

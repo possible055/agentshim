@@ -228,6 +228,46 @@ mod tests {
         assert!(renamed.join("a.txt").is_file());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn pinned_repository_parent_blocks_ancestor_replacement_until_released() {
+        use std::io::Read as _;
+
+        let fixture = tempfile::tempdir().expect("fixture");
+        let ancestor = fixture.path().join("ancestor");
+        let renamed = fixture.path().join("renamed");
+        fs::create_dir_all(ancestor.join("parent")).expect("parent directory");
+        fs::write(ancestor.join("parent/file.txt"), "original").expect("candidate");
+        let access = FileAccess::new(
+            Arc::new(RepositoryRoot::open(fixture.path()).expect("root")),
+            ReadScope::Normal,
+        );
+        let path = access
+            .resolve(Path::new("ancestor/parent/file.txt"))
+            .expect("candidate path");
+
+        let parent = access
+            .pin_repository_parent(&path)
+            .expect("directory access")
+            .expect("eligible repository parent");
+        let error = fs::rename(&ancestor, &renamed).expect_err("ancestor rename while pinned");
+        assert!(
+            matches!(error.raw_os_error(), Some(5 | 32)),
+            "unexpected ancestor rename error: {error}"
+        );
+        let mut opened = parent.open_leaf(&path).expect("open pinned candidate");
+        let mut text = String::new();
+        opened.read_to_string(&mut text).expect("candidate content");
+        assert_eq!(text, "original");
+        drop((opened, parent));
+
+        fs::rename(&ancestor, &renamed).expect("ancestor rename after release");
+        assert_eq!(
+            fs::read_to_string(renamed.join("parent/file.txt")).expect("renamed candidate"),
+            "original"
+        );
+    }
+
     #[test]
     fn same_parent_batch_rejects_mixed_parents() {
         let fixture = tempfile::tempdir().expect("create fixture");
