@@ -7,13 +7,10 @@ pub struct Candidate {
     pub path: Arc<ResolvedPath>,
 }
 
-#[cfg(test)]
 use super::request::{GrepError, GrepMemoryPolicy};
 
-#[cfg(test)]
 use crate::runtime::MemoryReservation;
 
-#[cfg(test)]
 pub struct CandidateCollection {
     candidates: Vec<Candidate>,
     memory_limit: usize,
@@ -22,40 +19,36 @@ pub struct CandidateCollection {
     pub estimated_retained_bytes: usize,
 }
 
-#[cfg(test)]
 impl CandidateCollection {
     pub fn new(memory_policy: GrepMemoryPolicy, memory: Option<MemoryReservation>) -> Self {
-        let candidates = Vec::with_capacity(1_024);
-        let estimated_retained_bytes = candidates
-            .capacity()
-            .saturating_mul(std::mem::size_of::<Candidate>());
         Self {
-            candidates,
+            candidates: Vec::new(),
             memory_limit: memory_policy.candidate_limit_bytes(),
             reservation_base_bytes: memory_policy.base_reservation_bytes(),
             memory,
-            estimated_retained_bytes,
+            estimated_retained_bytes: 0,
         }
     }
 
     pub fn admit(&mut self, candidate: Candidate) -> Result<(), GrepError> {
         let components = candidate.path.memory_components();
-        self.candidates
-            .try_reserve(1)
-            .map_err(|_| GrepError::CandidateMemory)?;
-        let path_retained = self
+        let capacity = self.candidates.capacity();
+        let next_capacity = if self.candidates.len() == capacity {
+            capacity.saturating_mul(2).max(16)
+        } else {
+            capacity
+        };
+        let retained = self
             .estimated_retained_bytes
+            .saturating_add(
+                (next_capacity - capacity).saturating_mul(std::mem::size_of::<Candidate>()),
+            )
             .saturating_add(components.key_capacity)
             .saturating_add(components.capability_key_capacity)
             .saturating_add(components.absolute_capacity)
             .saturating_add(components.sort_key_capacity)
             .saturating_add(components.slash_path_capacity)
             .saturating_add(std::mem::size_of::<ResolvedPath>());
-        let retained = path_retained.saturating_add(
-            self.candidates
-                .capacity()
-                .saturating_mul(std::mem::size_of::<Candidate>()),
-        );
         if retained > self.memory_limit {
             return Err(GrepError::CandidateMemory);
         }
@@ -64,9 +57,21 @@ impl CandidateCollection {
         }) {
             return Err(GrepError::MemoryBusy);
         }
+        self.candidates
+            .try_reserve_exact(next_capacity - self.candidates.len())
+            .map_err(|_| GrepError::CandidateMemory)?;
         self.estimated_retained_bytes = retained;
         self.candidates.push(candidate);
         Ok(())
+    }
+
+    pub fn in_display_order(&mut self) -> &[Candidate] {
+        self.candidates.sort_unstable_by(|left, right| {
+            crate::path::display_path(left.path.absolute())
+                .cmp(&crate::path::display_path(right.path.absolute()))
+                .then_with(|| left.path.sort_key().cmp(right.path.sort_key()))
+        });
+        &self.candidates
     }
 }
 

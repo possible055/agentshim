@@ -36,7 +36,6 @@ pub struct Page {
     pub seen_entries: usize,
     skips: SkipNotes,
     offset: usize,
-    retained_base_offset: usize,
     retain: usize,
     pub charged: usize,
     pub retaining: bool,
@@ -67,7 +66,6 @@ impl Page {
             seen_entries: 0,
             skips: SkipNotes::default(),
             offset,
-            retained_base_offset: 0,
             retain: if deterministic_top_k {
                 offset.saturating_add(limit).saturating_add(1)
             } else {
@@ -114,12 +112,6 @@ impl Page {
         } = outcome;
         debug_assert!(!retired, "retired outcomes must not reach the reducer");
         debug_assert!(retry.is_none(), "retry outcomes must not reach the reducer");
-        if self.order == ReductionOrder::DeterministicTopK
-            && self.seen_entries == 0
-            && self.lines.is_empty()
-        {
-            self.retained_base_offset = leading_skipped.min(self.offset);
-        }
         self.seen_entries = self.seen_entries.saturating_add(leading_skipped);
         if let Some(reason) = skip {
             if single_file {
@@ -210,8 +202,22 @@ impl Page {
         } else {
             self.seen_entries >= self.offset && self.lines.len() < self.retain && self.retaining
         };
+        self.seen_entries = self.seen_entries.saturating_add(1);
         if should_consider {
             let (line, detailed_fallback, sort_key) = build();
+            if self.uses_top_k()
+                && self.lines.len() >= self.retain
+                && self.lines.last().is_some_and(|largest| {
+                    compare_result_lines(
+                        sort_key.as_ref(),
+                        &line,
+                        largest.sort_key.as_ref(),
+                        &largest.text,
+                    ) != Ordering::Less
+                })
+            {
+                return;
+            }
             let fallback = detailed_fallback.unwrap_or_else(|| GENERIC_OMISSION.to_owned());
             if self.can_retain_best(&line, Some(&fallback), sort_key.as_ref()) {
                 self.retain_best(PageLine {
@@ -237,7 +243,10 @@ impl Page {
                 self.retaining = false;
             }
         }
-        self.seen_entries = self.seen_entries.saturating_add(1);
+    }
+
+    pub fn uses_top_k(&self) -> bool {
+        self.order == ReductionOrder::DeterministicTopK
     }
 
     fn page_full(&self) -> bool {
@@ -257,15 +266,6 @@ impl Page {
         fallback: Option<&str>,
         sort_key: Option<&ResultLineKey>,
     ) -> bool {
-        if self.order == ReductionOrder::DeterministicTopK
-            && self.lines.len() >= self.retain
-            && self.lines.last().is_some_and(|largest| {
-                compare_result_lines(sort_key, text, largest.sort_key.as_ref(), &largest.text)
-                    != Ordering::Less
-            })
-        {
-            return false;
-        }
         let charge = std::mem::size_of::<PageLine>()
             .saturating_add(text.len())
             .saturating_add(fallback.map_or(0, str::len))
@@ -384,11 +384,7 @@ pub fn render_with_budget(
     output_budget: &dyn crate::output::CallBudget,
 ) -> Result<ToolOutput, GrepError> {
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
-    let retained_offset = if page.order == ReductionOrder::DeterministicTopK {
-        page.offset.saturating_sub(page.retained_base_offset)
-    } else {
-        0
-    };
+    let retained_offset = if page.uses_top_k() { page.offset } else { 0 };
     let available = page.lines.len().saturating_sub(retained_offset).min(limit);
     let limits = OutputLimits::for_content_parts_within(
         page.lines

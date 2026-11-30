@@ -102,7 +102,6 @@ impl GrepMemoryPolicy {
         self.base_lane_bytes().saturating_add(self.page_bytes)
     }
 
-    #[cfg(test)]
     pub const fn candidate_limit_bytes(self) -> usize {
         self.request_bytes
             .saturating_sub(self.base_reservation_bytes())

@@ -27,7 +27,7 @@ use super::file_search::{
     OpenedCandidate, open_pinned_candidate, requires_path_identity, search_candidate_with_opened,
 };
 use super::{
-    candidates::{Candidate, candidate},
+    candidates::{Candidate, CandidateCollection, candidate},
     file_search::{
         FileOutcome, FileSearchContext, RetryReason, SearchPlan, build_searcher,
         search_file_with_searcher,
@@ -114,7 +114,28 @@ struct PipelineState {
     batch: Vec<Candidate>,
     candidate_count: usize,
     stopped: bool,
+    replay_in_order: bool,
     terminal_error: Option<GrepError>,
+}
+
+impl PipelineState {
+    fn new(page: Page) -> Self {
+        Self {
+            page,
+            pending: 0,
+            batch: Vec::new(),
+            candidate_count: 0,
+            stopped: false,
+            replay_in_order: false,
+            terminal_error: None,
+        }
+    }
+
+    fn request_ordered_replay(&mut self, context: &PipelineContext) {
+        self.replay_in_order = true;
+        self.stopped = true;
+        context.retirement.cancel();
+    }
 }
 
 #[derive(Clone)]
@@ -167,19 +188,12 @@ pub fn pipelined_search(
         memory: plan.memory,
         batch_size: search_batch_size(pool.extra_capacity(), plan.memory, plan.mode),
     };
-    let state = Arc::new(Mutex::new(PipelineState {
-        page: Page::new(
-            request,
-            TraversalSummary::default(),
-            plan.allow_early_stop,
-            !single_file && pool.extra_capacity() > 0,
-        ),
-        pending: 0,
-        batch: Vec::new(),
-        candidate_count: 0,
-        stopped: false,
-        terminal_error: None,
-    }));
+    let state = Arc::new(Mutex::new(PipelineState::new(Page::new(
+        request,
+        TraversalSummary::default(),
+        plan.allow_early_stop,
+        !single_file && pool.extra_capacity() > 0,
+    ))));
     profiler.set_workload(0, lanes);
 
     let outcome_bytes = plan
@@ -231,6 +245,19 @@ pub fn pipelined_search(
     if let Some(error) = state.terminal_error.take() {
         return Err(error);
     }
+    if state.replay_in_order {
+        drop(state);
+        return replay_ordered(
+            base,
+            glob,
+            types,
+            include_ignored,
+            literal_prefix,
+            request,
+            context,
+            request_memory,
+        );
+    }
     if state.stopped {
         context.retirement.cancel();
     } else {
@@ -240,6 +267,73 @@ pub fn pipelined_search(
     let reported_lanes = lanes.clamp(1, state.candidate_count.max(1));
     profiler.set_workload(state.candidate_count, reported_lanes);
     drop(request_memory);
+    Ok(state.page)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the ordered replay reuses the original traversal filters and resource lease"
+)]
+fn replay_ordered(
+    base: &ResolvedPath,
+    glob: Option<&CompiledGlobFilter>,
+    types: Option<&Types>,
+    include_ignored: bool,
+    literal_prefix: Option<&Path>,
+    request: &GrepRequest,
+    mut context: PipelineContext,
+    request_memory: Option<MemoryReservation>,
+) -> Result<Page, GrepError> {
+    let mut candidates = CandidateCollection::new(context.memory, request_memory);
+    let mut admission = Ok(());
+    let summary = walk(
+        &context.access,
+        base,
+        include_ignored,
+        &context.cancellation,
+        literal_prefix,
+        |entry| {
+            if !matches_candidate_entry(glob, types, entry) {
+                return TraversalControl::Continue;
+            }
+            admission = context
+                .access
+                .resolve_walked_entry(base, entry.key, entry.absolute)
+                .map_err(GrepError::from)
+                .and_then(candidate)
+                .and_then(|candidate| candidates.admit(candidate));
+            if admission.is_ok() {
+                TraversalControl::Continue
+            } else {
+                TraversalControl::Stop
+            }
+        },
+    )?;
+    admission?;
+
+    let mut state = PipelineState::new(Page::new(request, summary, false, false));
+    context.retirement = CancellationToken::new();
+    let candidates = candidates.in_display_order();
+    context.profiler.set_workload(candidates.len(), 1);
+    for candidate in candidates {
+        if context.plan.mode == GrepMode::Content {
+            (context.plan.skip, context.plan.probe) = state.page.exact_search_window();
+        }
+        let outcome = run_candidate(candidate, &context);
+        reduce_candidate(
+            &mut state,
+            outcome,
+            Some(candidate),
+            request,
+            false,
+            &context,
+        );
+        if let Some(error) = state.terminal_error.take() {
+            return Err(error);
+        }
+    }
+    state.page.mark_complete();
+    context.profiler.set_scan_complete();
     Ok(state.page)
 }
 
@@ -763,6 +857,10 @@ fn reduce_candidate(
         return;
     }
     if let Some(reason) = outcome.retry {
+        if reason == RetryReason::Capture && state.page.uses_top_k() {
+            state.request_ordered_replay(context);
+            return;
+        }
         let Some(candidate) = candidate.cloned().or_else(|| {
             outcome.path.as_ref().map(|path| Candidate {
                 path: Arc::clone(path),
@@ -777,9 +875,28 @@ fn reduce_candidate(
         };
         match run_isolated_retry(&candidate, context, &state.page, reason) {
             Ok(retried) => outcome = retried,
+            Err(GrepError::MemoryBusy) if state.pending != 0 => {
+                state.request_ordered_replay(context);
+                return;
+            }
+            Err(GrepError::MemoryBusy) => {}
             Err(error) => {
                 record_error(state, context, error);
                 return;
+            }
+        }
+        if let Some(reason) = outcome.retry {
+            match reason {
+                RetryReason::Capture if state.page.uses_top_k() => {
+                    state.request_ordered_replay(context);
+                    return;
+                }
+                RetryReason::Capture => {
+                    outcome = FileOutcome::skipped(outcome.path, SkipReason::CaptureBudget);
+                }
+                RetryReason::HeapLimit => {
+                    outcome = FileOutcome::skipped(outcome.path, SkipReason::LineExceedsSearchHeap);
+                }
             }
         }
     }
@@ -788,7 +905,11 @@ fn reduce_candidate(
         .page
         .reduce(outcome, request.mode.unwrap_or_default(), single_file)
     {
-        Ok(ReduceControl::Continue) => {}
+        Ok(ReduceControl::Continue) => {
+            if state.page.uses_top_k() && !state.page.retaining {
+                state.request_ordered_replay(context);
+            }
+        }
         Ok(ReduceControl::PageFull) => {
             state.stopped = true;
             context.retirement.cancel();
@@ -816,7 +937,9 @@ fn run_batch(mut candidates: Vec<Candidate>, context: &PipelineContext) -> Searc
             ),
             None => run_with_searcher(candidate, context, &mut searcher),
         };
-        let stop = result.is_err() || needs_retry(&result);
+        let stop = result
+            .as_ref()
+            .map_or(true, |outcome| outcome.retired || outcome.retry.is_some());
         results.push(result);
         if stop {
             break;
@@ -914,59 +1037,46 @@ fn run_isolated_retry(
 ) -> SearchResult {
     let mut retry_context = context.clone();
     retry_context.retirement = CancellationToken::new();
-    if retry_context.plan.mode == GrepMode::Content {
+    if retry_context.plan.mode == GrepMode::Content && !page.uses_top_k() {
         let (skip, probe) = page.exact_search_window();
         retry_context.plan.skip = skip;
         retry_context.plan.probe = probe;
     }
-    let large_heap = retry_context.memory.large_search_heap_ceiling();
-    let extra_memory = if reason == RetryReason::HeapLimit {
-        let additional = large_heap.saturating_sub(retry_context.memory.base_search_heap_bytes);
-        if additional == 0 {
-            retry_context
-                .profiler
-                .record_retry(false, large_heap, false);
-            return Ok(FileOutcome::skipped(
-                Some(Arc::clone(&candidate.path)),
-                SkipReason::LineExceedsSearchHeap,
-            ));
-        }
-        let Some(memory) = retry_context.resources.try_reserve_memory(additional) else {
-            retry_context
-                .profiler
-                .record_retry(false, large_heap, false);
-            return Ok(FileOutcome::skipped(
-                Some(Arc::clone(&candidate.path)),
-                SkipReason::LineExceedsSearchHeap,
-            ));
+    if reason == RetryReason::Capture {
+        let outcome = run_candidate(candidate, &retry_context)?;
+        retry_context.profiler.record_retry(
+            true,
+            retry_context.memory.capture_bytes,
+            outcome.retry.is_none() && outcome.skip.is_none(),
+        );
+        return Ok(outcome);
+    }
+
+    let ceiling = context.memory.large_search_heap_ceiling();
+    let base = context.memory.base_search_heap_bytes;
+    let mut heap = base;
+    while heap < ceiling {
+        heap = heap.saturating_mul(2).max(1).min(ceiling);
+        let Some(memory) = context.resources.try_reserve_memory(heap - base) else {
+            context.profiler.record_retry(false, heap, false);
+            return Err(GrepError::MemoryBusy);
         };
-        retry_context.plan.memory.base_search_heap_bytes = large_heap;
-        Some(memory)
-    } else {
-        None
-    };
-    let outcome = run_candidate(candidate, &retry_context)?;
-    drop(extra_memory);
-    let success = outcome.retry.is_none() && outcome.skip.is_none();
-    retry_context.profiler.record_retry(
-        reason == RetryReason::Capture,
-        if reason == RetryReason::Capture {
-            retry_context.memory.capture_bytes
-        } else {
-            large_heap
-        },
-        success,
-    );
-    Ok(match outcome.retry {
-        Some(RetryReason::Capture) => {
-            FileOutcome::skipped(Some(Arc::clone(&candidate.path)), SkipReason::CaptureBudget)
+        retry_context.plan.memory.base_search_heap_bytes = heap;
+        let outcome = run_candidate(candidate, &retry_context)?;
+        drop(memory);
+        context.profiler.record_retry(
+            false,
+            heap,
+            outcome.retry.is_none() && outcome.skip.is_none(),
+        );
+        if outcome.retry != Some(RetryReason::HeapLimit) {
+            return Ok(outcome);
         }
-        Some(RetryReason::HeapLimit) => FileOutcome::skipped(
-            Some(Arc::clone(&candidate.path)),
-            SkipReason::LineExceedsSearchHeap,
-        ),
-        None => outcome,
-    })
+    }
+    Ok(FileOutcome::retry(
+        Some(Arc::clone(&candidate.path)),
+        RetryReason::HeapLimit,
+    ))
 }
 
 fn record_error(state: &mut PipelineState, context: &PipelineContext, error: GrepError) {

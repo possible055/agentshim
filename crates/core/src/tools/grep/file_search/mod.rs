@@ -489,6 +489,7 @@ enum SinkMode {
 
 struct ContentState {
     probe: usize,
+    capture_limit: usize,
     allow_early_stop: bool,
     records: Vec<Record>,
     entries: usize,
@@ -539,6 +540,7 @@ impl<'a> PlanSink<'a> {
         cancellation: &'a CancellationToken,
         retirement: &'a CancellationToken,
     ) -> Self {
+        let capture_limit = plan.probe.saturating_sub(plan.skip);
         let mode = match plan.mode {
             GrepMode::Files => SinkMode::Files {
                 allow_early_stop: plan.allow_early_stop,
@@ -546,8 +548,9 @@ impl<'a> PlanSink<'a> {
             GrepMode::Count => SinkMode::Count { occurrences: 0 },
             GrepMode::Content => SinkMode::Content(ContentState {
                 probe: plan.probe,
+                capture_limit,
                 allow_early_stop: plan.allow_early_stop,
-                records: Vec::with_capacity(plan.probe.min(1_024)),
+                records: Vec::with_capacity(capture_limit.min(1_024)),
                 entries: 0,
                 occurrences: 0,
                 charged: 0,
@@ -633,7 +636,7 @@ impl ContentState {
             self.leading_skipped = self.leading_skipped.saturating_add(1);
             return Ok(true);
         }
-        if self.records.len() >= self.probe {
+        if self.records.len() >= self.capture_limit {
             return Ok(!self.allow_early_stop || self.entries < self.probe);
         }
         let text = std::str::from_utf8(trim_line(bytes)).map_err(|_| SearchError::Undecodable)?;

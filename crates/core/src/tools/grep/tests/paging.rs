@@ -320,6 +320,97 @@ fn deep_offset_capture_overflow_retries_the_exact_window() {
 }
 
 #[test]
+fn dense_directory_pages_follow_path_order_when_capture_overflows() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    fs::create_dir(fixture.path().join("a")).expect("nested directory");
+    let wide = format!("needle {}\n", "x".repeat(64 * 1024));
+    fs::write(fixture.path().join("a.rs"), wide.repeat(150)).expect("wide matches");
+    fs::write(fixture.path().join("a/short.rs"), "needle\n".repeat(150)).expect("short matches");
+    let root = root_at(fixture.path());
+    let mut query = request("needle");
+    query.offset = Some(150);
+    query.limit = Some(3);
+    let cancellation = CancellationToken::new();
+    let config = RuntimeConfig::for_tests(4);
+    let resources = RuntimeResources::new(config);
+    let pool = resources.file_work_pool();
+    let _busy_workers = pool.try_credits(pool.extra_capacity());
+
+    let output = execute_with_reserved_resources(&root, &query, &resources, &cancellation);
+    let path = crate::path::display_path(&root.root().path().join("a/short.rs"));
+    let expected = (1..=3)
+        .map(|line| format!("{path}:{line}:needle"))
+        .collect::<Vec<_>>();
+    assert_eq!(result_lines(&output), expected);
+    assert!(output.contains("next_offset=153"), "{output}");
+}
+
+#[test]
+fn deep_directory_page_advances_beyond_parallel_retention_capacity() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        fs::write(fixture.path().join(name), "needle\n".repeat(3_000)).expect("matches");
+    }
+    let root = root_at(fixture.path());
+    let mut query = request("needle");
+    query.offset = Some(7_000);
+    query.limit = Some(3);
+    let output = execute(&root, &query, 4, &CancellationToken::new()).expect("directory page");
+    let path = crate::path::display_path(&root.root().path().join("c.rs"));
+    let expected = (1_001..=1_003)
+        .map(|line| format!("{path}:{line}:needle"))
+        .collect::<Vec<_>>();
+    assert_eq!(result_lines(&output), expected);
+    assert!(output.contains("next_offset=7003"), "{output}");
+}
+
+#[test]
+fn long_line_retry_succeeds_with_memory_reserved_by_another_batch() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let line = format!("needle {}\n", "x".repeat(9 * 1024 * 1024));
+    fs::write(fixture.path().join("long.rs"), line).expect("long line");
+    let root = root_at(fixture.path());
+    let mut query = request("needle");
+    query.path = Some("long.rs".to_owned());
+    query.limit = Some(1);
+    let mut config = RuntimeConfig::for_tests(4);
+    config.grep_memory_bytes = 320 * 1024 * 1024;
+    config.memory_bytes = config.grep_memory_bytes;
+    let policy = GrepMemoryPolicy::new(config.grep_memory_bytes);
+    let resources = RuntimeResources::new(config);
+    let _competing_batch = resources
+        .try_reserve_memory(policy.speculative_batch_bytes(GrepMode::Content, 8))
+        .expect("competing batch reservation");
+
+    let output =
+        execute_with_reserved_resources(&root, &query, &resources, &CancellationToken::new());
+    assert!(output.contains("long.rs:1:[line text omitted"), "{output}");
+}
+
+fn execute_with_reserved_resources(
+    root: &Arc<FileAccess>,
+    query: &GrepRequest,
+    resources: &RuntimeResources,
+    cancellation: &CancellationToken,
+) -> String {
+    let _worker = resources.try_acquire_worker().expect("base worker");
+    let _file = resources.try_acquire_open_file().expect("base open file");
+    let base = GrepMemoryPolicy::new(resources.config().grep_memory_bytes).base_reservation_bytes();
+    let permit = resources.try_reserve_memory(base).expect("base memory");
+    let memory = MemoryReservation::from_initial(resources, permit, base);
+    crate::tools::grep::execute_output_with_budget(
+        root,
+        query,
+        resources,
+        cancellation,
+        memory,
+        &crate::output::TestCallBudget::default(),
+    )
+    .expect("grep")
+    .text
+}
+
+#[test]
 fn nine_mib_line_uses_isolated_heap_retry_and_bounded_capture() {
     let fixture = tempfile::tempdir().expect("fixture");
     let mut line = String::from("needle ");
