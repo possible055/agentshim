@@ -535,17 +535,20 @@ impl Engine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if let Some(state) = dropped {
-            let cleanup_error = if settled && state.capture_cleanup_session_end {
-                let session = state.capture_root.join(&state.session_key);
-                std::fs::remove_dir_all(session)
-                    .err()
-                    .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
-            } else {
-                None
-            };
-            spawn_blocking(move || drop(state))
-                .await
-                .map_err(|error| Error::new(napi::Status::GenericFailure, error.to_string()))?;
+            let cleanup_error = spawn_blocking(move || {
+                let error = if settled && state.capture_cleanup_session_end {
+                    let session = state.capture_root.join(&state.session_key);
+                    std::fs::remove_dir_all(session)
+                        .err()
+                        .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+                } else {
+                    None
+                };
+                drop(state);
+                error
+            })
+            .await
+            .map_err(|error| Error::new(napi::Status::GenericFailure, error.to_string()))?;
             if let Some(error) = cleanup_error {
                 return Err(Error::new(
                     napi::Status::GenericFailure,

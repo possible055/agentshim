@@ -60,6 +60,21 @@ impl PreparedBash {
     pub fn argv(&self) -> Vec<String> {
         prepared_argv(&self.inner.resolved, &self.inner.args)
     }
+
+    pub fn add_environment_overrides(
+        &mut self,
+        entries: Vec<(String, String)>,
+    ) -> Result<(), ProcessError> {
+        run_program::validate_base_environment(&entries)?;
+        for (key, value) in &entries {
+            self.memory_charge = self
+                .memory_charge
+                .saturating_add(key.len())
+                .saturating_add(value.len());
+        }
+        self.inner.environment.overrides.extend(entries);
+        Ok(())
+    }
 }
 
 fn prepared_argv(resolved: &ResolvedProgram, args: &[String]) -> Vec<String> {

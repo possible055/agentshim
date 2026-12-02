@@ -28,11 +28,20 @@ function packageFilename(name, version) {
 }
 
 function tar(archive, operation, members = []) {
-  const result = spawnSync('tar', [operation, basename(archive), ...members], {
+  let executable = '/usr/bin/tar'
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot
+    invariant(systemRoot !== undefined && /^[a-z]:[\\/]/i.test(systemRoot), 'SystemRoot must be an absolute Windows path to locate system tar')
+    executable = join(systemRoot, 'System32', 'tar.exe')
+  }
+  const result = spawnSync(executable, [operation, basename(archive), ...members], {
     cwd: dirname(archive),
     encoding: 'utf8',
+    env: { ...process.env, PATH: dirname(executable) },
   })
-  if (result.error !== undefined) throw result.error
+  if (result.error !== undefined) {
+    throw new Error(`Could not run ${executable} to read ${archive}`, { cause: result.error })
+  }
   if (result.status !== 0) {
     throw new Error(`tar ${operation} ${archive} ${members.join(' ')} failed: ${result.stderr || result.stdout}`)
   }

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { materializeContent } from '../src/content.ts'
 
@@ -28,27 +32,6 @@ function routedAgent() {
   }
 }
 
-function stubAttachments(overrides: Record<string, unknown> = {}) {
-  return {
-    imageLimits: {
-      maxImageBytes: 1024 * 1024,
-      maxImagesPerMessage: 4,
-      maxMessageImageBytes: 2 * 1024 * 1024,
-      maxImagePixels: 4 * 1000 * 1000,
-      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
-    },
-    validateImage: vi.fn(async () => {}),
-    saveImage: vi.fn(async () => ({
-      attachmentId: 'att-1',
-      mediaType: 'image/png',
-      bytes: 70,
-      width: 1,
-      height: 1,
-    })),
-    ...overrides,
-  }
-}
-
 function stubLlm(modalities: readonly string[]) {
   return { resolveModelInfo: vi.fn(async () => ({ inputModalities: modalities })) }
 }
@@ -69,7 +52,7 @@ describe('materializeContent', () => {
   })
 
   it('refuses images when the model route cannot be resolved', async () => {
-    const error = await materializeContent(stubContext({ attachments: stubAttachments() }), stubExec(), [
+    const error = await materializeContent(stubContext({ attachments: {} }), stubExec(), [
       { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
     ]).then(() => { throw new Error('expected rejection') }, reason => reason)
     expect(error).toMatchObject({ code: 'AGENTSHIM_IMAGE_ROUTE_UNRESOLVED' })
@@ -77,7 +60,7 @@ describe('materializeContent', () => {
 
   it('refuses images on a text-only model route', async () => {
     const exec = stubExec({ agent: routedAgent() })
-    const error = await materializeContent(stubContext({ attachments: stubAttachments(), llm: stubLlm(['text']) }), exec, [
+    const error = await materializeContent(stubContext({ attachments: {}, llm: stubLlm(['text']) }), exec, [
       { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
     ]).then(() => { throw new Error('expected rejection') }, reason => reason)
     expect(error).toMatchObject({ code: 'AGENTSHIM_IMAGE_ROUTE_UNSUPPORTED' })
@@ -88,7 +71,7 @@ describe('materializeContent', () => {
       { attachmentId: 'att-1', mediaType: 'image/png', bytes: 70, width: 1, height: 1 },
       { attachmentId: 'att-2', mediaType: 'image/png', bytes: 70, width: 1, height: 1 },
     ])
-    const attachments = stubAttachments({ saveImages })
+    const attachments = { saveImages }
     const deferContext = vi.fn()
     const exec = stubExec({ agent: routedAgent(), parent: Symbol('code-mode') as never, deferContext })
     const blocks = await materializeContent(stubContext({ attachments, llm: stubLlm(['text', 'image']) }), exec, [
@@ -114,7 +97,7 @@ describe('materializeContent', () => {
         originalDimensions: { width: 4000, height: 4000 },
       },
     ])
-    const attachments = stubAttachments({ saveImages })
+    const attachments = { saveImages }
     const exec = stubExec({ agent: routedAgent() })
     const blocks = await materializeContent(stubContext({ attachments, llm: stubLlm(['image']) }), exec, [
       { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
@@ -129,32 +112,35 @@ describe('materializeContent', () => {
     })
   })
 
-  it('rejects invalid base64 and unsupported media types', async () => {
-    const services = { attachments: stubAttachments(), llm: stubLlm(['image']) }
+  it('maps DSH attachment admission failures to AgentShim errors', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'agentshim-image-admission-'))
+    const ctx = new Context()
+    const store = ctx.plugin(LocalAttachmentStore, {
+      dshHome: root, maxImagesPerMessage: 2, maxImageBytes: 80, maxMessageImageBytes: 130,
+    })
     const exec = stubExec({ agent: routedAgent() })
-    await expect(materializeContent(stubContext(services), exec, [
-      { type: 'image', data: 'not*base64!', mimeType: 'image/png' },
-    ])).rejects.toMatchObject({ code: 'AGENTSHIM_INVALID_IMAGE_DATA' })
-    await expect(materializeContent(stubContext(services), exec, [
-      { type: 'image', data: PNG_1X1, mimeType: 'image/bmp' },
-    ])).rejects.toMatchObject({ code: 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED' })
-  })
-
-  it('enforces the per-image, aggregate, and count limits', async () => {
-    const exec = stubExec({ agent: routedAgent() })
-    const small = stubAttachments({ imageLimits: { ...stubAttachments().imageLimits, maxImageBytes: 8 } })
-    await expect(materializeContent(stubContext({ attachments: small, llm: stubLlm(['image']) }), exec, [
-      { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
-    ])).rejects.toMatchObject({ code: 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED' })
-    const tightAggregate = stubAttachments({ imageLimits: { ...stubAttachments().imageLimits, maxMessageImageBytes: 8 } })
-    await expect(materializeContent(stubContext({ attachments: tightAggregate, llm: stubLlm(['image']) }), exec, [
-      { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
-      { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
-    ])).rejects.toMatchObject({ code: 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED' })
-    const oneOnly = stubAttachments({ imageLimits: { ...stubAttachments().imageLimits, maxImagesPerMessage: 1 } })
-    await expect(materializeContent(stubContext({ attachments: oneOnly, llm: stubLlm(['image']) }), exec, [
-      { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
-      { type: 'image', data: PNG_1X1, mimeType: 'image/png' },
-    ])).rejects.toMatchObject({ code: 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED' })
+    const png = { type: 'image', data: PNG_1X1, mimeType: 'image/png' } as const
+    try {
+      await store
+      const services = stubContext({ attachments: ctx.attachments, llm: stubLlm(['image']) })
+      for (const data of ['not*base64!', 'AB==']) {
+        await expect(materializeContent(services, exec, [{ ...png, data }]))
+          .rejects.toMatchObject({ code: 'AGENTSHIM_INVALID_IMAGE_DATA' })
+      }
+      for (const images of [
+        [{ ...png, mimeType: 'image/bmp' }],
+        [{ ...png, data: 'AAAA'.repeat(28) }],
+        [png, png],
+        [png, png, png],
+      ]) {
+        await expect(materializeContent(services, exec, images)).rejects.toMatchObject({
+          code: 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED',
+          message: expect.stringContaining('pdf_mode: "text"'),
+        })
+      }
+    } finally {
+      await store.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

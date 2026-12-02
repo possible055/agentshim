@@ -17,7 +17,7 @@
 - 開發與 CI 使用 DSH `0.2.2-rc.5` 和 Node.js `26.13.0`。搭配此 DSH 版本時，共同支援的 Node.js 範圍是 `^24.22.1 || >=26.12.1`。標準 `web` 和 `headless` profile 已提供工具執行器。自訂組裝需掛載官方原生或 PTC 工具執行器。
 - 后台 Bash 命令需要 `ctx.jobs` 及任务控制器支持。
 
-不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `5` 均会拒绝插件激活。
+不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `6` 均会拒绝插件激活。
 
 ## 安装
 
@@ -64,6 +64,8 @@ dsh --profile headless --dump-config
 `read`、`grep`、`glob` 的 home-prefix `path` 依已安裝的 DSH 本機檔案系統 provider 解析，包含其支援的 Windows `~\`。普通路徑與 glob pattern 維持原生語義；展開不會擴大 `readScope` 或 artifact 權限。
 
 ## 进程与后台行为
+
+启用 DSH 的 `shellEnv` 服务时，每次 Bash 调用都会从该服务获取 `DSH_SESSION_ID` 等托管环境变量。
 
 DSH `working_directory` 的目錄變更只影響後續呼叫，不改變執行中的工作。先前目錄的引擎會保留到 agent 結束，讓背景工作及產物仍可存取。沙箱權限仍由 DSH 策略錨定原始專案；換目錄不會擴大權限。
 

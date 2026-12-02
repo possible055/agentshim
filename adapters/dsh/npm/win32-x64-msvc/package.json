@@ -1,7 +1,7 @@
 {
   "name": "dsh-agentshim-win32-x64-msvc",
   "version": "0.1.7",
-  "agentshimNativeApi": 5,
+  "agentshimNativeApi": 6,
   "license": "MIT",
   "main": "agentshim_napi.node",
   "files": [

@@ -137,16 +137,20 @@ def _target_configs(args: argparse.Namespace) -> dict[str, dict[str, Any]]:
 
 
 def _prepare_compare_corpus(scales: list[str]) -> dict[str, Path]:
-    from evals.datasets.codebase.generator import generate_codebase
+    from evals.datasets.codebase.generator import generate_codebase, has_complete_codebase
 
     corpus_base = PROJECT_ROOT / "evals" / "datasets" / "codebase"
     corpus_paths: dict[str, Path] = {}
     for scale in scales:
         corpus_dir = corpus_base / f"codebase_{scale}"
-        expected_path = corpus_dir / "expected.json"
-        if not corpus_dir.exists() or not expected_path.is_file():
-            print(f"Generating synthetic {scale} corpus at {corpus_dir}...", file=sys.stderr)
-            generate_codebase(corpus_dir, SCALE_COUNTS[scale])
+        try:
+            if not has_complete_codebase(corpus_dir, SCALE_COUNTS[scale]):
+                print(f"Generating synthetic {scale} corpus at {corpus_dir}...", file=sys.stderr)
+                generate_codebase(corpus_dir, SCALE_COUNTS[scale])
+        except OSError as error:
+            raise SystemExit(
+                f"Cannot prepare synthetic {scale} corpus at {corpus_dir}: {error}"
+            ) from error
         corpus_paths[scale] = corpus_dir
     return corpus_paths
 

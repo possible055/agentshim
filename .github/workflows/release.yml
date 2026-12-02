@@ -10,9 +10,7 @@ on:
         required: true
         type: string
 
-permissions:
-  actions: read
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
@@ -26,6 +24,9 @@ jobs:
     name: Preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
     outputs:
       commit_sha: ${{ steps.release.outputs.commit_sha }}
       version: ${{ steps.release.outputs.version }}
@@ -278,6 +279,8 @@ jobs:
             format: zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -471,20 +474,25 @@ jobs:
       - name: Load and verify native addon (Unix)
         if: matrix.platform != 'windows'
         shell: bash
+        env:
+          NATIVE_API: ${{ needs.preflight.outputs.native_api }}
         run: |
           set -euo pipefail
           node -e '
             const addon = require("./adapters/dsh/npm/${{ matrix.npm_platform }}/agentshim_napi.node");
             const api = addon.apiVersion();
-            if (api !== 5) { throw new Error("apiVersion " + api + " !== 5"); }
+            const expectedApi = Number(process.env.NATIVE_API);
+            if (api !== expectedApi) { throw new Error("apiVersion " + api + " !== " + expectedApi); }
             if (typeof addon.NativeHostRuntime !== "function") { throw new Error("NativeHostRuntime export is missing"); }
             console.log("addon apiVersion=" + api);
           '
       - name: Load and verify native addon (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
+        env:
+          NATIVE_API: ${{ needs.preflight.outputs.native_api }}
         run: |
-          node -e "const addon = require('./adapters/dsh/npm/${{ matrix.npm_platform }}/agentshim_napi.node'); const api = addon.apiVersion(); if (api !== 5) { throw new Error('apiVersion ' + api + ' !== 5'); } if (typeof addon.NativeHostRuntime !== 'function') { throw new Error('NativeHostRuntime export is missing'); } console.log('addon apiVersion=' + api);"
+          node -e "const addon = require('./adapters/dsh/npm/${{ matrix.npm_platform }}/agentshim_napi.node'); const api = addon.apiVersion(); const expectedApi = Number(process.env.NATIVE_API); if (api !== expectedApi) { throw new Error('apiVersion ' + api + ' !== ' + expectedApi); } if (typeof addon.NativeHostRuntime !== 'function') { throw new Error('NativeHostRuntime export is missing'); } console.log('addon apiVersion=' + api);"
       - name: Record npm platform package provenance
         run: >-
           node adapters/dsh/scripts/release-packages.mjs record
@@ -520,6 +528,8 @@ jobs:
     needs: [preflight, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -746,7 +756,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

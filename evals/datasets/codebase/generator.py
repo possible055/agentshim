@@ -1,8 +1,11 @@
 import argparse
 import json
 import random
+import re
 import shutil
+import stat
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any
 
 EXTENSIONS = [".rs", ".py", ".ts", ".js", ".json", ".md", ".toml", ".txt"]
@@ -19,6 +22,19 @@ DENSE_FILE_TARGET = 20
 DENSE_HITS_PER_FILE = 4
 EXPECTED_FILENAME = "expected.json"
 PREFIX_STEM_PREFIX = "file_00000"
+ABSENT_TOKEN = "AGENTSHIM_ABSENT_TOKEN_404"
+GITIGNORE = "target/\nnode_modules/\n*.tmp\n.cache/\n"
+IGNORED_FILE_HEADER = "// Should be ignored by traversal\n"
+FIXED_FILE_HEADERS = {
+    ".gitignore": GITIGNORE,
+    "target/debug/ignored_file.rs": IGNORED_FILE_HEADER,
+    "read-target.txt": "read-sentinel-00000 ",
+    "large-budget-target.txt": "budget-sentinel-00000 ",
+}
+MODULE_DIRECTORY = re.compile(r"mod_(?:[1-9]|1[0-9]|20)")
+SOURCE_FILENAME = re.compile(
+    r"file_([0-9]{6,})(?:" + "|".join(map(re.escape, [".bench.txt", *EXTENSIONS])) + ")"
+)
 
 
 def header_marker(index: int, total_files: int) -> str:
@@ -59,19 +75,161 @@ def _is_prefix_complete_name(filename: str) -> bool:
     return Path(filename).name.startswith(PREFIX_STEM_PREFIX)
 
 
-def generate_codebase(target_dir: Path, file_count: int, seed: int = 42) -> Path:
-    rng = random.Random(seed)
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
+def _nonempty_output(target_dir: Path) -> bool:
+    if target_dir.is_symlink() or target_dir.is_junction() or target_dir.is_mount():
+        raise FileExistsError(f"Unsafe dataset directory: {target_dir}. Choose another directory.")
+    if not target_dir.exists():
+        return False
+    if not target_dir.is_dir():
+        raise FileExistsError(f"Dataset path is not a directory: {target_dir}")
+    return next(target_dir.iterdir(), None) is not None
 
-    (target_dir / ".gitignore").write_text(
-        "target/\nnode_modules/\n*.tmp\n.cache/\n", encoding="utf-8"
+
+def _generated_file_count(corpus_dir: Path) -> int:
+    expected_path = corpus_dir / EXPECTED_FILENAME
+    error_message = (
+        f"Missing or invalid dataset metadata at {expected_path}. Choose a new or empty directory."
     )
+    if expected_path.is_symlink() or not expected_path.is_file():
+        raise FileExistsError(error_message)
+    try:
+        expected = load_expected(corpus_dir)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise FileExistsError(error_message) from error
+    count = expected.get("file_count")
+    if (
+        type(count) is not int
+        or count < 0
+        or expected.get("version") != 1
+        or expected.get("regular_file_count") != count + 4
+        or expected.get("absent_token") != ABSENT_TOKEN
+    ):
+        raise FileExistsError(error_message)
+    return count
+
+
+def _is_module_path(relative: Path) -> bool:
+    return len(relative.parts) <= 4 and all(
+        MODULE_DIRECTORY.fullmatch(part) for part in relative.parts
+    )
+
+
+def _check_tree(
+    corpus_dir: Path, directory: Path, count: int, indices: set[int], *, verify_headers: bool
+) -> None:
+    for entry in directory.iterdir():
+        relative = entry.relative_to(corpus_dir)
+        relative_name = relative.as_posix()
+        error = FileExistsError(f"Unexpected dataset entry: {relative}. Choose another directory.")
+        mode = entry.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            if entry.is_junction() or entry.is_mount():
+                raise error
+            if relative_name not in {"target", "target/debug"} and not _is_module_path(relative):
+                raise error
+            _check_tree(corpus_dir, entry, count, indices, verify_headers=verify_headers)
+            continue
+        if not stat.S_ISREG(mode):
+            raise error
+        if relative_name == EXPECTED_FILENAME:
+            continue
+        header = FIXED_FILE_HEADERS.get(relative_name)
+        if header is None:
+            match = SOURCE_FILENAME.fullmatch(entry.name)
+            if not _is_module_path(relative.parent) or match is None:
+                raise error
+            index = int(match[1])
+            if index >= count or index in indices:
+                raise error
+            indices.add(index)
+            header = header_marker(index, count) + "\n"
+        if verify_headers:
+            with entry.open(encoding="utf-8", errors="replace") as stream:
+                if stream.read(len(header)) != header:
+                    raise error
+
+
+def has_complete_codebase(corpus_dir: Path, file_count: int) -> bool:
+    if not _nonempty_output(corpus_dir):
+        return False
+    count = _generated_file_count(corpus_dir)
+    indices: set[int] = set()
+    _check_tree(corpus_dir, corpus_dir, count, indices, verify_headers=False)
+    if (
+        count != file_count
+        or len(indices) != count
+        or any(not (corpus_dir / path).is_file() for path in FIXED_FILE_HEADERS)
+    ):
+        raise FileExistsError(
+            f"Incomplete or mismatched dataset at {corpus_dir}. "
+            "Rebuild it explicitly with --rebuild."
+        )
+    return True
+
+
+def _replace_codebase(staged: Path, target_dir: Path) -> None:
+    backup_dir = Path(mkdtemp(prefix=".codebase-previous-", dir=target_dir.parent))
+    previous = backup_dir / "dataset"
+    try:
+        target_dir.rename(previous)
+    except OSError:
+        backup_dir.rmdir()
+        raise
+
+    try:
+        if not _nonempty_output(previous):
+            raise FileExistsError(f"Dataset directory changed before rebuild: {target_dir}")
+        count = _generated_file_count(previous)
+        _check_tree(previous, previous, count, set(), verify_headers=True)
+        staged.rename(target_dir)
+    except BaseException:
+        try:
+            previous.rename(target_dir)
+        except OSError as error:
+            raise OSError(
+                f"Could not restore {target_dir}. Previous output is at {previous}."
+            ) from error
+        backup_dir.rmdir()
+        raise
+
+    shutil.rmtree(backup_dir)
+
+
+def generate_codebase(
+    target_dir: Path, file_count: int, seed: int = 42, *, rebuild: bool = False
+) -> Path:
+    replace_existing = _nonempty_output(target_dir)
+    if replace_existing:
+        if not rebuild:
+            raise FileExistsError(
+                f"Dataset directory already contains files: {target_dir}. "
+                "Choose a new or empty directory, or use --rebuild for a generated dataset."
+            )
+        _generated_file_count(target_dir)
+
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".codebase-building-", dir=target_dir.parent) as staging:
+        staged = Path(staging) / "dataset"
+        staged.mkdir()
+        _write_codebase(staged, file_count, seed)
+        if replace_existing:
+            _replace_codebase(staged, target_dir)
+        else:
+            try:
+                target_dir.rmdir()
+            except FileNotFoundError:
+                pass
+            staged.rename(target_dir)
+    return target_dir
+
+
+def _write_codebase(target_dir: Path, file_count: int, seed: int) -> None:
+    rng = random.Random(seed)
+    (target_dir / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
 
     ignored_target = target_dir / "target" / "debug"
     ignored_target.mkdir(parents=True, exist_ok=True)
-    (ignored_target / "ignored_file.rs").write_bytes(b"// Should be ignored by traversal\n")
+    (ignored_target / "ignored_file.rs").write_bytes(IGNORED_FILE_HEADER.encode("utf-8"))
 
     dir_count = max(1, file_count // 20)
     directories = [target_dir]
@@ -160,14 +318,13 @@ def generate_codebase(target_dir: Path, file_count: int, seed: int = 42) -> Path
         "sparse_file_count": sparse_file_count,
         "dense_file_count": dense_file_count,
         "dense_hit_count": dense_hit_count,
-        "absent_token": "AGENTSHIM_ABSENT_TOKEN_404",
+        "absent_token": ABSENT_TOKEN,
         "prefix_files": prefix_files,
         "suffix_bench_files": suffix_bench_files,
     }
     (target_dir / EXPECTED_FILENAME).write_text(
         json.dumps(expected, indent=2) + "\n", encoding="utf-8"
     )
-    return target_dir
 
 
 def load_expected(corpus_dir: Path) -> dict[str, Any]:
@@ -194,6 +351,9 @@ def main() -> None:
         help="Destination directory for generated codebase",
     )
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
+    parser.add_argument(
+        "--rebuild", action="store_true", help="Replace an existing generated codebase"
+    )
     args = parser.parse_args()
 
     scale_counts = {"1k": 1000, "10k": 10000, "100k": 100000}
@@ -203,7 +363,10 @@ def main() -> None:
     out_dir = Path(args.out) if args.out else base_dir / f"codebase_{args.scale}"
 
     print(f"Generating synthetic codebase ({args.scale} = {count} files) at {out_dir}...")
-    generate_codebase(out_dir, count, seed=args.seed)
+    try:
+        generate_codebase(out_dir, count, seed=args.seed, rebuild=args.rebuild)
+    except OSError as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
     print("Done.")
 
 

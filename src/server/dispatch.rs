@@ -11,11 +11,13 @@ use rmcp::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use agentshim_core::AuxiliaryError;
+
 use crate::tools::{
     bash::{
         BashRequest, BashToolRequest,
-        detached::{DetachedAdmission, StopCause, StopStart},
-        status::BashStatusRequest,
+        detached::{DetachedAdmission, DetachedTrees, StopCause, StopStart},
+        status::{BashStatusRequest, JobSnapshot, JobState},
     },
     exec::ProcessError,
     run_program::ProcessRequest,
@@ -45,6 +47,21 @@ fn requests_bash_terminate(arguments: Option<&JsonObject>) -> bool {
         .and_then(|arguments| arguments.get("action"))
         .and_then(Value::as_str)
         == Some("terminate")
+}
+
+fn read_bash_status_snapshot(
+    detached: &DetachedTrees,
+    request: &BashStatusRequest,
+) -> Result<JobSnapshot, ProcessError> {
+    if let Some(cursor) = request.cursor {
+        detached.status_cursor(
+            &request.job_id,
+            cursor,
+            request.max_bytes.unwrap_or(request.tail_bytes),
+        )
+    } else {
+        detached.status(&request.job_id, request.tail_bytes)
+    }
 }
 
 impl AgentShim {
@@ -383,67 +400,74 @@ impl AgentShim {
             return classified_tool_error(output_budget, "validation", error.to_string());
         }
         let memory_charge = request.memory_charge();
-        let detached = self.detached.clone();
-        let execute_budget = output_budget.clone();
+        let wait = Duration::from_millis(request.wait_ms);
+        let mut may_wait = !wait.is_zero();
+        let shutdown = self.resources.shutdown_token();
         let started = Instant::now();
-        let result = self
-            .tool_engine
-            .auxiliary_read_only(
-                memory_charge,
-                request_cancellation.clone(),
-                move |cancellation| {
-                    let read_snapshot = || {
-                        if let Some(cursor) = request.cursor {
-                            detached.status_cursor(
-                                &request.job_id,
-                                cursor,
-                                request.max_bytes.unwrap_or(request.tail_bytes),
+        let result = loop {
+            let detached = self.detached.clone();
+            let execute_budget = output_budget.clone();
+            let request = request.clone();
+            let read = self
+                .tool_engine
+                .auxiliary_read_only(
+                    memory_charge,
+                    request_cancellation.clone(),
+                    move |cancellation| {
+                        let snapshot = read_bash_status_snapshot(&detached, &request)?;
+                        if may_wait
+                            && snapshot.log.bytes.is_empty()
+                            && matches!(
+                                snapshot.state,
+                                JobState::Running
+                                    | JobState::StatusUnknown
+                                    | JobState::Finalizing
+                                    | JobState::Terminating
                             )
-                        } else {
-                            detached.status(&request.job_id, request.tail_bytes)
+                        {
+                            return Ok(None);
                         }
-                    };
-                    let mut snapshot = read_snapshot()?;
-                    if request.wait_ms > 0
-                        && snapshot.log.bytes.is_empty()
-                        && matches!(
-                            snapshot.state,
-                            crate::tools::bash::status::JobState::Running
-                                | crate::tools::bash::status::JobState::StatusUnknown
-                                | crate::tools::bash::status::JobState::Finalizing
-                                | crate::tools::bash::status::JobState::Terminating
+                        let render = if request.cursor.is_some() {
+                            crate::tools::bash::status::render_cursor_with_budget
+                        } else {
+                            crate::tools::bash::status::render_with_budget
+                        };
+                        render(
+                            &snapshot,
+                            request.max_bytes.unwrap_or(request.tail_bytes),
+                            &cancellation,
+                            &execute_budget,
                         )
-                    {
-                        std::thread::sleep(Duration::from_millis(request.wait_ms));
-                        snapshot = read_snapshot()?;
-                    }
-                    let render = if request.cursor.is_some() {
-                        crate::tools::bash::status::render_cursor_with_budget
-                    } else {
-                        crate::tools::bash::status::render_with_budget
-                    };
-                    render(
-                        &snapshot,
-                        request.max_bytes.unwrap_or(request.tail_bytes),
-                        &cancellation,
-                        &execute_budget,
-                    )
-                },
-            )
-            .await;
+                        .map(Some)
+                    },
+                )
+                .await;
+            match read {
+                Ok(Ok(Some(output))) => break Ok(Ok(output)),
+                Ok(Err(error)) => break Ok(Err(error)),
+                Err(error) => break Err(error),
+                Ok(Ok(None)) => {}
+            }
+            tokio::select! {
+                biased;
+                () = request_cancellation.cancelled() => break Err(AuxiliaryError::Cancelled),
+                () = shutdown.cancelled() => break Err(AuxiliaryError::Cancelled),
+                () = tokio::time::sleep(wait) => may_wait = false,
+            }
+        };
         let result = match result {
             Ok(Err(ProcessError::Output(crate::output::OutputError::BurstLimit))) => {
                 return burst_limit_response(output_budget, false);
             }
             Ok(result) => result,
-            Err(agentshim_core::AuxiliaryError::Cancelled) => {
+            Err(AuxiliaryError::Cancelled) => {
                 return classified_tool_error(
                     output_budget,
-                    cancellation_class(request_cancellation, &self.resources.shutdown_token()),
-                    "bash_status cancelled while waiting for runtime capacity",
+                    cancellation_class(request_cancellation, &shutdown),
+                    "bash_status cancelled before rendering its status",
                 );
             }
-            Err(agentshim_core::AuxiliaryError::Worker(error)) => {
+            Err(AuxiliaryError::Worker(error)) => {
                 return classified_tool_error(output_budget, "worker_panic", error);
             }
         };

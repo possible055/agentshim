@@ -101,7 +101,7 @@ export async function startBackgroundBashNative(
     throw new HarnessError('background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs', 'AGENTSHIM_BACKGROUND_UNAVAILABLE')
   }
   if (exec.signal.aborted) throw abortedError()
-  const prepared = engine.prepareBash(nativeBashArgs(input.wire, true), exec.signal)
+  const prepared = engine.prepareBash(nativeBashArgs(ctx, exec, input.wire, true), exec.signal)
   try {
     const decision = await policy.wrapArgv('bash', prepared.argv, input.wire, exec)
     if (decision.mode !== 'danger-full-access' && decision.wrappedArgv === undefined) {

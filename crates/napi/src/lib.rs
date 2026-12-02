@@ -10,7 +10,7 @@ mod process;
 mod state;
 mod tools;
 
-pub const API_VERSION: u32 = 5;
+pub const API_VERSION: u32 = 6;
 
 #[napi_derive::napi]
 pub fn api_version() -> u32 {

@@ -171,6 +171,12 @@ async function runPackedSmoke({ entryArchive, platformArchive, platformName, ver
     type: 'module',
     dependencies,
   }, null, 2)}\n`)
+  const platformOverride = `${entryManifest.name}>${platformName}`
+  await writeFile(join(consumer, 'pnpm-workspace.yaml'), [
+    'overrides:',
+    `  ${JSON.stringify(platformOverride)}: ${JSON.stringify(dependencies[platformName])}`,
+    '',
+  ].join('\n'))
   runPnpm([
     'install',
     '--prefer-offline',
@@ -182,6 +188,8 @@ async function runPackedSmoke({ entryArchive, platformArchive, platformName, ver
   const expectedVersion = JSON.stringify(version)
   await writeFile(join(consumer, 'smoke.mjs'), `
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -197,6 +205,11 @@ const resolvedEntry = import.meta.resolve('dsh-agentshim')
 assert.match(resolvedEntry, /node_modules\\/dsh-agentshim\\/lib\\/index\\.js$/)
 const resolvedPlatform = import.meta.resolve(process.env.AGENTSHIM_PACKED_PLATFORM)
 assert.match(resolvedPlatform, /node_modules\\/${platformManifest.name}\\/agentshim_napi\\.node$/)
+assert.equal(
+  createRequire(resolvedEntry).resolve(process.env.AGENTSHIM_PACKED_PLATFORM),
+  fileURLToPath(resolvedPlatform),
+  'the packed entry must resolve the local platform archive',
+)
 
 console.log('packed smoke: validating entry resolution and noPrompt context')
 const noPromptCtx = new Context()

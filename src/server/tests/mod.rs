@@ -330,6 +330,100 @@ async fn bash_status_returns_a_retryable_error_when_its_burst_is_exhausted() {
     );
 }
 
+#[test]
+fn bash_status_wait_releases_the_worker_and_can_be_cancelled() {
+    use std::{future::poll_fn, task::Poll, time::Duration};
+
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let fixture = tempfile::tempdir().expect("fixture");
+            fs::write(
+                fixture.path().join("notes.md"),
+                "available during status wait",
+            )
+            .expect("notes");
+            let server = configured_server(
+                fixture.path(),
+                crate::ClientProfile::Codex,
+                Duration::from_secs(600),
+                MODEL_BYTE_LIMIT,
+            );
+            let cancellation = CancellationToken::new();
+            let request = serde_json::from_value(json!({
+                "command": "sleep 60", "detach": true, "log_path": "job.log"
+            }))
+            .expect("Bash request");
+            let admission = server.detached.admit().expect("detached admission");
+            let job_id = admission.job_id().to_owned();
+            server
+                .tool_engine
+                .run_detached_bash(
+                    request,
+                    admission,
+                    server.background_timeout_max_ms(),
+                    server.max_timeout_ms(),
+                    || {},
+                    agentshim_core::OperationContext::new(
+                        cancellation.clone(),
+                        Arc::new(default_output_budget()),
+                    ),
+                )
+                .await
+                .expect("running detached job");
+
+            let (entered, worker_entered) = oneshot::channel();
+            let (release, worker_release) = oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                entered.send(()).expect("signal worker entry");
+                worker_release.blocking_recv().expect("release worker");
+            });
+            worker_entered.await.expect("blocking worker started");
+
+            let budget = default_output_budget();
+            let arguments = json!({ "job_id": job_id, "tail_bytes": 0, "wait_ms": 1000 });
+            let status =
+                server.call_bash_status(arguments.as_object().cloned(), &cancellation, &budget);
+            tokio::pin!(status);
+            assert!(
+                poll_fn(|cx| Poll::Ready(status.as_mut().poll(cx)))
+                    .await
+                    .is_pending()
+            );
+            release.send(()).expect("release blocking worker");
+            blocker.await.expect("blocking worker joined");
+
+            let read = tokio::time::timeout(
+                Duration::from_secs(10),
+                read_path_call_async(&server, "notes.md"),
+            )
+            .await;
+            let waiting = poll_fn(|cx| Poll::Ready(status.as_mut().poll(cx))).await;
+            let cancelled = if waiting.is_pending() {
+                cancellation.cancel();
+                Some(status.await)
+            } else {
+                None
+            };
+            server.shutdown_processes().await;
+
+            assert!(
+                response_text(&read.expect("independent read"))
+                    .contains("available during status wait")
+            );
+            assert_eq!(
+                error_details(cancelled.expect("bash_status still waiting after the read"))["code"],
+                "client_cancellation"
+            );
+        });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_instances_keep_timeout_catalog_dispatch_and_output_limits_isolated() {
     let fixture = tempfile::tempdir().expect("fixture");

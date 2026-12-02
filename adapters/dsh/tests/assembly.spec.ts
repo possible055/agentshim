@@ -49,11 +49,15 @@ describe('agent scope replacement', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
-    pluginFibers.push(await ctx.plugin(agentshim, {
+    const plugin = await ctx.plugin(agentshim, {
       root,
       captureRoot: join(root, '.dsh-test-captures'),
       env: {},
       toolCallTimeoutMs: 600_000,
+    })
+    pluginFibers.push(plugin)
+    expect(plugin.getEffects()).toContainEqual(expect.objectContaining({
+      label: 'agentshim.agentInstallations',
     }))
   })
 

@@ -664,7 +664,11 @@ fn normalize_cancellation<E: CancellationClassified>(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, sync::Arc, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     use tokio_util::sync::CancellationToken;
 
@@ -920,15 +924,15 @@ mod tests {
         ));
         drop(occupied);
 
-        let prepared = engine
-            .prepare_run_program(&request(1), 10_000, &context())
-            .expect("short prepare");
-        std::thread::sleep(Duration::from_millis(10));
+        let mut prepared = engine
+            .prepare_run_program(&request(1_000), 10_000, &context())
+            .expect("prepare before expiring its deadline");
+        prepared.inner.deadline = Instant::now();
         assert!(matches!(
             engine
                 .spawn_run_program(prepared, None, context(), None)
                 .await,
-            Err(ProcessError::TimeoutBeforeSpawn { timeout_ms: 1 })
+            Err(ProcessError::TimeoutBeforeSpawn { timeout_ms: 1_000 })
         ));
     }
 }

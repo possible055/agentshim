@@ -340,6 +340,7 @@ describe('native addon loading', () => {
       readScope: 'unrestricted',
       captureRoot,
       captureMaxBytes: 1024 * 1024,
+      captureCleanup: 'session-end',
     })
     const engine = host.openEngine(root)
     const run = async (script: string) => {
@@ -375,6 +376,8 @@ describe('native addon loading', () => {
     await expect(foreign.readText({ path: binaryArtifact!.path, artifactOffset: 0 })).rejects.toThrow()
     await foreign.close()
     await engine.close()
+    await expect(access(textArtifact!.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(access(captureRoot)).resolves.toBeUndefined()
   })
 
   it.skipIf(stagedAddon === undefined)('uses the configured page limit as the capture publish threshold', async () => {

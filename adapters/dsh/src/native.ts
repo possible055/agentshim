@@ -1,11 +1,13 @@
 import type { SandboxAttribution } from './policy.ts'
 import { createRequire as nodeCreateRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import type { DshEnvironment } from '@deepseek-ai/dsh-shell'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
+import { TOOL_ABORTED, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 
-export const REQUIRED_NATIVE_API_VERSION = 5
+export const REQUIRED_NATIVE_API_VERSION = 6
 
 export interface NativeFailure {
   readonly code: string
@@ -171,6 +173,7 @@ export interface NativeBashArgs {
   readonly timeoutMs?: number
   readonly msysArgumentConversion?: 'default' | 'disabled'
   readonly background?: boolean
+  readonly env?: NativeHostOptions['env']
 }
 
 export function nativeRunProgramArgs(args: Record<string, unknown>): NativeRunProgramArgs {
@@ -185,13 +188,21 @@ export function nativeRunProgramArgs(args: Record<string, unknown>): NativeRunPr
   }
 }
 
-export function nativeBashArgs(wire: Record<string, unknown>, background = false): NativeBashArgs {
+export function nativeBashArgs(
+  ctx: Context,
+  exec: ToolRunContext,
+  wire: Record<string, unknown>,
+  background = false,
+): NativeBashArgs {
+  const shellEnv: { collect(exec: ToolRunContext): DshEnvironment } | undefined = ctx.get('shellEnv')
+  const env = shellEnv?.collect(exec)
   return {
     command: wire.command as string,
     ...(wire.cwd === undefined ? {} : { cwd: wire.cwd as string }),
     ...(wire.timeout_ms === undefined ? {} : { timeoutMs: wire.timeout_ms as number }),
     ...(wire.msys_argument_conversion === undefined ? {} : { msysArgumentConversion: wire.msys_argument_conversion as 'default' | 'disabled' }),
     ...(background ? { background: true } : {}),
+    ...(env === undefined ? {} : { env: Object.entries(env).map(([key, value]) => ({ key, value })) }),
   }
 }
 

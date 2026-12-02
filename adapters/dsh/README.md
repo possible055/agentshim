@@ -11,7 +11,7 @@
 - One supported platform: Windows x64 MSVC, macOS ARM64, Linux x64 glibc, or Linux ARM64 glibc.
 - Background Bash requires `ctx.jobs` and a job controller.
 
-An unsupported platform, a missing optional native package, a load failure, or an addon API version other than `5` rejects plugin activation.
+An unsupported platform, a missing optional native package, a load failure, or an addon API version other than `6` rejects plugin activation.
 
 ## Install
 
@@ -58,6 +58,8 @@ The entry package exact-pins its platform package. There is no install script or
 Home-prefix `path` inputs to `read`, `grep`, and `glob` follow the installed DSH local filesystem provider, including Windows `~\` expansion when supported. Ordinary paths and glob patterns retain native semantics; expansion does not widen `readScope` or artifact capabilities.
 
 ## Process and background behavior
+
+Bash gets managed variables such as `DSH_SESSION_ID` from DSH's `shellEnv` service for each invocation when that service is mounted.
 
 DSH `working_directory` changes apply to subsequent calls, not already running jobs. Prior per-directory engines stay alive until agent disposal so their jobs and artifacts remain available. Sandbox permissions remain anchored to the original project by DSH policy; changing cwd does not widen them.
 

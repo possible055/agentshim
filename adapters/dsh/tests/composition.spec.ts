@@ -11,7 +11,7 @@ import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import * as ObservationPolicy from '@deepseek-ai/dsh-fs-observation-policy'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import { TOOL_ABORTED, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { TOOL_ABORTED, type ToolExecutionToken, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -93,8 +93,17 @@ describe('DSH native contracts', () => {
     const ctx = await mountComposition(root, {}, async inner => {
       await inner.plugin(LocalJobRegistry, {})
       inner.jobs.attachController('composition-test')
+      await inner.plugin(shellContext => {
+        shellContext.provide('shellEnv', {
+          collect(exec: ToolRunContext) {
+            return exec.agent === undefined ? {} : { DSH_SESSION_ID: exec.agent.id }
+          },
+        })
+      })
     })
     const { agent } = await mintStandardAgent(ctx, 'jobs-owner', root)
+    const { agent: foregroundAgent } = await mintAgent(ctx, 'foreground-owner', root)
+    ctx.emit('agent/created', { agent: foregroundAgent, source: 'startup' })
     await ctx.plugin(class extends Service {
       constructor(inner: Context) {
         super(inner, 'agents')
@@ -106,9 +115,17 @@ describe('DSH native contracts', () => {
         return id === agent.id ? agent : undefined
       }
     })
+    const command = 'printf "%s" "$DSH_SESSION_ID"'
+    const foreground = await executeTool(ctx, foregroundAgent, 'bash', {
+      command,
+      description: 'Print the foreground session id',
+    })
+    expect(foreground.isError).toBe(false)
+    expect(foreground.content).toContainEqual({ type: 'text', text: expect.stringContaining(foregroundAgent.id) })
+
     const started = await executeTool(ctx, agent, 'bash', {
-      command: 'printf background',
-      description: 'Print background output',
+      command,
+      description: 'Print the background session id',
       run_in_background: true,
     })
     expect(started.isError).toBe(false)
@@ -117,14 +134,14 @@ describe('DSH native contracts', () => {
 
     const snapshot = await waitForJobTerminal(ctx, agent, value.jobId)
     expect(snapshot).toMatchObject({ id: value.jobId, status: 'completed', detail: 'exit code: 0' })
-    expect(readJobOutput(ctx, agent, value.jobId).text).toBe('background')
+    expect(readJobOutput(ctx, agent, value.jobId).text).toBe(agent.id)
 
     const status = await executeTool(ctx, agent, 'bash_status', { job_id: value.jobId })
     expect((status as unknown as { value: unknown }).value).toMatchObject({
       kind: 'status',
       jobId: value.jobId,
       status: 'completed',
-      label: 'printf background',
+      label: command,
       detail: 'exit code: 0',
       exitCode: '0',
       artifacts: [],

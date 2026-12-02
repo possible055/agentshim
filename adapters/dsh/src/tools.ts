@@ -185,7 +185,7 @@ async function executeProcessNative(
   const engine = deps.native
   const prepared = name === 'run_program'
     ? engine.prepareRunProgram(nativeRunProgramArgs(args), exec.signal)
-    : engine.prepareBash(nativeBashArgs(args), exec.signal)
+    : engine.prepareBash(nativeBashArgs(deps.ctx, exec, args), exec.signal)
   try {
     const decision = await policy.wrapArgv(name, prepared.argv, args, exec)
     if (decision.mode !== 'danger-full-access' && decision.wrappedArgv === undefined) {

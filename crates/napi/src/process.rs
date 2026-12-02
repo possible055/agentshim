@@ -8,6 +8,7 @@ use crate::capture::{
     DEFAULT_CAPTURE_MAX_BYTES, MAX_CAPTURE_MAX_BYTES, MIN_CAPTURE_MAX_BYTES, should_publish,
 };
 use crate::classify::{Classification, SandboxAttribution, classify};
+use crate::config::EnvEntry;
 use crate::state::EngineState;
 
 #[napi(object)]
@@ -28,6 +29,7 @@ pub struct BashArgs {
     pub timeout_ms: Option<u32>,
     pub msys_argument_conversion: Option<String>,
     pub background: Option<bool>,
+    pub env: Option<Vec<EnvEntry>>,
 }
 
 #[napi(object)]
@@ -698,7 +700,7 @@ impl EngineState {
             cancellation.clone(),
             Arc::new(self.output_limits.clone()),
         );
-        let prepared = match if args.background.unwrap_or(false) {
+        let mut prepared = match if args.background.unwrap_or(false) {
             self.tool_engine.prepare_background_bash(
                 &request,
                 self.background_timeout_max_ms,
@@ -712,6 +714,15 @@ impl EngineState {
             Ok(prepared) => prepared,
             Err(error) => return NativeResult::failure(process_failure(&error)),
         };
+        if let Some(env) = args.env
+            && let Err(error) = prepared.add_environment_overrides(
+                env.into_iter()
+                    .map(|entry| (entry.key, entry.value))
+                    .collect(),
+            )
+        {
+            return NativeResult::failure(process_failure(&error));
+        }
         let handle = uuid::Uuid::new_v4().simple().to_string();
         let final_argv = prepared.argv();
         if cancellation.is_cancelled() {

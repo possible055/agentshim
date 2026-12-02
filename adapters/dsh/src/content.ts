@@ -1,8 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { admitEncodedImages, isImageAdmissionError } from '@deepseek-ai/dsh-attachment'
+import type { EncodedImageAttachment, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 
 export interface RawImageBlock {
   readonly type: 'image'
@@ -30,13 +31,6 @@ async function assertImageCapableRoute(ctx: Context, exec: ToolRunContext): Prom
   }
 }
 
-function strictBase64Decode(data: string): Uint8Array {
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) {
-    throw new HarnessError('agentshim returned an image block whose data is not strict base64', 'AGENTSHIM_INVALID_IMAGE_DATA')
-  }
-  return new Uint8Array(Buffer.from(data, 'base64'))
-}
-
 export async function materializeContent(
   ctx: Context,
   exec: ToolRunContext,
@@ -52,30 +46,26 @@ export async function materializeContent(
     throw new HarnessError(`cannot deliver an image from agentshim: no attachment service is mounted${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_STORAGE_UNAVAILABLE')
   }
   await assertImageCapableRoute(ctx, exec)
-  const limits = attachments.imageLimits
-  if (images.length > limits.maxImagesPerMessage) {
-    throw new HarnessError(`agentshim returned ${images.length} images but this deployment allows at most ${limits.maxImagesPerMessage} per message${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED')
-  }
-  const decoded = images.map(block => {
-    if (!limits.mediaTypes.includes(block.mimeType as never)) {
-      throw new HarnessError(`agentshim returned an image with media type ${block.mimeType}, which this deployment does not accept${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED')
+  let savedRefs: readonly ImageAttachmentRef[]
+  try {
+    savedRefs = await admitEncodedImages(attachments, images.map(block => ({
+      data: block.data,
+      mediaType: block.mimeType as EncodedImageAttachment['mediaType'],
+    })))
+  } catch (error) {
+    if (!isImageAdmissionError(error)) throw error
+    switch (error.code) {
+      case 'INVALID_IMAGE_BASE64':
+        throw new HarnessError('agentshim returned an image block whose data is not strict base64', 'AGENTSHIM_INVALID_IMAGE_DATA', { cause: error })
+      case 'TOO_MANY_IMAGES':
+      case 'IMAGES_TOO_LARGE':
+      case 'UNSUPPORTED_IMAGE_TYPE':
+      case 'IMAGE_TOO_LARGE':
+        throw new HarnessError(`${error.message}${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED', { cause: error })
+      default:
+        throw error
     }
-    const bytes = strictBase64Decode(block.data)
-    if (bytes.byteLength > limits.maxImageBytes) {
-      throw new HarnessError(`agentshim returned an image of ${bytes.byteLength} bytes, above this deployment's ${limits.maxImageBytes}-byte per-image limit${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED')
-    }
-    return bytes
-  })
-  const aggregate = decoded.reduce((total, bytes) => total + bytes.byteLength, 0)
-  if (aggregate > limits.maxMessageImageBytes) {
-    throw new HarnessError(`agentshim returned images totalling ${aggregate} bytes, above this deployment's ${limits.maxMessageImageBytes}-byte per-message limit${PDF_TEXT_RETRY_HINT}`, 'AGENTSHIM_IMAGE_LIMIT_EXCEEDED')
   }
-  const inputs = images.map((block, index) => ({
-    data: decoded[index] as Uint8Array,
-    mediaType: block.mimeType as Parameters<typeof attachments.saveImage>[0]['mediaType'],
-  }))
-
-  const savedRefs = await attachments.saveImages(inputs)
 
   const blocks: ContentBlock[] = []
   let imageIndex = 0
