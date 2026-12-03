@@ -1,7 +1,7 @@
 {
   "name": "dsh-agentshim",
   "description": "DSH native tool plugin backed by agentshim-core",
-  "version": "0.1.7",
+  "version": "0.1.8-alpha.1",
   "agentshimNativeApi": 6,
   "license": "MIT",
   "type": "module",
@@ -51,10 +51,10 @@
     "@deepseek-ai/schemastery": "~3.18.5"
   },
   "optionalDependencies": {
-    "dsh-agentshim-darwin-arm64": "workspace:0.1.7",
-    "dsh-agentshim-linux-arm64-gnu": "workspace:0.1.7",
-    "dsh-agentshim-linux-x64-gnu": "workspace:0.1.7",
-    "dsh-agentshim-win32-x64-msvc": "workspace:0.1.7"
+    "dsh-agentshim-darwin-arm64": "workspace:0.1.8-alpha.1",
+    "dsh-agentshim-linux-arm64-gnu": "workspace:0.1.8-alpha.1",
+    "dsh-agentshim-linux-x64-gnu": "workspace:0.1.8-alpha.1",
+    "dsh-agentshim-win32-x64-msvc": "workspace:0.1.8-alpha.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.0.6-alpha.1 || ~4.1.0 || ~4.2.0-alpha.2",
