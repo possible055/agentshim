@@ -17,10 +17,7 @@ fn reads_pdf_as_markdown_or_png_without_extension_routing() {
     image_request.pages = Some("1".to_owned());
     let output = execute_output(&access, &image_request, &cancellation).expect("rendered image");
     assert_eq!(output.images.len(), 1);
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(&output.images[0].data)
-        .expect("base64");
-    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(output.images[0].data.starts_with(b"\x89PNG\r\n\x1a\n"));
 }
 
 #[test]

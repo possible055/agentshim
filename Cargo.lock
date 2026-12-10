@@ -51,7 +51,6 @@ dependencies = [
  "agentshim-office-read",
  "agentshim-pdf-read",
  "agentshim-test-support",
- "base64",
  "cap-std",
  "chardetng",
  "crossbeam-channel",

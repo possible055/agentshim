@@ -6,7 +6,10 @@ use std::{
     time::Duration,
 };
 
-use napi::{Env, Error, Result, Unknown, bindgen_prelude::spawn_blocking};
+use napi::{
+    Env, Error, Result, Unknown,
+    bindgen_prelude::{Buffer, spawn_blocking},
+};
 use napi_derive::napi;
 use tokio_util::sync::CancellationToken;
 
@@ -38,7 +41,7 @@ struct NativeCleanupHook {
 
 #[napi(object)]
 pub struct NativeImage {
-    pub data: String,
+    pub data: Buffer,
     pub mime_type: String,
 }
 

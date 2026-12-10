@@ -1,5 +1,4 @@
 use agentshim_pdf_read::{PdfReadDocument, RenderLimits};
-use base64::Engine as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::tools::{ToolImage, ToolOutput};
@@ -50,10 +49,9 @@ pub fn read_pdf_images(
             break;
         }
 
-        let data = base64::engine::general_purpose::STANDARD.encode(rendered.png);
-        payload_bytes += data.len();
+        payload_bytes += encoded_len;
         images.push(ToolImage {
-            data,
+            data: rendered.png,
             mime_type: "image/png",
         });
         delivered.push(PdfPageOutcome {

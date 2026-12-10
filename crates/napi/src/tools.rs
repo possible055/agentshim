@@ -109,7 +109,7 @@ impl Engine {
                 .images
                 .into_iter()
                 .map(|image| NativeImage {
-                    data: image.data,
+                    data: image.data.into(),
                     mime_type: image.mime_type.to_owned(),
                 })
                 .collect(),

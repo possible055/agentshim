@@ -1,4 +1,5 @@
 import type { SandboxAttribution } from './policy.ts'
+import type { Buffer } from 'node:buffer'
 import { createRequire as nodeCreateRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,7 +8,7 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { TOOL_ABORTED, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 
-export const REQUIRED_NATIVE_API_VERSION = 6
+export const REQUIRED_NATIVE_API_VERSION = 7
 
 export interface NativeFailure {
   readonly code: string
@@ -36,7 +37,7 @@ function unwrapNativeResult<T>(result: NativeResult<T>): T {
 }
 
 export interface NativeImage {
-  readonly data: string
+  readonly data: Buffer
   readonly mimeType: string
 }
 

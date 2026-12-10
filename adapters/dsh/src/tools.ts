@@ -346,11 +346,7 @@ export function buildToolDefinitions(deps: ToolDependencies): ReadonlyMap<string
       validateReadArgs(args)
       const observation = await beginReadObservation(deps.ctx, exec, args.path, deps.cwd)
       const native = await deps.native.readText(nativeReadArgs(args), exec.signal)
-      const content = [
-        { type: 'text' as const, text: native.text },
-        ...native.images.map(image => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType })),
-      ]
-      const attachments = await materializeReadAttachments(deps.ctx, exec, content)
+      const attachments = await materializeReadAttachments(deps.ctx, exec, native.images)
       await completeReadObservation(deps.ctx, exec, observation)
       return { kind: 'read' as const, text: native.text, attachments }
     },

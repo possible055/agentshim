@@ -1,5 +1,6 @@
 use std::{fmt::Display, time::Duration};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject};
 use serde::de::DeserializeOwned;
@@ -508,7 +509,7 @@ pub(super) fn blocking_response<E: DiagnosticError>(
                 output
                     .images
                     .into_iter()
-                    .map(|image| ContentBlock::image(image.data, image.mime_type)),
+                    .map(|image| ContentBlock::image(STANDARD.encode(image.data), image.mime_type)),
             );
             let result = CallToolResult::success(content);
             if call_budget_verified {

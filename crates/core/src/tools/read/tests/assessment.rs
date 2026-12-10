@@ -178,17 +178,21 @@ fn image_payloads_are_bounded_and_only_whole_pages_are_delivered() {
 
     assert!(!output.images.is_empty());
     assert!(output.images.len() <= 4, "the image page cap is 4");
-    let payload: usize = output.images.iter().map(|image| image.data.len()).sum();
+    let payload: usize = output
+        .images
+        .iter()
+        .map(|image| image.data.len().div_ceil(3) * 4)
+        .sum();
     assert!(
         payload <= MAX_IMAGE_BASE64_BYTES,
         "payload {payload} exceeds the base64 ceiling"
     );
     for image in &output.images {
-        let png = base64::engine::general_purpose::STANDARD
-            .decode(&image.data)
-            .expect("valid base64");
-        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        assert!(png.ends_with(b"IEND\xaeB`\x82"), "truncated PNG delivered");
+        assert!(image.data.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(
+            image.data.ends_with(b"IEND\xaeB`\x82"),
+            "truncated PNG delivered"
+        );
     }
 }
 

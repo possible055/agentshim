@@ -123,7 +123,7 @@ impl AgentShim {
     ) -> CallToolResponse
     where
         R: serde::de::DeserializeOwned,
-        E: super::response::DiagnosticError,
+        E: super::response::DiagnosticError + Send + 'static,
         F: for<'engine> FnOnce(
             &'engine agentshim_core::ToolEngine,
             R,
@@ -161,10 +161,38 @@ impl AgentShim {
                 format!("{tool} stopped by shutdown"),
             );
         }
+        let result = if result
+            .as_ref()
+            .is_ok_and(|output| !output.images.is_empty())
+        {
+            let gate = Arc::clone(&self.output_token_gate);
+            let cancellation = request_cancellation.clone();
+            let budget = output_budget.clone();
+            let span = tracing::Span::current();
+            match tokio::task::spawn_blocking(move || {
+                span.in_scope(|| {
+                    blocking_response(
+                        tool,
+                        duration_ms(running.elapsed()),
+                        Ok(result),
+                        &gate,
+                        &cancellation,
+                        &budget,
+                    )
+                })
+            })
+            .await
+            {
+                Ok(response) => return response,
+                Err(error) => Err(error),
+            }
+        } else {
+            Ok(result)
+        };
         blocking_response(
             tool,
             duration_ms(running.elapsed()),
-            Ok(result),
+            result,
             self.output_token_gate.as_ref(),
             request_cancellation,
             output_budget,

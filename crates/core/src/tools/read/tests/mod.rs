@@ -1,7 +1,6 @@
 use std::fs;
 
 use agentshim_test_support::pdf::*;
-use base64::Engine as _;
 use encoding_rs::{BIG5, GB18030, GBK};
 use tokio_util::sync::CancellationToken;
 

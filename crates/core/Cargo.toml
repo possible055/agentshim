@@ -9,7 +9,6 @@ description = "Host-neutral repository and process tool engine"
 [dependencies]
 agentshim-office-read = { version = "0.1.0", path = "../office-read-core" }
 agentshim-pdf-read = { version = "0.1.0", path = "../pdf-read-core" }
-base64 = "=0.22.1"
 cap-std = "=4.0.3"
 chardetng = "=1.0.0"
 encoding_rs = "0.8.35"

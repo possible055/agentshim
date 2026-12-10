@@ -10,7 +10,7 @@ pub mod run_program;
 
 #[derive(Debug)]
 pub struct ToolImage {
-    pub data: String,
+    pub data: Vec<u8>,
     pub mime_type: &'static str,
 }
 

@@ -2,7 +2,7 @@
   "name": "dsh-agentshim",
   "description": "DSH native tool plugin backed by agentshim-core",
   "version": "0.1.8-alpha.1",
-  "agentshimNativeApi": 6,
+  "agentshimNativeApi": 7,
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",

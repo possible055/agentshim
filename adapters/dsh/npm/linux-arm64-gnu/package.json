@@ -1,7 +1,7 @@
 {
   "name": "dsh-agentshim-linux-arm64-gnu",
   "version": "0.1.8-alpha.1",
-  "agentshimNativeApi": 6,
+  "agentshimNativeApi": 7,
   "license": "MIT",
   "main": "agentshim_napi.node",
   "files": [
