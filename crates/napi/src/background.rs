@@ -60,8 +60,15 @@ pub struct NativeJobHandleResult {
 }
 
 #[napi(object)]
-pub struct NativeStringResult {
-    pub value: Option<String>,
+pub struct NativeJobOutput {
+    pub text: String,
+    pub next_offset: u32,
+    pub lossy: bool,
+}
+
+#[napi(object)]
+pub struct NativeJobOutputResult {
+    pub value: Option<NativeJobOutput>,
     pub failure: Option<NativeFailure>,
 }
 
@@ -73,53 +80,44 @@ pub struct NativeJobOutcomeResult {
 
 struct LiveBuffer {
     bytes: VecDeque<u8>,
-    dropped_bytes: u64,
+    total: usize,
 }
 
 impl LiveBuffer {
     fn new() -> Self {
         Self {
             bytes: VecDeque::new(),
-            dropped_bytes: 0,
+            total: 0,
         }
     }
 
     fn push(&mut self, chunk: &[u8]) {
-        if chunk.len() >= LIVE_BUFFER_BYTES {
-            self.dropped_bytes = self
-                .dropped_bytes
-                .saturating_add(self.bytes.len() as u64)
-                .saturating_add((chunk.len() - LIVE_BUFFER_BYTES) as u64);
-            self.bytes.clear();
-            self.bytes.extend(&chunk[chunk.len() - LIVE_BUFFER_BYTES..]);
-            return;
-        }
-        let overflow = self
-            .bytes
-            .len()
-            .saturating_add(chunk.len())
-            .saturating_sub(LIVE_BUFFER_BYTES);
-        if overflow > 0 {
-            self.bytes.drain(..overflow);
-            self.dropped_bytes = self.dropped_bytes.saturating_add(overflow as u64);
-        }
-        self.bytes.extend(chunk);
+        self.total += chunk.len();
+        let tail = &chunk[chunk.len().saturating_sub(LIVE_BUFFER_BYTES)..];
+        let overflow = (self.bytes.len() + tail.len()).saturating_sub(LIVE_BUFFER_BYTES);
+        self.bytes.drain(..overflow);
+        self.bytes.extend(tail);
     }
 
-    fn drain(&mut self) -> String {
-        let marker = if self.dropped_bytes == 0 {
-            String::new()
-        } else {
-            format!(
-                "[agentshim: {} live output bytes were omitted from this view; the raw capture artifact is lossless]\n",
-                self.dropped_bytes
-            )
-        };
-        let text = String::from_utf8_lossy(self.bytes.make_contiguous());
-        let value = marker + &text;
-        self.bytes.clear();
-        self.dropped_bytes = 0;
-        value
+    fn read_from(&self, from: usize, settled: bool) -> NativeJobOutput {
+        let earliest = self.total - self.bytes.len();
+        let start = from.clamp(earliest, self.total);
+        let mut bytes: Vec<_> = self.bytes.range(start - earliest..).copied().collect();
+        if !settled {
+            let tail = bytes.len().saturating_sub(3);
+            if let Some(lead) = bytes[tail..].iter().rposition(|&byte| byte >= 0xc2)
+                && let Err(error) = std::str::from_utf8(&bytes[tail + lead..])
+                && error.error_len().is_none()
+            {
+                bytes.truncate(tail + lead);
+            }
+        }
+        NativeJobOutput {
+            next_offset: (start + bytes.len()) as u32,
+            text: String::from_utf8(bytes)
+                .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
+            lossy: from < earliest,
+        }
     }
 }
 
@@ -567,13 +565,15 @@ impl EngineJobHandle {
     }
 
     #[napi]
-    pub fn read_output(&self) -> Result<NativeStringResult> {
+    pub fn read_output(&self, from_byte: u32) -> Result<NativeJobOutputResult> {
         match self.job.live.lock() {
-            Ok(mut live) => Ok(NativeStringResult {
-                value: Some(live.drain()),
+            Ok(live) => Ok(NativeJobOutputResult {
+                value: Some(
+                    live.read_from(from_byte as usize, self.job.settled.load(Ordering::SeqCst)),
+                ),
                 failure: None,
             }),
-            Err(_) => Ok(NativeStringResult {
+            Err(_) => Ok(NativeJobOutputResult {
                 value: None,
                 failure: Some(NativeFailure {
                     code: "AGENTSHIM_BACKGROUND_BUFFER_FAILED".to_owned(),
@@ -858,15 +858,32 @@ mod tests {
     use super::{LIVE_BUFFER_BYTES, LiveBuffer};
 
     #[test]
+    fn live_output_defers_split_utf8_until_complete() {
+        let mut live = LiveBuffer::new();
+        live.push(b"ok\xf0\x9f");
+        let first = live.read_from(0, false);
+        assert_eq!(first.text, "ok");
+        assert_eq!(first.next_offset, 2);
+        assert_eq!(live.read_from(2, false).next_offset, 2);
+        assert_eq!(live.read_from(2, true).text, "�");
+        live.push(b"\xa6\x80");
+        let next = live.read_from(2, false);
+        assert_eq!(next.text, "🦀");
+        assert_eq!(next.next_offset, 6);
+        assert_eq!(live.read_from(0, true).text, "ok🦀");
+    }
+
+    #[test]
     fn live_buffer_keeps_latest_utf8_bytes_with_exact_omission_count() {
         let mut live = LiveBuffer::new();
         live.push(&vec![b'x'; LIVE_BUFFER_BYTES - 1]);
         live.push("🦀".as_bytes());
 
-        let output = live.drain();
-        assert!(output.starts_with(
-            "[agentshim: 3 live output bytes were omitted from this view; the raw capture artifact is lossless]\n"
-        ));
-        assert!(output.ends_with('🦀'));
+        let output = live.read_from(0, false);
+        assert!(output.lossy);
+        assert_eq!(output.next_offset as usize - output.text.len(), 3);
+        assert!(output.text.ends_with('🦀'));
+        assert!(!live.read_from(3, false).lossy);
+        assert_eq!(live.read_from(LIVE_BUFFER_BYTES - 1, true).text, "🦀");
     }
 }

@@ -1,19 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import type { JobHandle, JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
+import type { JobHooks, JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ProcessPolicy } from './policy.ts'
 import { nativeAttribution, nativeBashArgs } from './native.ts'
-import type { NativeArtifactPublished, NativeEngine, NativeJobOutcome } from './native.ts'
+import type { NativeArtifactPublished, NativeEngine, NativeJobHandle, NativeJobOutcome } from './native.ts'
 
 const JOB_OUTPUT_LIMIT_BYTES = 64 * 1024
-const JOB_OUTPUT_POLL_MS = 10
-
-interface ManagedHooks {
-  cancel(reason?: string): void
-  readonly done: Promise<JobOutcome>
-}
 
 export interface BackgroundSandboxObservation {
   readonly mode: string
@@ -35,12 +29,22 @@ interface BackgroundOutcomeRecord {
 const MAX_OUTCOME_RECORDS = 256
 
 export class BackgroundJobManager {
-  private readonly active = new Set<ManagedHooks>()
+  private readonly active = new Set<JobHooks>()
   private readonly outcomes = new Map<string, BackgroundOutcomeRecord>()
 
-  track(hooks: ManagedHooks): ManagedHooks {
+  track(handle: NativeJobHandle, done: Promise<JobOutcome>): JobHooks {
+    let active: NativeJobHandle | undefined = handle
+    const hooks: JobHooks = {
+      cancel(reason) {
+        active?.cancel(reason ?? 'dsh job cancelled')
+        active = undefined
+      },
+      done: done.finally(() => {
+        active = undefined
+        this.active.delete(hooks)
+      }),
+    }
     this.active.add(hooks)
-    void hooks.done.finally(() => this.active.delete(hooks)).catch(() => {})
     return hooks
   }
 
@@ -109,98 +113,51 @@ export async function startBackgroundBashNative(
     }
     if (exec.signal.aborted) throw abortedError()
     const wrappedArgv = decision.wrappedArgv === undefined ? undefined : [...decision.wrappedArgv]
-    let nativeOutcomePromise: Promise<NativeJobOutcome> | undefined
+    let source: NativeJobHandle
+    let outputFailure: string | undefined
 
-    const jobId = await jobs.start({
+    return jobs.start({
       kind: 'bash',
       label: input.command,
+      toolCall: { callId: exec.callId, rootCallId: exec.rootCallId },
       outputLimitBytes: JOB_OUTPUT_LIMIT_BYTES,
       ...(exec.agent === undefined ? {} : { owner: exec.agent.id }),
-      run: (job: JobHandle) => {
+      output: [{
+        read(fromByte) {
+          try {
+            return source.readOutput(fromByte)
+          } catch (error) {
+            outputFailure = `background output collection failed: ${error instanceof Error ? error.message : String(error)}`
+            source.cancel(outputFailure)
+            throw error
+          }
+        },
+      }],
+      run(job) {
         const handle = engine.startBackgroundPrepared(prepared.handle, wrappedArgv, nativeAttribution(decision.attribution))
-        let cancelled = false
-        let outputError: unknown
+        source = handle
         const outcomePromise = handle.done().then(outcome => {
           input.onArtifacts(outcome.artifacts)
           return outcome
-        })
-        nativeOutcomePromise = outcomePromise
+        }).finally(() => handle.dispose())
+        manager.rememberOutcome(job.id, outcomePromise, decision.attribution)
 
-        const appendOutput = (): void => {
-          if (outputError !== undefined) return
-          try {
-            const output = handle.readOutput()
-            if (output.length > 0) job.append(output)
-          } catch (error) {
-            outputError = error
-            try {
-              handle.cancel('background output collection failed')
-            } catch {
-            }
+        const done = outcomePromise.then((outcome): JobOutcome => {
+          if (outputFailure !== undefined) return { status: 'failed', detail: outputFailure }
+          if (outcome.status === 'timed_out') return { status: 'failed', detail: `timed_out: ${outcome.detail}` }
+          const exitCode = outcome.exitCode
+          return {
+            status: outcome.status,
+            detail: outcome.detail,
+            ...(exitCode !== undefined && /^\d+$/.test(exitCode) ? { exitCode: Number(exitCode) } : {}),
           }
-        }
-
-        const drainOutput = (): void => {
-          appendOutput()
-        }
-
-        const outputTimer = setInterval(appendOutput, JOB_OUTPUT_POLL_MS)
-        appendOutput()
-        const done = (async (): Promise<JobOutcome> => {
-          let outcome: NativeJobOutcome | undefined
-          let outcomeError: unknown
-          try {
-            outcome = await outcomePromise
-          } catch (error) {
-            outcomeError = error
-          }
-          try {
-            drainOutput()
-            if (outputError !== undefined) {
-              return {
-                status: 'failed',
-                detail: `background output collection failed: ${outputError instanceof Error ? outputError.message : String(outputError)}`,
-              }
-            }
-            if (outcomeError !== undefined) {
-              return { status: 'failed', detail: outcomeError instanceof Error ? outcomeError.message : String(outcomeError) }
-            }
-            if (outcome === undefined) return { status: 'failed', detail: 'background job produced no native outcome' }
-            if (outcome.status === 'killed') return { status: 'killed', detail: outcome.detail }
-            if (outcome.status === 'timed_out') return { status: 'failed', detail: `timed_out: ${outcome.detail}` }
-            if (outcome.status === 'failed') return { status: 'failed', detail: outcome.detail }
-            return { status: 'completed', detail: outcome.detail }
-          } catch (error) {
-            return { status: 'failed', detail: error instanceof Error ? error.message : String(error) }
-          } finally {
-            clearInterval(outputTimer)
-            await handle.dispose().catch(() => {})
-          }
-        })()
-        return manager.track({
-          cancel: (reason?: string) => {
-            if (cancelled) return
-            cancelled = true
-            handle.cancel(reason ?? 'dsh job cancelled')
-          },
-          done,
-        })
+        }, (error: unknown): JobOutcome => ({
+          status: 'failed',
+          detail: error instanceof Error ? error.message : String(error),
+        }))
+        return manager.track(handle, done)
       },
     })
-    if (nativeOutcomePromise === undefined) {
-      throw new HarnessError('background job did not create a native outcome promise', 'AGENTSHIM_BACKGROUND_FAILED')
-    }
-    manager.rememberOutcome(
-      jobId,
-      nativeOutcomePromise,
-      decision.attribution === undefined
-        ? undefined
-        : {
-            mode: decision.attribution.mode,
-            ...(decision.attribution.enforcement === undefined ? {} : { enforcement: decision.attribution.enforcement }),
-          },
-    )
-    return jobId
   } catch (error) {
     engine.discardPrepared(prepared.handle)
     throw error

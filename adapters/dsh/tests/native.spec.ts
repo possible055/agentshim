@@ -442,20 +442,21 @@ describe('native addon loading', () => {
 
     const handle = engine.startBackgroundPrepared(prepared.handle)
 
-    let output1 = ''
-    await waitForCondition(() => {
-      output1 += handle.readOutput()
-      return output1.includes('line-1')
-    }, 5_000, 'the first background output to arrive')
+    await waitForCondition(() => handle.readOutput(0).text.includes('line-1'), 5_000, 'the first background output to arrive')
+    const first = handle.readOutput(0)
+    expect(first.lossy).toBe(false)
 
     const outcome = await handle.done()
     expect(outcome.status).toBe('completed')
     expect(outcome.exitCode).toBe('0')
-
-    const finalOutput = output1 + handle.readOutput()
-    expect(finalOutput).toBe('line-1\nline-2\nline-3\nline-4\nline-5\nline-6\n')
-
     await handle.dispose()
+
+    const last = handle.readOutput(first.nextOffset)
+    const finalOutput = first.text + last.text
+    expect(finalOutput).toBe('line-1\nline-2\nline-3\nline-4\nline-5\nline-6\n')
+    expect(handle.readOutput(0)).toEqual({ text: finalOutput, nextOffset: Buffer.byteLength(finalOutput), lossy: false })
+    expect(handle.readOutput(last.nextOffset)).toEqual({ text: '', nextOffset: last.nextOffset, lossy: false })
+
     const latePrepared = engine.prepareBash({ command: 'while :; do :; done', background: true })
     const lateHandle = engine.startBackgroundPrepared(latePrepared.handle)
     await engine.close()
@@ -479,7 +480,7 @@ describe('native addon loading', () => {
     const outcomes = await Promise.all(handles.map(handle => handle.done()))
     expect(outcomes.every(outcome => outcome.status === 'completed')).toBe(true)
     for (const [index, handle] of handles.entries()) {
-      expect(handle.readOutput()).toContain(`concurrent-${index}`)
+      expect(handle.readOutput(0).text).toContain(`concurrent-${index}`)
       await handle.dispose()
     }
     await engine.close()
@@ -500,13 +501,7 @@ describe('native addon loading', () => {
     })
     const handle = engine.startBackgroundPrepared(prepared.handle)
 
-    let partial = handle.readOutput()
-    const outputDeadline = Date.now() + 5_000
-    while (!partial.includes('x')) {
-      if (Date.now() >= outputDeadline) throw new Error('background job produced no live output')
-      await new Promise(resolve => setTimeout(resolve, 20))
-      partial += handle.readOutput()
-    }
+    await waitForCondition(() => handle.readOutput(0).text.includes('x'), 5_000, 'live background output')
 
     handle.cancel('test cancellation')
     const outcome = await handle.done()

@@ -11,6 +11,7 @@ const CORDIS_VERSIONS = new Map([
   ['0.2.2-rc.1', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
   ['0.2.2-rc.5', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
   ['0.2.3-alpha.3', ['4.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2']],
+  ['0.3.0-rc.1', ['4.2.0', '1.2.0', '1.2.0', '1.2.0']],
 ])
 const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-agent',
@@ -33,7 +34,6 @@ const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-scope',
   '@deepseek-ai/dsh-session',
   '@deepseek-ai/dsh-session-projection',
-  '@deepseek-ai/dsh-settings',
   '@deepseek-ai/dsh-shell',
   '@deepseek-ai/dsh-subprocess',
   '@deepseek-ai/dsh-system-prompt',
@@ -116,15 +116,29 @@ function publishedVersions(packageName) {
 }
 
 function nativeRegistryPackage(version) {
-  return version === '0.2.3-alpha.3'
-    ? '@deepseek-ai/dsh-tool-registry-native'
-    : '@deepseek-ai/dsh-tool-executor-native'
+  return version.startsWith('0.2.2-')
+    ? '@deepseek-ai/dsh-tool-executor-native'
+    : '@deepseek-ai/dsh-tool-registry-native'
 }
 
 function familyPackages(version) {
   return [
     ...DSH_FAMILY_PACKAGES,
     nativeRegistryPackage(version),
+    ...(version === '0.2.2-rc.5' ? ['@deepseek-ai/dsh-tool-executor-ptc'] : []),
+    ...(version.startsWith('0.2.') ? ['@deepseek-ai/dsh-settings'] : [
+      '@deepseek-ai/dsh-app-boot',
+      '@deepseek-ai/dsh-error',
+      '@deepseek-ai/dsh-launch-environment',
+      '@deepseek-ai/dsh-session-data',
+      '@deepseek-ai/dsh-session-data-persisted',
+      '@deepseek-ai/dsh-session-persistence',
+      '@deepseek-ai/dsh-session-projection-cache',
+      '@deepseek-ai/dsh-session-store',
+      '@deepseek-ai/dsh-storage',
+      '@deepseek-ai/dsh-storage-domain',
+      '@deepseek-ai/dsh-workspace',
+    ]),
     ...(version === '0.2.2-alpha.2' ? [] : ['@deepseek-ai/dsh-fs-patch']),
   ]
 }
@@ -193,14 +207,23 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as agentshim from 'dsh-agentshim'
+import * as entry from 'dsh-agentshim'
 
 const version = ${expectedVersion}
 const root = process.env.AGENTSHIM_PACKED_FIXTURE
+const { default: Loader } = await import('@deepseek-ai/cordis-plugin-loader')
+const agentshim = Object.create(Loader.prototype).unwrapExports(entry)
+assert.equal(agentshim, entry)
+if (!version.startsWith('0.2.')) {
+  const { evaluatePluginCompatibility, getDshRuntimeVersion } = await import('@deepseek-ai/dsh-app-boot')
+  assert.equal(getDshRuntimeVersion(), version)
+  assert.equal(evaluatePluginCompatibility(createRequire(import.meta.url)('dsh-agentshim/package.json')), undefined)
+}
 const resolvedEntry = import.meta.resolve('dsh-agentshim')
 assert.match(resolvedEntry, /node_modules\\/dsh-agentshim\\/lib\\/index\\.js$/)
 const resolvedPlatform = import.meta.resolve(process.env.AGENTSHIM_PACKED_PLATFORM)
@@ -224,6 +247,10 @@ await noPromptPlugin.dispose()
 
 console.log('packed smoke: validating tool replacements and native execution')
 const ctx = new Context()
+if (!version.startsWith('0.2.')) {
+  const { default: SessionData } = await import('@deepseek-ai/dsh-session-data-persisted')
+  await ctx.plugin(SessionData)
+}
 await ctx.plugin(SessionProjections)
 await ctx.plugin(SystemPrompt, {})
 const systemPrompt = ctx.get('systemPrompt')
@@ -251,7 +278,7 @@ const inheritedBash = {
 }
 const agent = {
   id: 'packed-preset-agent',
-  session: { header: { cwd: root }, requestHeader: () => ({ config: {} }) },
+  session: { header: { cwd: root }, requestHeader: () => ({ config: {} }), append() {} },
   options: { provider: 'stub', model: 'stub' },
 }
 const presetKey = { preset: 'packed' }
@@ -259,10 +286,22 @@ await ctx.plugin(Object.assign(inner => {
   const standing = createScope(inner, presetKey)
   standing.ctx.tools.register(inherited)
   standing.ctx.tools.register(inheritedBash)
+  if (version === '0.2.2-rc.5') {
+    for (const name of ['grep', 'glob']) standing.ctx.tools.register({ ...inherited, name })
+  }
   const scope = createScope(inner, agent)
   bindScopeParent(agent, presetKey)
   agent.ctx = scope.ctx
 }, { inject: ['tools', 'systemPrompt'] }))
+
+await ctx.plugin(LocalJobRegistry, {})
+ctx.jobs.attachController('packed')
+await ctx.plugin(inner => {
+  inner.provide('agents', {
+    get: id => id === agent.id ? agent : undefined,
+    list: () => [],
+  })
+})
 
 const plugin = await ctx.plugin(agentshim, {
   root,
@@ -277,6 +316,16 @@ assert.notEqual(replacement?.description, 'inherited read')
 assert.match(replacement?.description ?? '', /numbered lines/)
 const bashReplacement = agent.ctx.tools.get('bash', agent)
 assert.notEqual(bashReplacement?.description, 'inherited bash')
+if (version === '0.2.2-rc.5') {
+  const { renderToolsSdkPy } = await import('@deepseek-ai/dsh-tool-executor-ptc')
+  const names = ['read', 'grep', 'glob', 'run_program', 'bash', 'bash_status']
+  const python = renderToolsSdkPy(names.map(name => {
+    const tool = ctx.tools.get(name, agent)
+    return { name, description: tool.description, parameters: tool.parameters, output: tool.output.schema }
+  }))
+  for (const name of names) assert(python.includes('async def ' + name))
+  assert(!python.includes(': Any') && !python.includes('-> Any'))
+}
 const sectionNames = (await systemPrompt.assemble({ scope: agent })).sections.map(section => section.name)
 const bashSection = sectionNames.indexOf('tool:bash')
 const readSection = sectionNames.indexOf('tool:read')
@@ -284,19 +333,27 @@ assert.notEqual(bashSection, -1)
 assert.notEqual(readSection, -1)
 assert(bashSection < readSection)
 const signal = new AbortController().signal
-const { results } = await ctx.tools.execute({
-  signal,
-  calls: [{
-    type: 'tool-call',
-    id: ToolCallId('packed-read'),
-    name: 'read',
-    arguments: JSON.stringify({ path: 'notes.txt' }),
-  }],
-  agent,
+async function execute(name, args) {
+  const { results } = await ctx.tools.execute({
+    signal,
+    calls: [{ type: 'tool-call', id: ToolCallId('packed-' + name), name, arguments: JSON.stringify(args) }],
+    agent,
+  })
+  const { result } = results[0]
+  assert.equal(result.isError, false, JSON.stringify(result))
+  return result
+}
+const read = await execute('read', { path: 'notes.txt' })
+assert(read.content[0].text.includes('packed native read ' + version))
+const background = await execute('bash', {
+  command: 'printf packed-output',
+  description: 'Check background output delivery',
+  run_in_background: true,
 })
-const { result } = results[0]
-assert.equal(result.isError, false)
-assert((result.content[0]?.text ?? '').includes('packed native read ' + version))
+const jobId = background.value.jobId
+const job = await ctx.jobs.wait(jobId, 10_000, agent.id)
+assert.equal(job.status, 'completed', job.detail)
+assert.equal(ctx.jobs.readAt(jobId, 0, agent.id).chunks.map(chunk => chunk.text).join(''), 'packed-output')
 await plugin.dispose()
 console.log('packed smoke: verified successfully')
 process.exit(0)

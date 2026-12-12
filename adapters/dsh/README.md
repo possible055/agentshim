@@ -6,12 +6,12 @@
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - Stable DSH releases from `0.2.2` through the end of the `0.2` series, plus the prereleases listed in [package.json](./package.json).
-- Development and CI use DSH `0.2.2-rc.5` with Node.js `26.13.0`. For that DSH release, the shared Node.js range is `^24.22.1 || >=26.12.1`. Standard `web` and `headless` profiles include the tool executors. Custom compositions must mount an official native or PTC tool executor.
+- Development and CI use DSH `0.3.0-rc.1` with Node.js `26.13.1`. For that DSH release, the shared Node.js range is `^24.22.3 || >=26.13.1`. Standard `web` and `headless` profiles include the tool registry. Custom compositions must mount an official native or PTC root registry.
 - A local filesystem provider for the configured root.
 - One supported platform: Windows x64 MSVC, macOS ARM64, Linux x64 glibc, or Linux ARM64 glibc.
 - Background Bash requires `ctx.jobs` and a job controller.
 
-An unsupported platform, a missing optional native package, a load failure, or an addon API version other than `6` rejects plugin activation.
+An unsupported platform, a missing optional native package, a load failure, or an addon API version other than `8` rejects plugin activation.
 
 ## Install
 
@@ -57,6 +57,8 @@ The entry package exact-pins its platform package. There is no install script or
 
 Home-prefix `path` inputs to `read`, `grep`, and `glob` follow the installed DSH local filesystem provider, including Windows `~\` expansion when supported. Ordinary paths and glob patterns retain native semantics; expansion does not widen `readScope` or artifact capabilities.
 
+Tool replacements follow the current agent preset. Changing a blank session's preset refreshes its replacements without exposing restricted tools. In DSH 0.3 TypeScript Code Mode, use `inspect(await tools.read({ path: "README.md" }))` inside `run_code`.
+
 ## Process and background behavior
 
 Bash gets managed variables such as `DSH_SESSION_ID` from DSH's `shellEnv` service for each invocation when that service is mounted.
@@ -68,6 +70,8 @@ Every process call is prepared before DSH sandbox policy wraps the exact argv. `
 On Windows, DSH reports partial process confinement. In `workspace-write`, the Windows process backend permits writes in the workspace and private temporary directory. Additional writable roots apply only to DSH filesystem tools such as `write` and `edit`. If Git Bash fails to start inside the DSH sandbox, set `env.AGENTSHIM_BASH` to the absolute path of `busybox64u.exe`.
 
 `run_in_background: true` registers a DSH-owned job. Its public `timeoutMs` is measured from successful spawn; omitted values use `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` (1800 seconds by default, range 600–14400), and explicit values may only shorten it. Expiry becomes a native `timed_out` outcome and a failed DSH job detail. `bash_status` preserves the DSH snapshot and, after native settlement, exposes exit code, failure, artifacts, `limitExceeded`, official sandbox attribution, and denial/runner-failure flags. Use `job_output`, `job_list`, and `job_kill` for the standard DSH job lifecycle. Plugin unload and owner disposal race through the same first-wins tree owner and wait for process trees, pipes, capture publication, and native threads to settle.
+
+DSH polls background output at its configured `pumpPollMs` interval (150 ms by default in DSH 0.3.0-rc.1) and reads the final bytes before reporting completion. The native reader keeps a 1 MiB window, reports gaps to DSH, and does not consume bytes on read. Raw capture limits and artifact retention are independent of this window.
 
 ## PDF images and artifacts
 
@@ -85,7 +89,7 @@ dsh-agentshim-captures purge --all
 
 ## Development gates
 
-Development, CI, release packaging, and every packed compatibility consumer use Node.js `26.13.0` with pnpm `11.28.7`. Install pnpm separately; the scripts do not require Corepack.
+Development, CI, release packaging, and every packed compatibility consumer use Node.js `26.13.1` with pnpm `11.28.7`. Install pnpm separately; the scripts do not require Corepack.
 
 ```sh
 cargo build --locked -p agentshim-napi
@@ -96,11 +100,11 @@ pnpm test
 pnpm build
 pnpm test:release-packages
 pnpm test:packed
-pnpm test:packed:matrix # Linux: supported published DSH 0.2 prereleases
+pnpm test:packed:matrix # Linux: supported published DSH prereleases
 pnpm verify:cutover
 ```
 
-Source/native tests may stage the locally built library through `AGENTSHIM_DSH_NATIVE_DLL`. The packed smoke does not: it fresh-packs and installs the entry plus the current platform package in isolated temporary consumers, then executes a native read through the package export. The Linux matrix covers all published DSH prereleases listed in `package.json`. The matrix verifies package installation, activation, and a native read; it does not run the full adapter test suite against every DSH version. Existing `.tgz` files in this directory are never used as development or release evidence.
+Source/native tests may stage the locally built library through `AGENTSHIM_DSH_NATIVE_DLL`. The packed smoke does not: it fresh-packs and installs the entry plus the current platform package in isolated temporary consumers, then executes a native read through the package export. The Linux matrix covers all published DSH prereleases listed in `package.json`. The matrix verifies package installation, activation, a native read, and background output delivery; it does not run the full adapter test suite against every DSH version. Existing `.tgz` files in this directory are never used as development or release evidence.
 
 ## Remove
 

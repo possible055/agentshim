@@ -9,8 +9,10 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import NodePtcRuntime from '@deepseek-ai/dsh-ptc-runtime-node'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId as CallId } from '@deepseek-ai/dsh-llm'
-import { createScope } from '@deepseek-ai/dsh-scope'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionData from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import ShellExecutor from '@deepseek-ai/dsh-shell'
@@ -21,8 +23,8 @@ import * as TimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import * as PtcToolRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
 import { describe, expect, it, vi } from 'vitest'
 import * as agentshim from '../src/index.ts'
 import { MIN_TOOL_CALL_TIMEOUT_MS } from '../src/config.ts'
@@ -118,6 +120,9 @@ async function startRealComposition(
 ) {
   const captureRoot = await mkdtemp(join(tmpdir(), 'agentshim-real-captures-'))
   const ctx = new Context()
+  await ctx.plugin(SessionData)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjections)
   await ctx.plugin(SystemPrompt, {})
   if (mode !== 'native') {
     await ctx.plugin(LocalSubprocessRuntime)
@@ -126,16 +131,14 @@ async function startRealComposition(
     await ctx.plugin(NodePtcRuntime, {})
   }
   await ctx.plugin(ToolRuntime)
-  if (mode === 'native') await ctx.plugin(NativeToolExecutor)
-  else await ctx.plugin(PtcToolExecutor, {})
+  if (mode === 'native') await ctx.plugin(NativeToolRegistry)
+  else await ctx.plugin(PtcToolRegistry, {})
   registerInheritedCatalog(ctx)
   await ctx.plugin(TimeoutPolicy)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, {})
   await ctx.plugin(ToolJobs, { completionDelivery: 'quiet' })
   await ctx.plugin(LocalFileSystem, { cwd: root })
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjections)
   await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
   await ctx.plugin(UnconfinedShell)
   await beforeAdapter?.(ctx)
@@ -148,11 +151,16 @@ async function startRealComposition(
   })
 
   const id = 'dsh-agentshim-real-e2e'
+  const data = await ctx.sessionData.create(SessionId(id), { cwd: root })
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  await data.flush()
+  const leave = ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
   let agent!: Agent
   await ctx.plugin(Object.assign((inner: Context) => {
     const draft = {
       id,
-      session: inner.sessions.create(SessionId(id), { meta: { cwd: root } }),
+      session,
       options: { provider: 'stub-provider', model: 'stub-model' },
       status: 'busy',
       inbox: { nextStep: [], nextTurn: [] },
@@ -170,6 +178,8 @@ async function startRealComposition(
     agent,
     async dispose() {
       unregisterAgent()
+      leave()
+      await data.close()
       await adapter.dispose()
       await ctx.fiber.dispose()
       await rm(captureRoot, { recursive: true, force: true })
@@ -254,10 +264,32 @@ describe.runIf(enabled)('real DSH native composition', () => {
       expect(await callText(composition.ctx, composition.agent, 'bash_status', {
         job_id: jobId,
       })).toContain('Status: killed')
+      const events = await composition.agent.session.readEvents()
+      expect(events.find(event => event.type === 'job/registered')?.data).toMatchObject({
+        jobId,
+        toolCall: { callId: 'real-bash', rootCallId: 'real-bash' },
+      })
     } finally {
       await composition.dispose()
     }
   }, 180_000)
+
+  it('refreshes replacements when a blank session changes preset', async () => {
+    const composition = await startRealComposition()
+    const { ctx, agent } = composition
+    try {
+      const minimal = {}
+      createScope(agent.ctx, minimal).ctx.tools.restrict({ allow: ['bash'] })
+      const parent = bindScopeParent(agent, minimal)
+      ctx.emit('agent-preset/selected', agent.id, 'minimal')
+      expect(ctx.tools.getAll(agent).map(tool => tool.name).sort()).toEqual(['bash', 'bash_status'])
+      parent.rebind({})
+      ctx.emit('agent-preset/selected', agent.id, 'standard')
+      expect(await callText(ctx, agent, 'read', { path: 'adapters/dsh/package.json' })).toContain('dsh-agentshim')
+    } finally {
+      await composition.dispose()
+    }
+  })
 
   it.runIf(process.env.AGENTSHIM_LONG_E2E === '1')('keeps a DSH bash call alive past 60 seconds', async () => {
     const composition = await startRealComposition()
@@ -280,7 +312,7 @@ describe.runIf(enabled)('real DSH native composition', () => {
         description: 'Read the package through PTC mode',
         code: [
           'const value = await tools.read({ path: "package.json" })',
-          'return { kind: value.kind, found: value.text.includes("dsh-agentshim") }',
+          'inspect(JSON.stringify({ kind: value.kind, found: value.text.includes("dsh-agentshim") }))',
         ].join('\n'),
       })
       expect(JSON.parse(output)).toEqual({ kind: 'read', found: true })

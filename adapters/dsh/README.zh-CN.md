@@ -14,10 +14,10 @@
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`。
 - 支援 DSH `0.2.2` 起的 `0.2` 系列穩定版，以及 [package.json](./package.json) 明列的預發行版。
-- 開發與 CI 使用 DSH `0.2.2-rc.5` 和 Node.js `26.13.0`。搭配此 DSH 版本時，共同支援的 Node.js 範圍是 `^24.22.1 || >=26.12.1`。標準 `web` 和 `headless` profile 已提供工具執行器。自訂組裝需掛載官方原生或 PTC 工具執行器。
+- 開發與 CI 使用 DSH `0.3.0-rc.1` 和 Node.js `26.13.1`。搭配此 DSH 版本時，共同支援的 Node.js 範圍是 `^24.22.3 || >=26.13.1`。标准 `web` 和 `headless` 配置已提供工具注册表。自定义组合需挂载官方原生或 PTC 根注册表。
 - 后台 Bash 命令需要 `ctx.jobs` 及任务控制器支持。
 
-不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `6` 均会拒绝插件激活。
+不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `8` 均会拒绝插件激活。
 
 ## 安装
 
@@ -75,6 +75,10 @@ DSH `working_directory` 的目錄變更只影響後續呼叫，不改變執行�
 
 `run_in_background: true` 会注册一个由 DSH 管理的后台任务。其公开的 `timeoutMs` 从成功创建子进程起算；若省略则使用 `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX`（默认为 1800 秒，有效范围 600–14400），显式指定的值只能缩短此超时。超时会导致原生 `timed_out` 结果并标记 DSH 任务失败。原生结果 settle 后，`bash_status` 会保留 DSH snapshot，并额外暴露 exit code、failure、artifacts、`limitExceeded`、官方 sandbox attribution 与 denial/runner-failure flags。标准生命周期仍使用 `job_output`、`job_list` 和 `job_kill`；插件卸载与所有者销毁采用竞争机制，安全等待进程树、管道、产物发布与原生线程全部完成。
 
+切换空白会话的智能体预设时，插件会按新预设重新选择替换的工具，不会重新开放受限工具。在 DSH 0.3 的 TypeScript Code Mode 中，可在 `run_code` 内使用 `inspect(await tools.read({ path: "README.md" }))`。
+
+DSH 按 `pumpPollMs` 设置的间隔读取后台输出（DSH 0.3.0-rc.1 默认为 150 毫秒），并在报告任务结束前读取剩余内容。原生读取器保留最近 1 MiB 的输出，支持按字节偏移重复读取，并向 DSH 报告丢失的区段。原始输出的捕获上限和产物保留策略不受此窗口影响。
+
 ## PDF 图像与产物
 
 PDF 图像经过格式与安全性校验后，仅路由至具备图像处理能力（image-capable）的模型，并持久化为 DSH 附件。规范的工具返回值中不会存储原始 base64。Code Mode 会接收延迟的附件上下文。
@@ -91,7 +95,7 @@ dsh-agentshim-captures purge --all
 
 ## 开发质量门禁
 
-開發、CI、發布打包與全部相容性 consumer 統一使用 Node.js `26.13.0` 及 pnpm `11.28.7`。pnpm 需另行安裝；腳本不依賴 Corepack。
+開發、CI、發布打包與全部相容性 consumer 統一使用 Node.js `26.13.1` 及 pnpm `11.28.7`。pnpm 需另行安裝；腳本不依賴 Corepack。
 
 ```sh
 cargo build --locked -p agentshim-napi
@@ -102,11 +106,11 @@ pnpm test
 pnpm build
 pnpm test:release-packages
 pnpm test:packed
-pnpm test:packed:matrix # Linux：受支援且已發布的 DSH 0.2 預發行版
+pnpm test:packed:matrix # Linux：受支援且已發布的 DSH 預發行版
 pnpm verify:cutover
 ```
 
-源码/原生测试可以通过 `AGENTSHIM_DSH_NATIVE_DLL` 暂存本地构建的库。打包冒烟测试则不同：它会在隔离的临时消费者环境中全新打包并安装入口包及当前平台包，然后通过包导出接口执行原生读取。Linux 測試矩陣涵蓋 `package.json` 明列的全部已發布 DSH 預發行版。矩陣驗證套件安裝、啟用與原生讀取，不代表每個 DSH 版本都跑過完整 adapter 測試。该目录中现有的 `.tgz` 文件绝不会用作开发或发布的验证证据。
+源码/原生测试可以通过 `AGENTSHIM_DSH_NATIVE_DLL` 暂存本地构建的库。打包冒烟测试则不同：它会在隔离的临时消费者环境中全新打包并安装入口包及当前平台包，然后通过包导出接口执行原生读取。Linux 測試矩陣涵蓋 `package.json` 明列的全部已發布 DSH 預發行版。矩陣驗證套件安裝、啟用、原生讀取與背景輸出，不代表每個 DSH 版本都跑過完整 adapter 測試。该目录中现有的 `.tgz` 文件绝不会用作开发或发布的验证证据。
 
 ## 卸载
 

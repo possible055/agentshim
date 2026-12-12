@@ -1,6 +1,9 @@
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
+import { createScope, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
+import * as pipeline from '@deepseek-ai/dsh-tools/pipeline'
 import { TOOL_ABORTED, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -58,6 +61,7 @@ function replacementNames(present: readonly string[]): Array<(typeof PUBLIC_TOOL
 }
 
 interface AgentInstallation {
+  readonly parent: ScopeKey | undefined
   readonly disposers: ReadonlyArray<() => void>
   readonly roots: ReadonlySet<string>
 }
@@ -71,6 +75,22 @@ function installAgentTools(
   const installed = new Map<Agent, AgentInstallation>()
   const promptByName = new Map(promptSections(ctx).map(section => [section.name, section]))
 
+  let ptcBindings: pipeline.NativeToolRegistry | undefined
+
+  function visibleTools(agent: Agent) {
+    const tools = agent.ctx.tools
+    if (typeof tools.setRoot !== 'function' || tools.get('run_code', agent) === undefined) return tools
+    if (ptcBindings === undefined) {
+      const scope = createScope(ctx, {})
+      const scopedTools = scope.ctx.get('tools')
+      if (scopedTools === undefined) throw new Error('dsh-agentshim: missing DSH tool registry')
+      const bindings = new pipeline.NativeToolRegistry()
+      scopedTools.setRoot(bindings)
+      ptcBindings = bindings
+    }
+    return ptcBindings
+  }
+
   function uninstall(agent: Agent): void {
     const installation = installed.get(agent)
     if (installation === undefined) return
@@ -83,16 +103,8 @@ function installAgentTools(
 
   function install(agent: Agent): void {
     if (installed.has(agent)) return
-    const tools = agent.ctx.tools as Context['tools'] & {
-      readonly setRoot?: unknown
-      readonly registered?: (name: string, scope: Agent) => ToolDefinition | undefined
-    }
-    const usesPtcRoot = typeof tools.setRoot === 'function' && tools.get('run_code', agent) !== undefined
-    const lookupTool = usesPtcRoot ? tools.registered : tools.get
-    if (typeof lookupTool !== 'function') {
-      throw new Error('dsh-agentshim: DSH PTC tool registration lookup is unavailable')
-    }
-    const present = RESTRICT_CANDIDATES.filter(name => lookupTool.call(tools, name, agent) !== undefined)
+    const tools = visibleTools(agent)
+    const present = RESTRICT_CANDIDATES.filter(name => tools.get(name, agent) !== undefined)
     const replacements = replacementNames(present)
     if (replacements.length === 0 && !present.includes('pwsh') && !present.includes('bash_status')) {
       ctx.logger.info(
@@ -178,7 +190,7 @@ function installAgentTools(
                 }
               }
             }
-            if (!installed.has(agent)) {
+            if (installed.get(agent)?.roots !== roots) {
               throw new HarnessError('dsh-agentshim: agent tools have been disposed', 'AGENTSHIM_ENGINE_CLOSED')
             }
             if ((name === 'read' || name === 'grep')
@@ -209,10 +221,18 @@ function installAgentTools(
       pool.release(root)
       throw error
     }
-    installed.set(agent, { disposers, roots })
+    installed.set(agent, { parent: scopeParentOf(agent), disposers, roots })
   }
 
   ctx.on('agent/created', ({ agent }) => {
+    install(agent)
+  })
+  ctx.on('agent-preset/selected', sessionId => {
+    const agent = ctx.get('agents')?.get(sessionId)
+    if (agent === undefined) return
+    const installation = installed.get(agent)
+    if (installation !== undefined && installation.parent === scopeParentOf(agent)) return
+    uninstall(agent)
     install(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {

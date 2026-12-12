@@ -3,12 +3,13 @@ import type { Buffer } from 'node:buffer'
 import { createRequire as nodeCreateRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type { JobSourceRead } from '@deepseek-ai/dsh-jobs'
 import type { DshEnvironment } from '@deepseek-ai/dsh-shell'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { TOOL_ABORTED, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 
-export const REQUIRED_NATIVE_API_VERSION = 7
+export const REQUIRED_NATIVE_API_VERSION = 8
 
 export interface NativeFailure {
   readonly code: string
@@ -215,7 +216,7 @@ export interface NativeArtifactPublished {
 }
 
 export interface NativeJobOutcome {
-  readonly status: string
+  readonly status: 'completed' | 'failed' | 'killed' | 'timed_out'
   readonly detail: string
   readonly exitCode?: string
   readonly limitExceeded: boolean
@@ -227,14 +228,14 @@ export interface NativeJobOutcome {
 
 export interface NativeJobHandle {
   cancel(reason: string): void
-  readOutput(): string
+  readOutput(fromByte: number): JobSourceRead
   done(): Promise<NativeJobOutcome>
   dispose(): Promise<void>
 }
 
 interface RawNativeJobHandle {
   cancel(reason: string): NativeResult<boolean>
-  readOutput(): NativeResult<string>
+  readOutput(fromByte: number): NativeResult<JobSourceRead>
   done(): Promise<NativeResult<NativeJobOutcome>>
   dispose(): Promise<NativeResult<true>>
 }
@@ -292,8 +293,8 @@ class NativeJobHandleAdapter implements NativeJobHandle {
     unwrapNativeResult(this.raw.cancel(reason))
   }
 
-  readOutput(): string {
-    return unwrapNativeResult(this.raw.readOutput())
+  readOutput(fromByte: number): JobSourceRead {
+    return unwrapNativeResult(this.raw.readOutput(fromByte))
   }
 
   async done(): Promise<NativeJobOutcome> {

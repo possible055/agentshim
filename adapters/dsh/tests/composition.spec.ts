@@ -13,9 +13,6 @@ import { JobId } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { TOOL_ABORTED, type ToolExecutionToken, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { promptSections, pwshSectionOrder } from '../src/tools.ts'
 import * as agentshim from '../src/index.ts'
@@ -26,6 +23,7 @@ import {
   mintAgent,
   mintStandardAgent,
   mountComposition,
+  mountNativeTools,
   registerInheritedTools,
   runTool,
   stagedNativeAddon,
@@ -244,7 +242,8 @@ describe('DSH native contracts', () => {
       })
 
       const started = await executeTool(ctx, agent, 'bash', {
-        command: 'for i in 1 2 3; do printf "native-bg-%s\\n" "$i"; sleep 0.05; done',
+        command: 'printf "native-bg-1\\n"; while [ ! -f release ]; do sleep 0.05; done; printf "native-bg-2\\nnative-bg-3\\n"',
+        timeoutMs: 10_000,
         description: 'Produce native background output',
         run_in_background: true,
       })
@@ -259,11 +258,11 @@ describe('DSH native contracts', () => {
       )
       const liveSnapshot = ctx.jobs.get(JobId(value.jobId), agent.id)
       expect(liveSnapshot.status).toBe('running')
+      await writeFile(join(root, 'release'), '')
       const snapshot = await waitForJobTerminal(ctx, agent, value.jobId)
-      expect(snapshot).toMatchObject({ id: value.jobId, status: 'completed', detail: 'exit code: 0' })
+      expect(snapshot).toMatchObject({ id: value.jobId, status: 'completed', detail: 'exit code: 0', exitCode: 0 })
       const output = readJobOutput(ctx, agent, value.jobId).text
-      expect(output).toContain('native-bg-1')
-      expect(output).toContain('native-bg-3')
+      expect(output).toBe('native-bg-1\nnative-bg-2\nnative-bg-3\n')
 
       const status = await executeTool(ctx, agent, 'bash_status', { job_id: value.jobId })
       expect((status as unknown as { value: unknown }).value).toMatchObject({
@@ -388,9 +387,7 @@ describe('DSH native contracts', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(UnconfinedShell)
     pluginFibers.push(await ctx.plugin(agentshim, {
@@ -447,14 +444,14 @@ describe('DSH native contracts', () => {
     await ctx.plugin(StubLlm)
     const { agent } = await mintStandardAgent(ctx, 'i-code', root)
 
-    const pipeline = new ToolExecutionPipeline(ctx)
+    const pipeline = new ToolExecutionPipeline(ctx, { get: (name, scope) => ctx.tools.get(name, scope) })
     const prepared = await pipeline.prepare({
       signal: callSignal,
       callId: CallId('nested-pdf'),
       name: 'read',
       arguments: { path: 'doc.pdf', pdf_mode: 'image' },
       agent,
-      parent: Symbol('code-mode') as ToolExecutionToken,
+      parent: { token: Symbol('code-mode') as ToolExecutionToken, host: undefined },
     })
     const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
     const result = await pipeline.complete(prepared.exec, outcome)

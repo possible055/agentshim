@@ -4,10 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { renderToolsSdk, renderToolsSdkPy } from '@deepseek-ai/dsh-tool-executor-ptc'
+import { PtcToolRegistry, renderToolsSdk } from '@deepseek-ai/dsh-tool-registry-ptc'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { PUBLIC_TOOL_NAMES } from '../src/contracts.ts'
@@ -22,6 +19,7 @@ import {
   mintPresetAgent,
   mintStandardAgent,
   mountComposition,
+  mountNativeTools,
   pluginFibers,
   registerInheritedTools,
   removeRoot,
@@ -84,13 +82,13 @@ describe('agent scope replacement', () => {
 
     const replaced = await runTool(ctx, agent, 'bash', { command: 'true', description: 'Run successful command' })
     expect(replaced).toContain('Exit code: 0')
-    const read = ctx.tools.schemas(agent).find(schema => schema.name === 'read')
+    const read = ctx.tools.get('read', agent)
     expect(read?.description).toBeDefined()
     expect(read?.description).not.toBe('inherited read')
     expect(read?.description).not.toContain('AGENTSHIM_')
   })
 
-  it('emits fully typed TypeScript and Python Code Mode contracts for all six tools', async () => {
+  it('emits fully typed TypeScript Code Mode contracts for all six tools', async () => {
     const root = await makeRoot()
     const ctx = await mountComposition(root)
     const { agent } = await mintStandardAgent(ctx, 'code-contracts', root)
@@ -106,14 +104,13 @@ describe('agent scope replacement', () => {
     })
 
     const typescript = renderToolsSdk(schemas)
-    const python = renderToolsSdkPy(schemas)
-    for (const name of PUBLIC_TOOL_NAMES) {
-      expect(typescript).toContain(`${name}: {`)
-      expect(python).toContain(`async def ${name}`)
+    for (const map of ['ToolArgsMap', 'ToolOutputMap']) {
+      const declarations = typescript.split(`interface ${map} {`)[1]?.split('\n}')[0]
+      for (const name of PUBLIC_TOOL_NAMES) {
+        expect(declarations).toContain(`${name}: {`)
+      }
+      expect(declarations).not.toContain(': unknown')
     }
-    expect(typescript).not.toContain(': unknown')
-    expect(python).not.toContain(': Any')
-    expect(python).not.toContain('-> Any')
   })
 
   it('rejects shared and adapter-only argument violations through production validation', async () => {
@@ -163,9 +160,7 @@ describe('agent scope replacement', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     registerInheritedTools(ctx, ['bash', 'str_replace_editor'])
     pluginFibers.push(await ctx.plugin(agentshim, {
@@ -234,7 +229,9 @@ describe('agent scope replacement', () => {
     registerInheritedTools(ctx, ['read', 'grep', 'glob', 'bash', 'pwsh', 'write'])
     const { agent } = await mintAgent(ctx, 'a3', root)
     agent.ctx.tools.register(inheritedTool('bash'))
-    expect(() => ctx.emit('agent/created', { agent, source: 'startup' })).toThrow(/duplicate|already/i)
+    expect(() => ctx.emit('agent/created', { agent, source: 'startup' })).toThrow(
+      expect.objectContaining({ errors: [expect.objectContaining({ message: expect.stringMatching(/duplicate|already/i) })] }),
+    )
 
     const names = visibleNames(ctx, agent)
     expect(names).not.toContain('run_program')
@@ -270,9 +267,7 @@ describe('agent scope replacement', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(UnconfinedShell)
     registerInheritedTools(ctx, ['read', 'grep', 'glob', 'bash', 'pwsh', 'write'])
@@ -303,9 +298,7 @@ describe('agent scope replacement', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     await ctx.plugin(UnconfinedShell)
     registerInheritedTools(ctx, ['read', 'grep', 'glob', 'bash', 'pwsh', 'write'])
@@ -342,9 +335,7 @@ describe('agent scope replacement', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(LocalFileSystem, { cwd: root })
     registerInheritedTools(ctx, ['read', 'grep', 'glob', 'bash', 'pwsh', 'write'])
     const existing = await mintAgent(ctx, 'hmr-agent', root)
@@ -406,9 +397,7 @@ describe('agent scope replacement', () => {
     const root = await makeRoot()
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await mountNativeTools(ctx)
     await ctx.plugin(UnconfinedShell)
     class RemoteFs extends Service {
       constructor(ctx: Context) {
@@ -458,33 +447,18 @@ describe('preset-scoped catalog (web surface topology)', () => {
 
   it('replaces visible PTC bindings when the selected root only exposes run_code', async () => {
     const root = await makeRoot()
-    await writeFile(join(root, 'notes.txt'), 'PTC binding fixture\n')
     const ctx = await mountComposition(root)
     const { agent } = await mintPresetAgent(ctx, 'ptc-root', root, ['read', 'grep', 'write'])
-    const agentContext = agent.ctx
-    const tools = agentContext.tools
-    tools.restrict({ deny: ['grep'] })
-    const programEntry = inheritedTool('run_code')
-    const ptcTools = {
-      get: (name: string) => name === 'run_code' ? programEntry : undefined,
-      registered: tools.get.bind(tools),
-      restrict: tools.restrict.bind(tools),
-      register: tools.register.bind(tools),
-      setRoot: vi.fn(),
-    }
-    Object.assign(agent, { ctx: new Proxy(agentContext, {
-      get(target, key, receiver) {
-        return key === 'tools' ? ptcTools : Reflect.get(target, key, receiver)
-      },
-    }) })
-    try {
-      ctx.emit('agent/created', { agent, source: 'startup' })
-    } finally {
-      Object.assign(agent, { ctx: agentContext })
-    }
+    agent.ctx.tools.restrict({ deny: ['grep'] })
+    const registry = new PtcToolRegistry(agent.ctx, { name: 'run_code' })
+    agent.ctx.tools.setRoot(registry)
+    ctx.emit('agent/created', { agent, source: 'startup' })
 
-    expect(visibleNames(ctx, agent)).toEqual(['read', 'run_program', 'write'])
-    expect(await runTool(ctx, agent, 'read', { path: 'notes.txt' })).toContain('PTC binding fixture')
+    expect(visibleNames(ctx, agent)).toEqual(['run_code'])
+    const bindings = registry.bindings(agent)
+    expect(bindings.map(tool => tool.name).sort()).toEqual(['read', 'run_program', 'write'])
+    expect(bindings.find(tool => tool.name === 'read')?.description).toContain('numbered lines')
+    expect(bindings.find(tool => tool.name === 'write')?.description).toBe('inherited write')
   })
 
   it('shadows prompt sections the preset registered in the standing scope', async () => {

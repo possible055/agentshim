@@ -1,5 +1,5 @@
 Third-party notices
-Cargo.lock SHA256: e6572a13f705dedde43234d0e1a94a3b7a88509df3bb7b50827025576e5ca525
+Cargo.lock SHA256: 18cdfea39be72220585576fa7a6c14b802d90109ad9a7acbf7ea89eafd901862
 Regenerate with cargo-about 0.9.3 (cli feature): python3 scripts/generate-third-party-notices.py
 
 agentshim-office-read
@@ -1882,7 +1882,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 License: MIT
-Used by: md-5 0.11.0, sha2 0.11.2
+Used by: md-5 0.11.0, sha2 0.11.3
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
@@ -3091,7 +3091,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.8-alpha.1, agentshim-gigatoken 0.1.0+gigatoken.0.10.0
+Used by: agentshim 0.1.8-alpha.2, agentshim-gigatoken 0.1.0+gigatoken.0.10.0
 
 MIT License
 
@@ -3116,7 +3116,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.8-alpha.1, agentshim 0.1.8-alpha.1, agentshim 0.1.8-alpha.1, agentshim 0.1.8-alpha.1
+Used by: agentshim 0.1.8-alpha.2, agentshim 0.1.8-alpha.2, agentshim 0.1.8-alpha.2, agentshim 0.1.8-alpha.2
 
 MIT License
 
@@ -3141,7 +3141,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim 0.1.8-alpha.1
+Used by: agentshim 0.1.8-alpha.2
 
 MIT License
 
@@ -3166,7 +3166,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 License: MIT
-Used by: agentshim-core 0.1.8-alpha.1, agentshim-napi 0.1.8-alpha.1, agentshim-test-support 0.1.8-alpha.1, brotli-decompressor 5.0.3, chrono 0.4.45, libm 0.2.16, napi 3.16.3, napi-derive 3.7.2, napi-derive-backend 8.0.0, napi-sys 3.4.1, qcms 0.3.0, windows-core 0.62.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
+Used by: agentshim-core 0.1.8-alpha.2, agentshim-napi 0.1.8-alpha.2, agentshim-test-support 0.1.8-alpha.2, brotli-decompressor 5.0.3, chrono 0.4.45, libm 0.2.16, napi 3.16.3, napi-derive 3.7.2, napi-derive-backend 8.0.0, napi-sys 3.4.1, qcms 0.3.0, windows-core 0.62.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.59.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1
 
 MIT License
 
@@ -3424,7 +3424,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 License: MIT
-Used by: adler2 2.0.1, ambient-authority 0.0.2, anyhow 1.0.105, cap-primitives 4.0.3, cap-std 4.0.3, dyn-clone 1.0.20, fast-float2 0.2.4, fastrand 2.5.0, fs-set-times 0.20.3, io-extras 0.19.0, io-lifetimes 2.0.4, io-lifetimes 3.0.1, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, once_cell 1.21.4, pastey 0.2.3, pin-project-lite 0.2.18, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustix 1.1.6, rustix-linux-procfs 0.1.1, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.154, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, zmij 1.0.23
+Used by: adler2 2.0.1, ambient-authority 0.0.2, anyhow 1.0.105, cap-primitives 4.0.3, cap-std 4.0.3, dyn-clone 1.0.20, fast-float2 0.2.4, fastrand 2.5.0, fs-set-times 0.20.3, io-extras 0.19.0, io-lifetimes 2.0.4, io-lifetimes 3.0.1, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, once_cell 1.21.4, pastey 0.2.3, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, ref-cast-impl 1.0.27, rustix 1.1.6, rustix-linux-procfs 0.1.1, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, thiserror 2.0.21, thiserror-impl 2.0.21, typed-path 0.13.0, unicode-ident 1.0.27, zmij 1.0.23
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

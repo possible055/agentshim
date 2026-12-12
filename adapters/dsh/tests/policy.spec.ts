@@ -85,15 +85,16 @@ describe('native per-call process policy', () => {
     expect(repeated.sandbox.confine).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ mode: 'read-only' }), signal)
   })
 
-  it('rejects a narrower escalation target before confinement', async () => {
+  it('keeps the standing confinement without approval for a narrower target', async () => {
     const { policy, approval, sandbox } = confined('workspace-write')
-    await expect(policy.wrapArgv('bash', ['bash', '-c', 'true'], {
+    const decision = await policy.wrapArgv('bash', ['bash', '-c', 'true'], {
       command: 'true',
       sandbox_permissions: 'read-only',
       justification: 'narrower than standing',
-    }, stubExec())).rejects.toThrow(/not strictly wider/)
+    }, stubExec())
+    expect(decision.mode).toBe('workspace-write')
     expect(approval.request).not.toHaveBeenCalled()
-    expect(sandbox.confine).not.toHaveBeenCalled()
+    expect(sandbox.confine).toHaveBeenCalledWith(['bash', '-c', 'true'], expect.objectContaining({ mode: 'workspace-write' }), signal)
   })
 
   it('fails closed when a live sandbox capability changes', async () => {

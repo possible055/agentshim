@@ -8,9 +8,11 @@ import { ToolCallId as CallId } from '@deepseek-ai/dsh-llm'
 export { CallId }
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import type { Scope } from '@deepseek-ai/dsh-scope'
+import SessionData from '@deepseek-ai/dsh-session-data-persisted'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -88,6 +90,14 @@ export async function makeRoot(parent = tmpdir()): Promise<string> {
   return root
 }
 
+export async function mountNativeTools(ctx: Context): Promise<void> {
+  await ctx.plugin(SessionData)
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(SystemPrompt, {})
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
+}
+
 export async function mountComposition(
   root: string,
   configOverrides: Partial<Config> = {},
@@ -95,9 +105,7 @@ export async function mountComposition(
 ): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(SystemPrompt, {})
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await mountNativeTools(ctx)
   await ctx.plugin(LocalFileSystem, { cwd: root })
   await beforeAdapter?.(ctx)
   if (ctx.get('shell') === undefined) await ctx.plugin(UnconfinedShell)
@@ -212,7 +220,7 @@ export async function waitForJobTerminal(
 }
 
 export function visibleNames(ctx: Context, agent: Agent): string[] {
-  return ctx.tools.schemas(agent).map(schema => schema.name).sort()
+  return ctx.tools.getAll(agent).map(tool => tool.name).sort()
 }
 
 export async function runTool(ctx: Context, agent: Agent, name: string, args: Record<string, unknown>): Promise<string> {
