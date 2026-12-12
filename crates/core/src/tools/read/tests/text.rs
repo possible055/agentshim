@@ -102,6 +102,8 @@ fn empty_long_binary_invalid_and_out_of_range_are_bounded() {
     fs::write(fixture.path().join("long.txt"), "x".repeat(100_000)).expect("long");
     fs::write(fixture.path().join("binary.bin"), b"\x89PNG\r\n\x1A\nrest").expect("binary");
     fs::write(fixture.path().join("invalid.txt"), [0xFF]).expect("invalid");
+    let late_nul = format!("first\nsecond\n{}\0", "x".repeat(16_384));
+    fs::write(fixture.path().join("late-nul.txt"), late_nul).expect("late NUL");
     let root = access(fixture.path());
     let cancellation = CancellationToken::new();
 
@@ -117,6 +119,12 @@ fn empty_long_binary_invalid_and_out_of_range_are_bounded() {
     assert!(matches!(
         execute(&root, &request("invalid.txt"), &cancellation),
         Err(ReadError::Decode(_))
+    ));
+    let mut short = request("late-nul.txt");
+    short.line_count = Some(1);
+    assert!(matches!(
+        execute(&root, &short, &cancellation),
+        Err(ReadError::Decode(DecodeError::Binary))
     ));
 
     let mut beyond = request("empty.txt");
@@ -218,6 +226,15 @@ fn candidate_budget_names_the_partial_stop_cause() {
     assert!(output.contains("1\tkeep"));
     assert!(output.contains("Partial: next_start_line=2. (read candidate budget)"));
     assert!(!output.contains("unreached"));
+}
+
+#[test]
+fn candidate_budget_bounds_empty_lines_without_a_requested_limit() {
+    let mut collector = crate::tools::read::text::LineCollector::new(1, None);
+    assert_eq!(
+        collector.push(&"\r\n".repeat(65_536)),
+        crate::encoding::DecodeControl::Stop
+    );
 }
 
 #[test]

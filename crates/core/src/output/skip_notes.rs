@@ -80,20 +80,28 @@ impl SkipNotes {
     pub fn record(&mut self, path: impl Into<String>, reason: SkipReason) {
         self.total = self.total.saturating_add(1);
         self.undecodable |= reason == SkipReason::Undecodable;
-        if self.entries.len() < MAX_SAMPLED_SKIP_ENTRIES {
-            self.entries.push(SkipEntry {
-                path: path.into(),
-                reason,
-            });
+        self.insert_sample(SkipEntry {
+            path: path.into(),
+            reason,
+        });
+    }
+
+    fn insert_sample(&mut self, entry: SkipEntry) {
+        let index = self.entries.partition_point(|existing| {
+            (&existing.path, existing.reason.as_str()) < (&entry.path, entry.reason.as_str())
+        });
+        if index == MAX_SAMPLED_SKIP_ENTRIES {
+            return;
         }
+        if self.entries.len() == MAX_SAMPLED_SKIP_ENTRIES {
+            self.entries.pop();
+        }
+        self.entries.insert(index, entry);
     }
 
     pub fn merge(&mut self, other: &Self) {
         for entry in &other.entries {
-            if self.entries.len() >= MAX_SAMPLED_SKIP_ENTRIES {
-                break;
-            }
-            self.entries.push(entry.clone());
+            self.insert_sample(entry.clone());
         }
         self.total = self.total.saturating_add(other.total);
         self.undecodable |= other.undecodable;
@@ -180,5 +188,14 @@ mod tests {
             tail.last().map(String::as_str),
             Some("Partial: next_offset=3.")
         );
+
+        let mut later = SkipNotes::default();
+        let mut earlier = SkipNotes::default();
+        for index in (0..40).rev() {
+            let batch = if index < 8 { &mut earlier } else { &mut later };
+            batch.record(format!("f{index}"), SkipReason::Binary);
+        }
+        later.merge(&earlier);
+        assert_eq!(search_tail(&later, true, "files", [], Some(3)), tail);
     }
 }

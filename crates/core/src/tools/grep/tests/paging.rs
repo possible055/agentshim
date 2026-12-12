@@ -19,6 +19,17 @@ fn files_count_and_pagination_modes() {
     assert!(output.contains("src/a.rs:2"));
     assert!(output.contains("src/b.rs:2"));
     assert!(output.contains("ignored.rs:1"));
+
+    for mode in [GrepMode::Files, GrepMode::Count] {
+        let mut summary = request("needle");
+        summary.mode = Some(mode);
+        let expected = execute(&root, &summary, 4, &cancellation).expect("summary");
+        summary.context_lines = Some(1);
+        assert_eq!(
+            execute(&root, &summary, 4, &cancellation).expect("summary with context"),
+            expected
+        );
+    }
 }
 
 #[test]
@@ -64,6 +75,28 @@ fn directory_grep_skips_denied_trees_while_single_file_grep_still_reads_them() {
         .expect("single-file grep inside denied directory");
     assert!(single.contains("node_modules"));
     assert!(single.contains("needle"));
+}
+
+#[test]
+fn directory_grep_excludes_capture_storage() {
+    let (_fixture, root) = fixture();
+    let excluded = if cfg!(windows) { "SRC" } else { "src" };
+    let root = Arc::new(
+        FileAccess::new(Arc::clone(root.root()), root.scope())
+            .with_excluded_root(root.root().path().join(excluded)),
+    );
+    let expected = crate::path::display_path(&root.root().path().join("ignored.rs"));
+    for traversal in [GrepTraversal::Serial, GrepTraversal::ParallelBatched] {
+        let output = execute_with_traversal(
+            &root,
+            &request("needle"),
+            4,
+            &CancellationToken::new(),
+            traversal,
+        )
+        .expect("directory grep");
+        assert_eq!(output, format!("{expected}:1:needle"));
+    }
 }
 
 #[test]
@@ -252,6 +285,28 @@ fn oversized_first_result_is_omitted_and_pagination_advances() {
     let second = execute(&root, &query, 1, &CancellationToken::new()).expect("second page");
     assert!(second.contains("mixed.rs:2:"));
     assert!(second.contains("needle small"));
+}
+
+#[test]
+fn skipped_long_match_does_not_displace_text_on_the_requested_page() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let first = "x".repeat(PAGE_MEMORY_BYTES - 8 * 1024);
+    let second = format!("needle {} end", "x".repeat(10 * 1024));
+    fs::write(
+        fixture.path().join("matches.rs"),
+        format!("needle {first}\n{second}\n"),
+    )
+    .expect("matches");
+    fs::write(fixture.path().join("truncated.rs"), b"needle\n\xE5\xA4").expect("truncated UTF-8");
+    let root = root_at(fixture.path());
+    let mut query = request("needle");
+    query.offset = Some(1);
+    query.limit = Some(1);
+    query.context_lines = Some(1);
+
+    let page = execute(&root, &query, 4, &CancellationToken::new()).expect("second page");
+    assert!(page.contains(&second), "second match was omitted");
+    assert!(page.contains("truncated.rs — undecodable"));
 }
 
 #[test]

@@ -145,8 +145,10 @@ impl Capture {
         };
         let (head_count, tail_count) =
             allocate_view_bytes(limit, head_source.len(), tail_source.len());
-        let head = align_head(&head_source[..head_count]);
-        let tail = align_tail(&tail_source[tail_source.len().saturating_sub(tail_count)..]);
+        let (head, tail) = self.align_view(
+            &head_source[..head_count],
+            &tail_source[tail_source.len().saturating_sub(tail_count)..],
+        );
         let shown_bytes = head.len().saturating_add(tail.len());
         let omitted_bytes = self.bytes_read.saturating_sub(shown_bytes);
         let mut bytes = Vec::with_capacity(
@@ -175,15 +177,37 @@ impl Capture {
         }
     }
 
+    fn align_view<'a>(&self, head: &'a [u8], tail: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+        let utf8_head = &head[..trim_incomplete_utf8_suffix(head)];
+        let start = tail
+            .iter()
+            .take_while(|&&byte| is_utf8_continuation(byte))
+            .count();
+        let utf8_tail = &tail[start..];
+        match self.encoding {
+            #[cfg(windows)]
+            CaptureEncoding::WindowsOem(page @ (932 | 936 | 949 | 950 | 1361))
+                if start > 3
+                    || std::str::from_utf8(utf8_head).is_err()
+                    || std::str::from_utf8(utf8_tail).is_err() =>
+            {
+                let head = trim_split_oem(head, &head[..head.len().saturating_sub(1)], page);
+                let tail = trim_split_oem(tail, &tail[tail.len().min(1)..], page);
+                (align_head(head), align_tail(tail))
+            }
+            _ => (align_head(utf8_head), align_tail(utf8_tail)),
+        }
+    }
+
     fn render_bytes(&self, bytes: &[u8]) -> (String, usize, String) {
-        let (escaped, invalid_bytes) = escape_invalid_utf8(bytes);
-        if invalid_bytes == 0 {
-            return (escaped, 0, "utf-8".to_owned());
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return (text.to_owned(), 0, "utf-8".to_owned());
         }
         #[cfg(windows)]
         if let CaptureEncoding::WindowsOem(code_page) = self.encoding
             && let Some(decoded) = decode_mixed_utf8_oem(bytes, code_page)
         {
+            let invalid_bytes = bytes.utf8_chunks().map(|chunk| chunk.invalid().len()).sum();
             return (
                 decoded,
                 invalid_bytes,
@@ -191,6 +215,7 @@ impl Capture {
             );
         }
         let _ = self.encoding;
+        let (escaped, invalid_bytes) = escape_invalid_utf8(bytes);
         (escaped, invalid_bytes, "utf-8-with-byte-escapes".to_owned())
     }
 
@@ -259,45 +284,52 @@ pub fn push_capture_diagnostics(
 fn decode_mixed_utf8_oem(mut bytes: &[u8], code_page: u32) -> Option<String> {
     use windows_sys::Win32::Globalization::IsDBCSLeadByteEx;
 
-    let mut output = String::new();
-    while !bytes.is_empty() {
-        match std::str::from_utf8(bytes) {
-            Ok(text) => {
-                output.push_str(text);
-                break;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                output.push_str(std::str::from_utf8(&bytes[..valid]).ok()?);
-                let invalid = &bytes[valid..];
-                let fallback_len = if invalid.len() >= 2
-                    && {
-                        #[expect(
-                            clippy::undocumented_unsafe_blocks,
-                            reason = "a pure classification query that only receives the code page and one byte by value."
-                        )]
-                        unsafe {
-                            IsDBCSLeadByteEx(code_page, invalid[0])
-                        }
-                    } != 0
-                {
-                    2
-                } else {
-                    error.error_len().unwrap_or(invalid.len())
-                };
-                output.push_str(&decode_windows_code_page(
-                    &invalid[..fallback_len],
-                    code_page,
-                )?);
-                bytes = &invalid[fallback_len..];
-            }
+    let mut output = String::with_capacity(bytes.len());
+    while let Err(error) = std::str::from_utf8(bytes) {
+        let (valid, invalid) = bytes.split_at(error.valid_up_to());
+        output.push_str(std::str::from_utf8(valid).ok()?);
+        let mut remaining = invalid;
+        while let Err(error) = std::str::from_utf8(remaining)
+            && error.valid_up_to() == 0
+        {
+            let width = if remaining.len() >= 2
+                && {
+                    #[expect(
+                        clippy::undocumented_unsafe_blocks,
+                        reason = "a pure classification query that only receives the code page and one byte by value."
+                    )]
+                    unsafe {
+                        IsDBCSLeadByteEx(code_page, remaining[0])
+                    }
+                } != 0
+            {
+                2
+            } else {
+                error.error_len().unwrap_or(remaining.len())
+            };
+            remaining = &remaining[width..];
         }
+        let run = &invalid[..invalid.len() - remaining.len()];
+        output.push_str(&decode_windows_code_page(run, code_page)?);
+        bytes = remaining;
     }
+    output.push_str(std::str::from_utf8(bytes).ok()?);
     Some(output)
 }
 
 #[cfg(windows)]
-fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
+fn trim_split_oem<'a>(bytes: &'a [u8], shorter: &'a [u8], code_page: u32) -> &'a [u8] {
+    if !bytes.is_empty()
+        && windows_wide_len(bytes, code_page).is_none()
+        && (shorter.is_empty() || windows_wide_len(shorter, code_page).is_some())
+    {
+        return shorter;
+    }
+    bytes
+}
+
+#[cfg(windows)]
+fn windows_wide_len(bytes: &[u8], code_page: u32) -> Option<i32> {
     use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
 
     let input_len = i32::try_from(bytes.len()).ok()?;
@@ -315,9 +347,15 @@ fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
             0,
         )
     };
-    if required == 0 {
-        return None;
-    }
+    (required != 0).then_some(required)
+}
+
+#[cfg(windows)]
+fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
+    use windows_sys::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+
+    let required = windows_wide_len(bytes, code_page)?;
+    let input_len = i32::try_from(bytes.len()).ok()?;
     let mut wide = vec![0_u16; usize::try_from(required).ok()?];
     #[expect(
         clippy::undocumented_unsafe_blocks,
@@ -354,8 +392,7 @@ fn allocate_view_bytes(
     (head, tail)
 }
 
-fn align_head(bytes: &[u8]) -> &[u8] {
-    let clipped = &bytes[..trim_incomplete_utf8_suffix(bytes)];
+fn align_head(clipped: &[u8]) -> &[u8] {
     if let Some(end) = clipped.iter().rposition(|byte| *byte == b'\n') {
         let aligned = &clipped[..=end];
         if aligned.len() >= clipped.len().div_ceil(2) {
@@ -365,12 +402,7 @@ fn align_head(bytes: &[u8]) -> &[u8] {
     clipped
 }
 
-fn align_tail(bytes: &[u8]) -> &[u8] {
-    let mut start = 0;
-    while start < bytes.len() && is_utf8_continuation(bytes[start]) {
-        start += 1;
-    }
-    let clipped = &bytes[start..];
+fn align_tail(clipped: &[u8]) -> &[u8] {
     if let Some(end) = clipped.iter().position(|byte| *byte == b'\n') {
         let aligned = &clipped[end + 1..];
         if aligned.len() >= clipped.len().div_ceil(2) {
@@ -409,31 +441,15 @@ fn is_utf8_continuation(byte: u8) -> bool {
 }
 
 pub fn escape_invalid_utf8(bytes: &[u8]) -> (String, usize) {
-    let mut input = bytes;
-    let mut output = String::new();
-    let mut invalid = 0_usize;
-    while !input.is_empty() {
-        match std::str::from_utf8(input) {
-            Ok(text) => {
-                output.push_str(text);
-                break;
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                output.push_str(
-                    std::str::from_utf8(&input[..valid])
-                        .expect("valid_up_to always identifies valid UTF-8"),
-                );
-                let count = error
-                    .error_len()
-                    .unwrap_or(input.len().saturating_sub(valid));
-                for byte in &input[valid..valid + count] {
-                    use std::fmt::Write as _;
-                    let _ = write!(output, "\\x{byte:02X}");
-                    invalid += 1;
-                }
-                input = &input[valid + count..];
-            }
+    use std::fmt::Write as _;
+
+    let mut output = String::with_capacity(bytes.len());
+    let mut invalid = 0;
+    for chunk in bytes.utf8_chunks() {
+        output.push_str(chunk.valid());
+        invalid += chunk.invalid().len();
+        for byte in chunk.invalid() {
+            write!(output, "\\x{byte:02X}").expect("writing to a String cannot fail");
         }
     }
     (output, invalid)

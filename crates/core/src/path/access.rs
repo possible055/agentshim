@@ -240,6 +240,21 @@ impl FileAccess {
         self
     }
 
+    pub(crate) fn excluded_walk_root(&self, base: &Path) -> io::Result<Option<PathBuf>> {
+        let Some(excluded) = &self.excluded_root else {
+            return Ok(None);
+        };
+        let canonical_base = std::fs::canonicalize(base)?;
+        let canonical_excluded = std::fs::canonicalize(excluded)?;
+        if canonical_base.starts_with(&canonical_excluded) {
+            return Ok(Some(base.to_path_buf()));
+        }
+        Ok(canonical_excluded
+            .strip_prefix(canonical_base)
+            .ok()
+            .map(|relative| base.join(relative)))
+    }
+
     #[must_use]
     pub fn is_excluded(&self, path: &Path, file_type: Option<std::fs::FileType>) -> bool {
         let Some(excluded) = &self.excluded_root else {

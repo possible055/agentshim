@@ -165,6 +165,12 @@ impl RuntimeResources {
     }
 
     #[must_use]
+    #[cfg(windows)]
+    pub(crate) fn workers_saturated(&self) -> bool {
+        self.capacity.worker_lanes.available_permits() == 0
+    }
+
+    #[must_use]
     pub(crate) fn file_work_pool(&self) -> Arc<FileWorkPool> {
         Arc::clone(&self.capacity.file_work)
     }

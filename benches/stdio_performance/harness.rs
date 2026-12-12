@@ -1,6 +1,8 @@
+use std::{io, sync::mpsc};
+
 use super::{
-    Arc, AtomicBool, BTreeSet, BufRead, BufReader, Child, ChildStdin, ChildStdout, Command,
-    Duration, Instant, Ordering, Path, Stdio, Value, Write, json,
+    BTreeSet, BufRead, BufReader, Child, ChildStdin, ChildStdout, Command, Duration, Instant, Path,
+    Stdio, Value, Write, json,
 };
 
 pub(super) struct Session {
@@ -275,9 +277,9 @@ struct ProcessSample {
     write_operations: u64,
     write_bytes: u64,
     page_faults: u64,
-    cpu_time_ticks: u64,
-    voluntary_ctxt_switches: u64,
-    involuntary_ctxt_switches: u64,
+    cpu_time_ticks: Option<u64>,
+    voluntary_ctxt_switches: Option<u64>,
+    involuntary_ctxt_switches: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -290,62 +292,65 @@ pub(super) struct ResourceHighWater {
     pub(super) write_operation_delta: u64,
     pub(super) write_bytes_delta: u64,
     pub(super) page_fault_delta: u64,
-    pub(super) cpu_time_ticks_delta: u64,
-    pub(super) voluntary_ctxt_switches_delta: u64,
-    pub(super) involuntary_ctxt_switches_delta: u64,
+    pub(super) cpu_time_ticks_delta: Option<u64>,
+    pub(super) voluntary_ctxt_switches_delta: Option<u64>,
+    pub(super) involuntary_ctxt_switches_delta: Option<u64>,
 }
 
 pub(super) struct ResourceMonitor {
-    stop: Arc<AtomicBool>,
-    worker: std::thread::JoinHandle<ResourceHighWater>,
+    stop: mpsc::Sender<()>,
+    worker: std::thread::JoinHandle<io::Result<ResourceHighWater>>,
 }
 
 impl ResourceMonitor {
     pub(super) fn start(pid: u32) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let worker_stop = Arc::clone(&stop);
+        let (stop, receiver) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let first = platform::sample(pid).expect("initial process resource sample");
-            let mut last = first;
+            let first = platform::sample(pid)?;
             let mut high = ResourceHighWater {
                 peak_working_set_bytes: first.peak_working_set_bytes.max(first.working_set_bytes),
                 peak_threads: first.threads,
                 peak_handles: first.handles,
                 ..ResourceHighWater::default()
             };
-            while !worker_stop.load(Ordering::Acquire) {
-                if let Ok(sample) = platform::sample(pid) {
-                    high.peak_working_set_bytes = high
-                        .peak_working_set_bytes
-                        .max(sample.peak_working_set_bytes)
-                        .max(sample.working_set_bytes);
-                    high.peak_threads = high.peak_threads.max(sample.threads);
-                    high.peak_handles = high.peak_handles.max(sample.handles);
-                    last = sample;
+            let last = loop {
+                let wait = receiver.recv_timeout(Duration::from_millis(2));
+                let sample = platform::sample(pid)?;
+                high.peak_working_set_bytes = high
+                    .peak_working_set_bytes
+                    .max(sample.peak_working_set_bytes)
+                    .max(sample.working_set_bytes);
+                high.peak_threads = high.peak_threads.max(sample.threads);
+                high.peak_handles = high.peak_handles.max(sample.handles);
+                if wait != Err(mpsc::RecvTimeoutError::Timeout) {
+                    break sample;
                 }
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            };
             high.read_operation_delta = last.read_operations.saturating_sub(first.read_operations);
             high.read_bytes_delta = last.read_bytes.saturating_sub(first.read_bytes);
             high.write_operation_delta =
                 last.write_operations.saturating_sub(first.write_operations);
             high.write_bytes_delta = last.write_bytes.saturating_sub(first.write_bytes);
             high.page_fault_delta = last.page_faults.saturating_sub(first.page_faults);
-            high.cpu_time_ticks_delta = last.cpu_time_ticks.saturating_sub(first.cpu_time_ticks);
-            high.voluntary_ctxt_switches_delta = last
-                .voluntary_ctxt_switches
-                .saturating_sub(first.voluntary_ctxt_switches);
-            high.involuntary_ctxt_switches_delta = last
-                .involuntary_ctxt_switches
-                .saturating_sub(first.involuntary_ctxt_switches);
-            high
+            let delta = |end: Option<u64>, start: Option<u64>| Some(end?.saturating_sub(start?));
+            high.cpu_time_ticks_delta = delta(last.cpu_time_ticks, first.cpu_time_ticks);
+            high.voluntary_ctxt_switches_delta =
+                delta(last.voluntary_ctxt_switches, first.voluntary_ctxt_switches);
+            high.involuntary_ctxt_switches_delta = delta(
+                last.involuntary_ctxt_switches,
+                first.involuntary_ctxt_switches,
+            );
+            Ok(high)
         });
         Self { stop, worker }
     }
 
     pub(super) fn finish(self) -> ResourceHighWater {
-        self.stop.store(true, Ordering::Release);
-        self.worker.join().expect("resource monitor")
+        drop(self.stop);
+        self.worker
+            .join()
+            .expect("resource monitor")
+            .expect("process resource sample")
     }
 }
 
@@ -364,9 +369,10 @@ mod platform {
     use std::{io, mem};
 
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE},
         System::Threading::{
-            GetProcessHandleCount, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+            GetProcessHandleCount, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_VM_READ,
         },
     };
 
@@ -495,9 +501,9 @@ mod platform {
                 write_operations: io_counters.write_operations,
                 write_bytes: io_counters.write_bytes,
                 page_faults: u64::from(memory.page_fault_count),
-                cpu_time_ticks: 0,
-                voluntary_ctxt_switches: 0,
-                involuntary_ctxt_switches: 0,
+                cpu_time_ticks: Some(process_cpu_ticks(process)?),
+                voluntary_ctxt_switches: None,
+                involuntary_ctxt_switches: None,
             })
         })();
         #[expect(
@@ -508,6 +514,32 @@ mod platform {
             CloseHandle(process)
         };
         result
+    }
+
+    fn process_cpu_ticks(process: HANDLE) -> io::Result<u64> {
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        #[expect(
+            clippy::undocumented_unsafe_blocks,
+            reason = "sample holds a live process handle with query access and four distinct writable FILETIME values."
+        )]
+        let ok = unsafe {
+            GetProcessTimes(
+                process,
+                &raw mut creation,
+                &raw mut exit,
+                &raw mut kernel,
+                &raw mut user,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        Ok(ticks(kernel) + ticks(user))
     }
 
     pub(super) fn process_threads(pid: u32) -> io::Result<u32> {
@@ -578,9 +610,9 @@ mod platform {
             write_operations: io_value(&io, "syscw:")?,
             write_bytes: io_value(&io, "write_bytes:")?,
             page_faults: min_faults + major_faults,
-            cpu_time_ticks: user_ticks + system_ticks,
-            voluntary_ctxt_switches: status_value(&status, "voluntary_ctxt_switches:")?,
-            involuntary_ctxt_switches: status_value(&status, "nonvoluntary_ctxt_switches:")?,
+            cpu_time_ticks: Some(user_ticks + system_ticks),
+            voluntary_ctxt_switches: Some(status_value(&status, "voluntary_ctxt_switches:")?),
+            involuntary_ctxt_switches: Some(status_value(&status, "nonvoluntary_ctxt_switches:")?),
         })
     }
 

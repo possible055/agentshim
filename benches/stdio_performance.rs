@@ -6,10 +6,6 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, Instant},
 };
 
@@ -50,6 +46,8 @@ fn main() {
 }
 
 fn benchmark_mcp_grep() {
+    let source_policy = grep_variant_setting("AGENTSHIM_BENCH_GREP_SOURCE", "hybrid");
+    let pathname_reopen = grep_variant_setting("AGENTSHIM_BENCH_GREP_PATHNAME_REOPEN", "off");
     let files = std::env::var(MCP_GREP_FILES_ENV).map_or(10_000, |value| {
         value
             .parse::<usize>()
@@ -163,8 +161,8 @@ fn benchmark_mcp_grep() {
             "mode": mode,
             "storage": storage,
             "warm_samples": warm_samples,
-            "source_policy": std::env::var("AGENTSHIM_BENCH_GREP_SOURCE").unwrap_or_else(|_| "reader".to_owned()),
-            "pathname_reopen": std::env::var("AGENTSHIM_BENCH_GREP_PATHNAME_REOPEN").unwrap_or_else(|_| "off".to_owned()),
+            "source_policy": source_policy,
+            "pathname_reopen": pathname_reopen,
             "glob": glob,
             "worker_lanes": limits.worker_lanes,
             "scheduler_threads": limits.scheduler_threads,
@@ -193,13 +191,28 @@ fn benchmark_mcp_grep() {
                 "write_bytes_delta": resources.write_bytes_delta,
                 "page_fault_delta": resources.page_fault_delta,
                 "cpu_time_ticks_delta": resources.cpu_time_ticks_delta,
+                "cpu_time_ticks_per_second": cfg!(windows).then_some(10_000_000),
                 "voluntary_ctxt_switches_delta": resources.voluntary_ctxt_switches_delta,
                 "involuntary_ctxt_switches_delta": resources.involuntary_ctxt_switches_delta,
-                "temp_bytes_high_water": 0,
-                "temp_files_high_water": 0,
+                "temp_bytes_high_water": null,
+                "temp_files_high_water": null,
             },
         })
     );
+}
+
+fn grep_variant_setting(name: &str, default: &str) -> String {
+    let Some(value) = std::env::var_os(name) else {
+        return default.to_owned();
+    };
+    let value = value
+        .into_string()
+        .unwrap_or_else(|_| panic!("{name} must be valid Unicode"));
+    assert!(
+        cfg!(feature = "bench-internals") || value == default,
+        "overriding {name} requires --features bench-internals"
+    );
+    value
 }
 
 fn create_grep_corpus(
@@ -394,6 +407,7 @@ fn benchmark_mode(mode: &str) {
                 "write_bytes_delta": resources.write_bytes_delta,
                 "page_fault_delta": resources.page_fault_delta,
                 "cpu_time_ticks_delta": resources.cpu_time_ticks_delta,
+                "cpu_time_ticks_per_second": cfg!(windows).then_some(10_000_000),
                 "voluntary_ctxt_switches_delta": resources.voluntary_ctxt_switches_delta,
                 "involuntary_ctxt_switches_delta": resources.involuntary_ctxt_switches_delta,
             },

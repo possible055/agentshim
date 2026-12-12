@@ -63,6 +63,13 @@ pub struct GlobRequest {
 }
 
 impl GlobRequest {
+    fn retained_paths(&self) -> usize {
+        self.offset
+            .unwrap_or(0)
+            .saturating_add(self.limit.unwrap_or(DEFAULT_LIMIT))
+            .min(MAX_MATCHES)
+    }
+
     pub fn validate(&self) -> Result<(), GlobError> {
         self.pattern.validate().map_err(GlobError::Validation)?;
         if self.path.as_deref().is_some_and(|path| path.contains('\0')) {
@@ -81,8 +88,8 @@ impl GlobRequest {
 }
 
 #[must_use]
-pub fn memory_charge(_request: &GlobRequest) -> usize {
-    MEMORY_SAFETY_BYTES.saturating_add(MAX_MATCHES.saturating_mul(std::mem::size_of::<GlobMatch>()))
+pub fn memory_charge(request: &GlobRequest) -> usize {
+    MEMORY_SAFETY_BYTES + request.retained_paths() * std::mem::size_of::<GlobMatch>()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -283,14 +290,18 @@ fn execute_inner_with_traversal(
     let literal_prefix = resolve_literal_prefix(&request.pattern, &base);
     let selection = select_glob_traversal(access, &base, traversal, &file_work_pool);
     let traversal = selection.traversal;
-    let offset = request.offset.unwrap_or(0);
-    let limit = request.limit.unwrap_or(DEFAULT_LIMIT);
+    let retained_paths = request.retained_paths();
+    let scan_limit =
+        if request.offset.unwrap_or(0) == 0 && matches!(traversal, GlobTraversal::Serial) {
+            retained_paths + 1
+        } else {
+            MAX_MATCHES
+        };
     let collection = GlobCollection {
-        store: BoundedCollector::new(MAX_MATCHES, resources.config().glob_memory_bytes, memory)?,
+        store: BoundedCollector::new(retained_paths, resources.config().glob_memory_bytes, memory)?,
         total: 0,
         scan_stopped: false,
-        early_stop: offset == 0 && traversal_is_serial(traversal),
-        probe: offset.saturating_add(limit).saturating_add(1),
+        scan_limit,
         terminal_error: None,
     };
     let plan = GlobCollectPlan {
@@ -328,7 +339,9 @@ fn execute_inner_with_traversal(
     if summary.skipped() > 0 {
         tracing::warn!(target: "agentshim", event = "traversal_skipped", phase = "execution", outcome = "degraded_success", counters = %format!("io_errors={},escaped_entries={},non_unicode_entries={}", summary.io_errors, summary.escaped_entries, summary.non_unicode_entries));
     }
+    let sort_span = profiler.span(GlobStage::FinalSort);
     let retained = collection.store.into_order();
+    drop(sort_span);
     let render_span = profiler.span(GlobStage::Render);
     let result = render_with_budget(
         request,
@@ -347,10 +360,6 @@ struct GlobTraversalSelection {
     traversal: GlobTraversal,
     credits: Vec<FileWorkCredit>,
     threads: usize,
-}
-
-fn traversal_is_serial(traversal: GlobTraversal) -> bool {
-    matches!(traversal, GlobTraversal::Serial)
 }
 
 fn select_glob_traversal(
@@ -387,14 +396,13 @@ struct GlobCollection {
     store: BoundedCollector,
     total: usize,
     scan_stopped: bool,
-    early_stop: bool,
-    probe: usize,
+    scan_limit: usize,
     terminal_error: Option<GlobError>,
 }
 
 impl GlobCollection {
     fn record_match(&mut self) -> bool {
-        if self.total >= MAX_MATCHES || (self.early_stop && self.total >= self.probe) {
+        if self.total >= self.scan_limit {
             self.scan_stopped = true;
             return false;
         }
@@ -439,11 +447,11 @@ fn collect_serial(
     plan: GlobCollectPlan<'_>,
 ) -> Result<(GlobCollection, TraversalSummary), GlobError> {
     let mut visit = |entry: TraversalEntry<'_>| {
-        if access.is_excluded(entry.absolute, entry.file_type) {
-            return TraversalControl::Continue;
-        }
         if !matches_glob_entry(matcher, plan.entry_type, entry) {
             return TraversalControl::Continue;
+        }
+        if entry.match_path.as_os_str() != entry.file_name {
+            collection.scan_limit = MAX_MATCHES;
         }
         if !collection.record_match() {
             return TraversalControl::Stop;
@@ -482,17 +490,10 @@ fn collect_parallel(
     plan: GlobCollectPlan<'_>,
 ) -> Result<(GlobCollection, TraversalSummary), GlobError> {
     let collection = Mutex::new(collection);
-    let prefilter = |entry: TraversalEntry<'_>| {
-        !access.is_excluded(entry.absolute, entry.file_type)
-            && matches_glob_entry(matcher, plan.entry_type, entry)
-    };
+    let prefilter = |entry: TraversalEntry<'_>| matches_glob_entry(matcher, plan.entry_type, entry);
     let visit = |batch: &[crate::traversal::OwnedTraversalEntry]| {
         let mut found = Vec::with_capacity(batch.len());
-        let matched_entries = batch.len();
         for entry in batch {
-            if access.is_excluded(&entry.absolute, entry.file_type) {
-                continue;
-            }
             match access.resolve_walked_entry(base, &entry.key, &entry.absolute) {
                 Ok(path) => found.push(path),
                 Err(error) => {
@@ -504,7 +505,7 @@ fn collect_parallel(
                 }
             }
         }
-        profiler.record_batch(matched_entries);
+        profiler.record_batch(batch.len());
         let wait_span = profiler.span(GlobStage::MergeWaitWorker);
         let mut collection = collection
             .lock()

@@ -1,91 +1,93 @@
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek};
 
 use cap_std::fs::File;
 use grep_searcher::{BinaryDetection, Searcher};
-use tokio_util::sync::CancellationToken;
 
-use crate::output::SkipReason;
+use super::{FileSearchContext, PlanSink, SearchError};
+use crate::{
+    output::SkipReason,
+    tools::grep::{
+        profile::GrepStage,
+        request::{GrepMemoryPolicy, GrepSourcePolicy},
+    },
+};
 
-use super::{FileSearchContext, PlanSink, SearchError, SearchPlan};
-use crate::tools::grep::profile::GrepStage;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SourceHandling {
     Native,
-
+    Buffered(Vec<u8>),
     Transcode(&'static str),
-
     Skip(SkipReason),
 }
 
-use crate::tools::grep::request::{GrepMemoryPolicy, GrepSourcePolicy};
-
 const ENCODING_SNIFF_BYTES: usize = 8 * 1024;
 
-pub(super) fn classify_source(
-    file: &mut File,
-    plan: SearchPlan,
-    cancellation: &CancellationToken,
-) -> Result<SourceHandling, SearchError> {
-    if let Some(label) = plan.encoding {
-        return Ok(SourceHandling::Transcode(label));
-    }
-    if cancellation.is_cancelled() {
-        return Err(SearchError::Cancelled);
-    }
-    let mut prefix = vec![0_u8; ENCODING_SNIFF_BYTES];
-    let mut filled = 0_usize;
-    while filled < prefix.len() {
-        match file.read(&mut prefix[filled..]) {
+pub(super) fn read_up_to(file: &mut File, size: usize) -> Result<Vec<u8>, SearchError> {
+    let mut bytes = vec![0; size];
+    let mut filled = 0;
+    while filled < size {
+        match file.read(&mut bytes[filled..]) {
             Ok(0) => break,
             Ok(read) => filled += read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return Err(SearchError::Io),
         }
     }
-    let whole_file = filled < prefix.len();
-    prefix.truncate(filled);
-    if file.seek(SeekFrom::Start(0)).is_err() {
-        return Err(SearchError::Io);
+    bytes.truncate(filled);
+    Ok(bytes)
+}
+
+pub(super) fn classify_source(
+    file: &mut File,
+    context: &FileSearchContext<'_>,
+    length: u64,
+) -> Result<SourceHandling, SearchError> {
+    let plan = context.plan;
+    let cancellation = context.cancellation;
+    if let Some(label) = plan.encoding {
+        return Ok(SourceHandling::Transcode(label));
     }
-    if prefix.starts_with(&[0xFF, 0xFE]) || prefix.starts_with(&[0xFE, 0xFF]) {
+    if cancellation.is_cancelled() {
+        return Err(SearchError::Cancelled);
+    }
+    let size = match usize::try_from(length) {
+        Ok(size @ 1..=ENCODING_SNIFF_BYTES) => size,
+        _ => ENCODING_SNIFF_BYTES,
+    };
+    let prefix = read_up_to(file, size)?;
+    let whole_file = prefix.len() < ENCODING_SNIFF_BYTES;
+    if prefix.starts_with(&[0xFF, 0xFE]) || prefix.starts_with(&[0xFE, 0xFF]) || prefix.contains(&0)
+    {
+        file.rewind().map_err(|_| SearchError::Io)?;
         return Ok(SourceHandling::Native);
     }
-    if prefix.contains(&0) {
-        return Ok(SourceHandling::Native);
+    let detected = crate::encoding::detect_legacy_encoding(&prefix, None, whole_file);
+    if whole_file
+        && matches!(detected, Ok(None))
+        && context.variant.source == GrepSourcePolicy::Hybrid
+    {
+        return Ok(SourceHandling::Buffered(prefix));
     }
-    Ok(
-        match crate::encoding::detect_legacy_encoding(&prefix, None, whole_file) {
-            Ok(None) if !whole_file && plan.fallback_encoding.is_some() => {
-                let valid_utf8 = crate::encoding::decode_stream(
-                    &mut *file,
-                    None,
-                    usize::MAX,
-                    cancellation,
-                    |_| Ok(crate::encoding::DecodeControl::Continue),
-                );
-                if file.seek(SeekFrom::Start(0)).is_err() {
-                    return Err(SearchError::Io);
+    file.rewind().map_err(|_| SearchError::Io)?;
+    Ok(match (detected, plan.fallback_encoding) {
+        (Ok(None), Some(fallback)) if !whole_file => {
+            let valid_utf8 =
+                crate::encoding::decode_stream(&mut *file, None, usize::MAX, cancellation, |_| {
+                    Ok(crate::encoding::DecodeControl::Continue)
+                });
+            file.rewind().map_err(|_| SearchError::Io)?;
+            match valid_utf8 {
+                Ok(_) => SourceHandling::Native,
+                Err(crate::encoding::DecodeError::Cancelled) => {
+                    return Err(SearchError::Cancelled);
                 }
-                match valid_utf8 {
-                    Ok(_) => SourceHandling::Native,
-                    Err(crate::encoding::DecodeError::Cancelled) => {
-                        return Err(SearchError::Cancelled);
-                    }
-                    Err(crate::encoding::DecodeError::Io(_)) => return Err(SearchError::Io),
-                    Err(_) => SourceHandling::Transcode(
-                        plan.fallback_encoding.expect("checked fallback encoding"),
-                    ),
-                }
+                Err(crate::encoding::DecodeError::Io(_)) => return Err(SearchError::Io),
+                Err(_) => SourceHandling::Transcode(fallback),
             }
-            Ok(None) => SourceHandling::Native,
-            Ok(Some(label)) => SourceHandling::Transcode(label),
-            Err(_) => plan.fallback_encoding.map_or(
-                SourceHandling::Skip(SkipReason::Undecodable),
-                SourceHandling::Transcode,
-            ),
-        },
-    )
+        }
+        (Ok(None), _) => SourceHandling::Native,
+        (Ok(Some(label)), _) | (Err(_), Some(label)) => SourceHandling::Transcode(label),
+        (Err(_), None) => SourceHandling::Skip(SkipReason::Undecodable),
+    })
 }
 
 pub(super) fn search_transcoded(

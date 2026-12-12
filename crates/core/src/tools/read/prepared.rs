@@ -1,4 +1,26 @@
-const TEXT_FAST_PATH_BYTES: u64 = 4 * 1024 * 1024;
+const PREFIX_MERGE_LIMIT: u64 = 4 * 1024 * 1024;
+
+struct TextReader<'a> {
+    prefix: &'a [u8],
+    file: &'a mut File,
+    merge_bytes: u64,
+}
+
+impl Read for TextReader<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if self.prefix.is_empty() {
+            return self.file.read(output);
+        }
+        if self.merge_bytes == 0 || output.len() <= self.prefix.len() {
+            return self.prefix.read(output);
+        }
+        let (head, tail) = output.split_at_mut(self.prefix.len());
+        let read = self.file.by_ref().take(self.merge_bytes).read(tail)?;
+        head.copy_from_slice(self.prefix);
+        self.prefix = &[];
+        Ok(head.len() + read)
+    }
+}
 
 pub enum Attempt<T> {
     Stable(T),
@@ -22,7 +44,6 @@ pub enum PreparedKind {
 
 pub struct PreparedRead {
     resolved: ResolvedPath,
-    absolute: String,
     file: File,
     before: FileFingerprint,
     prefix: Vec<u8>,
@@ -111,13 +132,16 @@ pub fn prepare(
         return Err(ReadError::Cancelled);
     }
     let resolved = access.resolve(Path::new(&request.path))?;
-    let absolute = crate::path::display_path(resolved.absolute());
     let (mut file, before) = open_regular(access, &resolved)?;
     run_before_read_hook();
 
-    let mut prefix = Vec::with_capacity(PREFIX_BYTES);
+    let prefix_limit = match usize::try_from(before.length()) {
+        Ok(size @ 1..=PREFIX_BYTES) => size,
+        _ => PREFIX_BYTES,
+    };
+    let mut prefix = Vec::with_capacity(prefix_limit);
     file.by_ref()
-        .take(PREFIX_BYTES as u64)
+        .take(prefix_limit as u64)
         .read_to_end(&mut prefix)?;
     let office_hint = super::office::format_hint(&request.path);
     let kind = if office_hint.is_some() || request.office_cursor.is_some() {
@@ -156,7 +180,6 @@ pub fn prepare(
     }
     Ok(PreparedRead {
         resolved,
-        absolute,
         file,
         before,
         prefix,
@@ -193,7 +216,7 @@ pub fn execute_prepared_with_budget(
     if let PreparedKind::Pdf { call_bytes, .. } = prepared.kind {
         let output = read_pdf(
             &prepared.file,
-            &prepared.absolute,
+            &crate::path::display_path(prepared.resolved.absolute()),
             request,
             &prepared.before.source_id(),
             cancellation,
@@ -205,7 +228,7 @@ pub fn execute_prepared_with_budget(
     if let PreparedKind::Office { hint, call_bytes } = prepared.kind {
         let output = super::office::read_office(
             &prepared.file,
-            &prepared.absolute,
+            &crate::path::display_path(prepared.resolved.absolute()),
             request,
             &prepared.before.source_id(),
             cancellation,
@@ -219,26 +242,23 @@ pub fn execute_prepared_with_budget(
         unreachable!("structured-document reads return before text decoding");
     };
     let mut collector = LineCollector::new(request.start_line.unwrap_or(1), request.line_count);
-    let summary = if prepared.before.length() <= TEXT_FAST_PATH_BYTES {
-        let mut bytes = prepared.prefix;
-        prepared.file.read_to_end(&mut bytes)?;
-        decode_stream(
-            Cursor::new(bytes),
-            request.encoding.as_deref().or(detected_encoding),
-            usize::MAX,
-            cancellation,
-            |chunk| Ok(collector.push(chunk)),
-        )?
-    } else {
-        let reader = Cursor::new(prepared.prefix).chain(&mut prepared.file);
-        decode_stream(
-            reader,
-            request.encoding.as_deref().or(detected_encoding),
-            usize::MAX,
-            cancellation,
-            |chunk| Ok(collector.push(chunk)),
-        )?
+    let length = prepared.before.length();
+    let reader = TextReader {
+        prefix: &prepared.prefix,
+        file: &mut prepared.file,
+        merge_bytes: if length <= PREFIX_MERGE_LIMIT {
+            length.saturating_sub(prepared.prefix.len() as u64)
+        } else {
+            0
+        },
     };
+    let summary = decode_stream(
+        reader,
+        request.encoding.as_deref().or(detected_encoding),
+        usize::MAX,
+        cancellation,
+        |chunk| Ok(collector.push(chunk)),
+    )?;
     collector.finish_eof();
     run_after_read_hook();
 
@@ -247,8 +267,6 @@ pub fn execute_prepared_with_budget(
     }
 
     render(
-        &prepared.absolute,
-        request,
         summary.source_encoding,
         &collector,
         cancellation,
@@ -340,7 +358,7 @@ pub fn has_binary_magic(prefix: &[u8]) -> bool {
         || prefix.starts_with(&agentshim_office_read::CFB_SIGNATURE)
 }
 use std::{
-    io::{self, Cursor, Read},
+    io::{self, Read},
     path::Path,
 };
 

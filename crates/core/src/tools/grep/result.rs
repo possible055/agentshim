@@ -197,11 +197,9 @@ impl Page {
         &mut self,
         build: impl FnOnce() -> (String, Option<String>, Option<ResultLineKey>),
     ) {
-        let should_consider = if self.order == ReductionOrder::DeterministicTopK {
-            self.retain > 0
-        } else {
-            self.seen_entries >= self.offset && self.lines.len() < self.retain && self.retaining
-        };
+        let should_consider = self.retaining
+            && (self.uses_top_k()
+                || (self.seen_entries >= self.offset && self.lines.len() < self.retain));
         self.seen_entries = self.seen_entries.saturating_add(1);
         if should_consider {
             let (line, detailed_fallback, sort_key) = build();
@@ -225,6 +223,8 @@ impl Page {
                     fallback: Some(fallback),
                     sort_key,
                 });
+            } else if self.uses_top_k() {
+                self.retaining = false;
             } else if fallback != GENERIC_OMISSION
                 && self.can_retain_best(&fallback, Some(GENERIC_OMISSION), sort_key.as_ref())
             {
@@ -394,9 +394,8 @@ pub fn render_with_budget(
             .map(|line| line.text.as_str()),
         output_budget.page_bytes(),
     );
-    let mut cap = available;
-    loop {
-        let notes = page.combined_skips();
+    let notes = page.combined_skips();
+    fit_page(available, cancellation, |cap| {
         let shown_end = page.offset.saturating_add(cap);
         let next_offset =
             (!page.scan_complete || shown_end < page.seen_entries).then_some(shown_end);
@@ -435,12 +434,11 @@ pub fn render_with_budget(
             break;
         }
         if shown < cap {
-            cap = shown;
-            continue;
+            return Ok(PageFit::ByteLimit(shown));
         }
         let output = ToolOutput::new(formatter.finish(cancellation)?);
         if output.fits_budget_and_call(output_budget, cancellation) {
-            return Ok(output);
+            return Ok(PageFit::Fits(output));
         }
         if cap == 1
             && let Some(fallback) = page.lines[retained_offset].fallback.as_deref()
@@ -458,14 +456,11 @@ pub fn render_with_budget(
             }
             let fallback_output = ToolOutput::new(formatter.finish(cancellation)?);
             if fallback_output.fits_budget_and_call(output_budget, cancellation) {
-                return Ok(fallback_output);
+                return Ok(PageFit::Fits(fallback_output));
             }
         }
-        if cap == 0 {
-            return Err(crate::output::OutputError::BurstLimit.into());
-        }
-        cap -= 1;
-    }
+        Ok(PageFit::OverBudget)
+    })
 }
 
 use tokio_util::sync::CancellationToken;
@@ -473,7 +468,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     output::{OutputFormatter, OutputLimits, SkipNotes},
     path::ResolvedPath,
-    tools::ToolOutput,
+    tools::{PageFit, ToolOutput, fit_page},
     traversal::TraversalSummary,
 };
 

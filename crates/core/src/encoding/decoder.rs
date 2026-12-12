@@ -162,11 +162,10 @@ fn decode_other(decoder: &mut Decoder, input: &[u8], is_last: bool) -> Result<St
             .max_utf8_buffer_length_without_replacement(remaining.len())
             .ok_or(DecodeError::TooLarge)?
             .max(4);
-        let mut buffer = String::with_capacity(capacity);
+        output.reserve(capacity);
         let (result, read) =
-            decoder.decode_to_string_without_replacement(remaining, &mut buffer, is_last);
+            decoder.decode_to_string_without_replacement(remaining, &mut output, is_last);
         consumed = consumed.checked_add(read).ok_or(DecodeError::TooLarge)?;
-        output.push_str(&buffer);
         match result {
             DecoderResult::InputEmpty => return Ok(output),
             DecoderResult::OutputFull => {}

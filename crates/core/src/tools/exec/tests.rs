@@ -129,6 +129,26 @@ fn cmd_compat_oem_fallback_preserves_utf8_and_decodes_cp950_runs() {
     assert_eq!(rendered.encoding, "windows-oem-950-fallback");
     assert_eq!(rendered.invalid_bytes, 4);
 
+    let mut clipped = Capture::new_windows_oem(16, 950);
+    clipped.push(&[0xA4, 0xA4, 0xA4, 0xE5].repeat(10));
+    for (limit, head, tail, shown) in [
+        (16, "中文中文", "中文中文", 16),
+        (14, "中文中", "文中文", 12),
+    ] {
+        let rendered = clipped.render(limit);
+        assert_eq!(rendered.encoding, "windows-oem-950-fallback");
+        assert!(rendered.text.starts_with(head));
+        assert!(rendered.text.ends_with(tail));
+        assert_eq!(rendered.shown_bytes, shown);
+        assert_eq!(rendered.omitted_bytes, 40 - shown);
+    }
+
+    let mut unicode = Capture::new_windows_oem(16, 950);
+    unicode.push("界".repeat(10).as_bytes());
+    let rendered = unicode.render(unicode.retained());
+    assert_eq!(rendered.encoding, "utf-8");
+    assert_eq!(rendered.shown_bytes, 12);
+
     let mut binary = Capture::new_windows_oem(1024, 950);
     binary.push(b"binary \xA4");
     let rendered = binary.render(binary.retained());

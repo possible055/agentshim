@@ -426,6 +426,26 @@ mod tests {
     }
 
     #[test]
+    fn serial_pages_keep_siblings_that_sort_before_directory_contents() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        fs::create_dir(fixture.path().join("a")).expect("directory");
+        for name in ["a.rs", "a/0.rs", "a/1.rs", "a/2.rs"] {
+            fs::write(fixture.path().join(name), "source").expect("source");
+        }
+        let root = access(fixture.path());
+        let mut query = request("*.rs");
+        query.limit = Some(1);
+        for (offset, name) in ["a.rs", "a/0.rs", "a/1.rs", "a/2.rs"].iter().enumerate() {
+            query.offset = Some(offset);
+            let page = execute(&root, &query, 1, &CancellationToken::new()).expect("page");
+            assert_eq!(
+                result_lines(&page),
+                [crate::path::display_path(&root.root().path().join(name))]
+            );
+        }
+    }
+
+    #[test]
     fn glob_parallel_page_scans_for_deterministic_top_k() {
         let fixture = tempfile::tempdir().expect("fixture");
         for index in 0..32 {
@@ -701,6 +721,10 @@ mod tests {
             output.contains("filter.rs"),
             "redundant prefix crates/core should be resolved resilience: {output}"
         );
+
+        query.path = Some("crates/core/src".to_owned());
+        let direct = execute(&root, &query, TEST_LANES, &CancellationToken::new()).expect("direct");
+        assert_eq!(direct, output);
     }
 
     #[test]

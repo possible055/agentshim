@@ -195,11 +195,10 @@ pub fn resolve_literal_prefix(patterns: &GlobPatterns, base: &ResolvedPath) -> O
         return None;
     }
     let raw_prefix = literal_path_prefix(first_positive)?;
-    let base_key = base.key();
-    if let Ok(stripped) = raw_prefix.strip_prefix(base_key)
-        && !stripped.as_os_str().is_empty()
+    if !base.is_external()
+        && (base.key().starts_with(&raw_prefix) || raw_prefix.starts_with(base.key()))
     {
-        return Some(stripped.to_path_buf());
+        return None;
     }
     Some(raw_prefix)
 }

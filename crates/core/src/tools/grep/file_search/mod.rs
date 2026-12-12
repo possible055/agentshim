@@ -1,6 +1,5 @@
 use std::{
-    collections::BTreeMap,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Seek},
     sync::Arc,
 };
 
@@ -62,7 +61,6 @@ pub enum RecordKind {
 #[derive(Debug)]
 pub struct Record {
     pub line: u64,
-    order: usize,
     pub kind: RecordKind,
     pub text: String,
 }
@@ -134,13 +132,15 @@ pub fn build_searcher(plan: SearchPlan, source: GrepSourcePolicy) -> Searcher {
     builder
         .line_number(true)
         .line_terminator(LineTerminator::crlf())
-        .before_context(plan.context)
-        .after_context(plan.context)
         .heap_limit(Some(plan.memory.base_search_heap_bytes))
         .memory_map(mmap)
         .bom_sniffing(true)
         .binary_detection(BinaryDetection::quit(0));
-    if plan.mode == GrepMode::Files && plan.allow_early_stop {
+    if plan.mode == GrepMode::Content {
+        builder
+            .before_context(plan.context)
+            .after_context(plan.context);
+    } else if plan.mode == GrepMode::Files && plan.allow_early_stop {
         builder.max_matches(Some(1));
     }
     builder.build()
@@ -199,7 +199,7 @@ pub fn search_opened_candidate_with_searcher(
     before: &FileFingerprint,
 ) -> Result<FileOutcome, GrepError> {
     let mut file = file;
-    let handling = match classify_source(&mut file, context.plan, context.cancellation) {
+    let handling = match classify_source(&mut file, context, before.length()) {
         Ok(handling) => handling,
         Err(SearchError::Cancelled) => return Err(GrepError::Cancelled),
         Err(_) => {
@@ -224,6 +224,9 @@ pub fn search_opened_candidate_with_searcher(
     context.profiler.record_searched_candidate();
     let scan_span = context.profiler.span(GrepStage::SearchScanWorker);
     let (search_result, file) = match handling {
+        SourceHandling::Buffered(bytes) => {
+            search_memory_bytes(&bytes, file, context, searcher, &mut sink)
+        }
         SourceHandling::Transcode(label) => {
             search_transcoded(file, label, context, searcher, &mut sink)
         }
@@ -292,8 +295,7 @@ fn search_source(
 ) -> (Result<(), SearchError>, File) {
     let memory_source_limit = memory_source_limit(context.variant.source, context.plan.memory);
     let use_memory_source = context.plan.mode == GrepMode::Content
-        && memory_source_limit > 0
-        && before.length() <= memory_source_limit;
+        && (1..=memory_source_limit).contains(&before.length());
     let use_search_file = match context.variant.source {
         GrepSourcePolicy::Hybrid => true,
         #[cfg(any(test, feature = "bench-internals"))]
@@ -318,27 +320,15 @@ fn search_source(
     if let Some((len, memory_permit)) = memory_bytes {
         let capture_span = context.profiler.span(GrepStage::CaptureReadWorker);
         let mut file = file;
-        let mut bytes = Vec::with_capacity(len);
-        let read = file.read_to_end(&mut bytes);
+        let read = source::read_up_to(&mut file, len);
         drop(capture_span);
         let result = match read {
-            Ok(_) => {
-                let (result, returned) = search_memory_bytes(&bytes, file, context, searcher, sink);
-                file = returned;
-                result
-            }
-            Err(_) => Err(SearchError::Io),
+            Ok(bytes) => search_memory_bytes(&bytes, file, context, searcher, sink),
+            Err(error) => (Err(error), file),
         };
         drop(memory_permit);
-        (result, file)
-    } else if use_memory_source {
-        context.profiler.record_search_reader();
-        let source_span = context.profiler.span(GrepStage::SearchReaderWorker);
-        let mut file = file;
-        let result = searcher.search_reader(context.matcher, &mut file, sink);
-        drop(source_span);
-        (result, file)
-    } else if use_search_file {
+        result
+    } else if !use_memory_source && use_search_file {
         context.profiler.record_search_file(context.variant.source);
         let source_span = context.profiler.span(GrepStage::SearchFileWorker);
         let file = file.into_std();
@@ -365,16 +355,17 @@ fn search_memory_bytes(
     let classification_span = context.profiler.span(GrepStage::ClassificationWorker);
     let transcoded_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
     let binary = !transcoded_bom && bytes.contains(&0);
-    let oversized_line = bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .any(|line| line.len() > SEARCH_HEAP_BYTES);
+    let oversized_line = bytes.len() > SEARCH_HEAP_BYTES
+        && bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .any(|line| line.len() > SEARCH_HEAP_BYTES);
     drop(classification_span);
     if binary {
         sink.mark_binary();
         return (Ok(()), file);
     }
     if oversized_line {
-        if file.seek(SeekFrom::Start(0)).is_err() {
+        if file.rewind().is_err() {
             return (Err(SearchError::Io), file);
         }
         context.profiler.record_search_file(context.variant.source);
@@ -496,7 +487,6 @@ struct ContentState {
     occurrences: usize,
     charged: usize,
     memory_limit: usize,
-    same_line_order: BTreeMap<u64, usize>,
     skip_remaining: usize,
     leading_skipped: usize,
 }
@@ -550,12 +540,11 @@ impl<'a> PlanSink<'a> {
                 probe: plan.probe,
                 capture_limit,
                 allow_early_stop: plan.allow_early_stop,
-                records: Vec::with_capacity(capture_limit.min(1_024)),
+                records: Vec::new(),
                 entries: 0,
                 occurrences: 0,
                 charged: 0,
                 memory_limit: plan.memory.capture_bytes,
-                same_line_order: BTreeMap::new(),
                 skip_remaining: plan.skip,
                 leading_skipped: 0,
             }),
@@ -590,12 +579,9 @@ impl<'a> PlanSink<'a> {
             SinkMode::Files { .. } => (Vec::new(), 0, usize::from(self.common.matched), 0),
             SinkMode::Count { occurrences, .. } => (Vec::new(), 0, occurrences, 0),
             SinkMode::Content(mut state) => {
-                state.records.sort_by(|left, right| {
-                    left.line
-                        .cmp(&right.line)
-                        .then_with(|| left.kind.cmp(&right.kind))
-                        .then_with(|| left.order.cmp(&right.order))
-                });
+                state
+                    .records
+                    .sort_by_key(|record| (record.line, record.kind));
                 (
                     state.records,
                     state.entries,
@@ -623,13 +609,7 @@ impl<'a> PlanSink<'a> {
 }
 
 impl ContentState {
-    fn capture(
-        &mut self,
-        line: u64,
-        kind: RecordKind,
-        order: usize,
-        bytes: &[u8],
-    ) -> Result<bool, SearchError> {
+    fn capture(&mut self, line: u64, kind: RecordKind, text: &str) -> Result<bool, SearchError> {
         self.entries = self.entries.saturating_add(1);
         if self.skip_remaining > 0 {
             self.skip_remaining -= 1;
@@ -639,44 +619,21 @@ impl ContentState {
         if self.records.len() >= self.capture_limit {
             return Ok(!self.allow_early_stop || self.entries < self.probe);
         }
-        let text = std::str::from_utf8(trim_line(bytes)).map_err(|_| SearchError::Undecodable)?;
-        let charge = text.len().saturating_add(std::mem::size_of::<Record>());
-        if charge > self.memory_limit {
-            return self.capture_omission(line, kind, order);
-        }
-        let charged = self.charged.saturating_add(charge);
-        if charged > self.memory_limit {
-            return Err(SearchError::CaptureMemory);
-        }
-        let text = text.to_owned();
-        self.charged = charged;
-        self.records.push(Record {
-            line,
-            order,
-            kind,
-            text,
-        });
-        Ok(!self.allow_early_stop || self.entries < self.probe)
-    }
-
-    fn capture_omission(
-        &mut self,
-        line: u64,
-        kind: RecordKind,
-        order: usize,
-    ) -> Result<bool, SearchError> {
-        let charge = CONTENT_OMISSION
-            .len()
-            .saturating_add(std::mem::size_of::<Record>());
+        let overhead = std::mem::size_of::<Record>();
+        let text = if text.len().saturating_add(overhead) > self.memory_limit {
+            CONTENT_OMISSION
+        } else {
+            text
+        };
+        let charge = text.len().saturating_add(overhead);
         let charged = self.charged.saturating_add(charge);
         if charged > self.memory_limit {
             return Err(SearchError::CaptureMemory);
         }
         self.records.push(Record {
             line,
-            order,
             kind,
-            text: CONTENT_OMISSION.to_owned(),
+            text: text.to_owned(),
         });
         self.charged = charged;
         Ok(!self.allow_early_stop || self.entries < self.probe)
@@ -691,6 +648,7 @@ impl ContentState {
             return Ok(false);
         }
         let line = sink_match.line_number().ok_or(SearchError::Io)?;
+        let text = line_text(sink_match.bytes())?;
         let mut count = 0_usize;
         let remaining = self.probe.saturating_sub(self.entries);
         matcher
@@ -700,17 +658,12 @@ impl ContentState {
             })
             .map_err(|_| SearchError::Io)?;
         self.occurrences = self.occurrences.saturating_add(count);
-        let start_order = *self.same_line_order.get(&line).unwrap_or(&0);
-        let mut keep_searching = true;
-        for order in start_order..start_order.saturating_add(count.max(1)) {
-            keep_searching = self.capture(line, RecordKind::Match, order, sink_match.bytes())?;
-            if !keep_searching {
-                break;
+        for _ in 0..count.max(1) {
+            if !self.capture(line, RecordKind::Match, text)? {
+                return Ok(false);
             }
         }
-        self.same_line_order
-            .insert(line, start_order.saturating_add(count.max(1)));
-        Ok(keep_searching)
+        Ok(true)
     }
 }
 
@@ -753,7 +706,7 @@ impl Sink for PlanSink<'_> {
         checkpoint(self.common.cancellation, self.common.retirement)?;
         let line = context.line_number().ok_or(SearchError::Io)?;
         self.content()
-            .capture(line, RecordKind::Context, 0, context.bytes())
+            .capture(line, RecordKind::Context, line_text(context.bytes())?)
     }
 
     fn binary_data(&mut self, _searcher: &Searcher, _offset: u64) -> Result<bool, Self::Error> {
@@ -781,12 +734,12 @@ fn checkpoint(
     Ok(())
 }
 
-fn trim_line(mut bytes: &[u8]) -> &[u8] {
+fn line_text(mut bytes: &[u8]) -> Result<&str, SearchError> {
     if bytes.ends_with(b"\n") {
         bytes = &bytes[..bytes.len() - 1];
     }
     if bytes.ends_with(b"\r") {
         bytes = &bytes[..bytes.len() - 1];
     }
-    bytes
+    std::str::from_utf8(bytes).map_err(|_| SearchError::Undecodable)
 }

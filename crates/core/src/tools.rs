@@ -24,6 +24,48 @@ pub struct ToolOutput {
     retained_resources: Option<crate::runtime::resources::OutputLease>,
 }
 
+enum PageFit {
+    Fits(ToolOutput),
+    ByteLimit(usize),
+    OverBudget,
+}
+
+fn fit_page<E: From<crate::output::OutputError>>(
+    available: usize,
+    cancellation: &tokio_util::sync::CancellationToken,
+    mut render: impl FnMut(usize) -> Result<PageFit, E>,
+) -> Result<ToolOutput, E> {
+    use crate::output::OutputError;
+
+    let mut low = 0;
+    let mut high = available;
+    let mut cap = available;
+    let mut best = None;
+    loop {
+        let attempt = render(cap)?;
+        if cancellation.is_cancelled() {
+            return Err(OutputError::Cancelled.into());
+        }
+        match attempt {
+            PageFit::Fits(output) if cap == high => return Ok(output),
+            PageFit::Fits(output) => {
+                best = Some(output);
+                low = cap + 1;
+            }
+            PageFit::ByteLimit(shown) if shown < low => break,
+            PageFit::ByteLimit(shown) => {
+                high = shown;
+                cap = shown;
+                continue;
+            }
+            PageFit::OverBudget if cap == low => break,
+            PageFit::OverBudget => high = cap - 1,
+        }
+        cap = high - (high - low) / 2;
+    }
+    best.ok_or_else(|| OutputError::BurstLimit.into())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessStreamFacts<'a> {
     pub text: &'a str,

@@ -6,7 +6,7 @@ use crate::{
     output::{OutputFormatter, OutputLimits, search_tail},
     path::ResolvedPath,
     runtime::MemoryReservation,
-    tools::ToolOutput,
+    tools::{PageFit, ToolOutput, fit_page},
     traversal::TraversalSummary,
 };
 
@@ -57,7 +57,8 @@ impl BoundedCollector {
     pub fn admit(&mut self, path: &ResolvedPath) -> Result<(), GlobError> {
         let absolute = crate::path::display_path(path.absolute());
         let charge = absolute.capacity();
-        let replaced_charge = if self.matches.len() >= self.capacity {
+        let replacing = self.matches.len() >= self.capacity;
+        let replaced_charge = if replacing {
             let Some(largest) = self.matches.peek() else {
                 return Ok(());
             };
@@ -82,10 +83,12 @@ impl BoundedCollector {
         {
             return Err(GlobError::MemoryBusy);
         }
-        if replaced_charge > 0 {
-            self.matches.pop();
+        let matched = GlobMatch { absolute, charge };
+        if replacing {
+            *self.matches.peek_mut().expect("checked largest match") = matched;
+        } else {
+            self.matches.push(matched);
         }
-        self.matches.push(GlobMatch { absolute, charge });
         self.charged = total;
         Ok(())
     }
@@ -172,8 +175,7 @@ pub fn render_with_budget(
             .map(|matched| matched.absolute.as_str()),
         output_budget.page_bytes(),
     );
-    let mut cap = available;
-    loop {
+    fit_page(available, cancellation, |cap| {
         let next_offset = (offset.saturating_add(cap) < total).then(|| offset.saturating_add(cap));
         let tail = page_tail(summary, scan_stopped, total, next_offset, total == 0);
         let header = if available == 0 {
@@ -198,12 +200,11 @@ pub fn render_with_budget(
             break;
         }
         if shown < cap {
-            cap = shown;
-            continue;
+            return Ok(PageFit::ByteLimit(shown));
         }
         let output = ToolOutput::new(formatter.finish(cancellation)?);
         if output.fits_budget_and_call(output_budget, cancellation) {
-            return Ok(output);
+            return Ok(PageFit::Fits(output));
         }
         if cap == 1 {
             let next_offset = (offset.saturating_add(1) < total).then(|| offset.saturating_add(1));
@@ -212,13 +213,10 @@ pub fn render_with_budget(
             if formatter.try_push_line(PATH_OMISSION, cancellation)? {
                 let fallback = ToolOutput::new(formatter.finish(cancellation)?);
                 if fallback.fits_budget_and_call(output_budget, cancellation) {
-                    return Ok(fallback);
+                    return Ok(PageFit::Fits(fallback));
                 }
             }
         }
-        if cap == 0 {
-            return Err(crate::output::OutputError::BurstLimit.into());
-        }
-        cap -= 1;
-    }
+        Ok(PageFit::OverBudget)
+    })
 }

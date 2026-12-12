@@ -123,7 +123,7 @@ pub fn walk(
 ) -> Result<TraversalSummary, TraversalError> {
     prepare_walk(access, base)?;
 
-    let builder = configure_walk(base, include_ignored, access, literal_prefix);
+    let builder = configure_walk(base, include_ignored, access, literal_prefix)?;
 
     let mut summary = TraversalSummary {
         gitignore_filtered: !include_ignored,
@@ -142,7 +142,7 @@ pub fn walk(
         };
         let key = match classify_entry(access, base, &entry) {
             ClassifiedEntry::Admitted(key) => key,
-            ClassifiedEntry::Root => continue,
+            ClassifiedEntry::Ignored => continue,
             ClassifiedEntry::Escaped(path) => {
                 summary.record_escaped(path);
                 continue;
@@ -175,7 +175,7 @@ fn configure_walk(
     include_ignored: bool,
     access: &FileAccess,
     literal_prefix: Option<&Path>,
-) -> WalkBuilder {
+) -> io::Result<WalkBuilder> {
     let mut builder = WalkBuilder::new(base.absolute());
     builder
         .follow_links(false)
@@ -190,12 +190,13 @@ fn configure_walk(
             .hidden(false)
             .require_git(false);
     }
-    configure_entry_filter(&mut builder, access, base, literal_prefix);
-    builder
+    let excluded = access.excluded_walk_root(base.absolute())?;
+    configure_entry_filter(&mut builder, excluded, base, literal_prefix);
+    Ok(builder)
 }
 
 enum ClassifiedEntry<'entry> {
-    Root,
+    Ignored,
     Escaped(String),
     NonUnicode(String),
     Admitted(Cow<'entry, Path>),
@@ -206,8 +207,8 @@ fn classify_entry<'entry>(
     base: &ResolvedPath,
     entry: &'entry DirEntry,
 ) -> ClassifiedEntry<'entry> {
-    if entry.depth() == 0 {
-        return ClassifiedEntry::Root;
+    if entry.depth() == 0 || access.is_excluded(entry.path(), entry.file_type()) {
+        return ClassifiedEntry::Ignored;
     }
     match walked_key(access, base, entry.path()) {
         Err(_) => ClassifiedEntry::Escaped(lossy_path(entry.path())),
@@ -234,7 +235,7 @@ where
         return Err(TraversalError::Cancelled);
     }
 
-    let mut builder = configure_walk(base, include_ignored, access, literal_prefix);
+    let mut builder = configure_walk(base, include_ignored, access, literal_prefix)?;
     builder.threads(parallel.threads.max(1));
 
     let summary = AtomicTraversalSummary::default();
@@ -267,7 +268,7 @@ where
             };
             let key = match classify_entry(access, base, &entry) {
                 ClassifiedEntry::Admitted(key) => key,
-                ClassifiedEntry::Root => return WalkState::Continue,
+                ClassifiedEntry::Ignored => return WalkState::Continue,
                 ClassifiedEntry::Escaped(path) => {
                     summary.record_escaped(path);
                     return WalkState::Continue;
@@ -347,27 +348,30 @@ pub fn literal_path_prefix(pattern: &str) -> Option<PathBuf> {
 
 fn configure_entry_filter(
     builder: &mut WalkBuilder,
-    _access: &FileAccess,
+    excluded: Option<PathBuf>,
     base: &ResolvedPath,
     literal_prefix: Option<&Path>,
 ) {
-    let Some(literal_prefix) = literal_prefix else {
-        builder.filter_entry(|entry| entry.depth() == 0 || !is_blocked_directory_entry(entry));
-        return;
-    };
     let base_absolute = base.absolute().to_path_buf();
-    let literal_prefix = literal_prefix.to_path_buf();
+    let literal_prefix = literal_prefix.map(Path::to_path_buf);
     builder.filter_entry(move |entry| {
         if entry.depth() == 0 {
             return true;
         }
-        if is_blocked_directory_entry(entry) {
+        if is_blocked_directory_entry(entry)
+            || excluded
+                .as_ref()
+                .is_some_and(|root| entry.path().starts_with(root))
+        {
             return false;
         }
+        let Some(literal_prefix) = &literal_prefix else {
+            return true;
+        };
         let Ok(key) = entry.path().strip_prefix(&base_absolute) else {
             return true;
         };
-        literal_prefix.starts_with(key) || key.starts_with(&literal_prefix)
+        literal_prefix.starts_with(key) || key.starts_with(literal_prefix)
     });
 }
 
@@ -955,6 +959,34 @@ mod tests {
         )
         .expect("ambient walk");
         assert!(paths.contains(&Path::new("nested/source.rs").to_path_buf()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walking_an_aliased_parent_prunes_excluded_storage() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let parent = fixture.path().join("parent");
+        let excluded = parent.join("capture");
+        fs::create_dir_all(&excluded).expect("capture directory");
+        fs::write(excluded.join("data.txt"), "hidden").expect("capture");
+        fs::write(parent.join("visible.txt"), "visible").expect("ordinary file");
+        std::os::unix::fs::symlink("parent", fixture.path().join("alias")).expect("alias");
+        let access = access(fixture.path()).with_excluded_root(excluded);
+        let base = access.resolve(Path::new("alias")).expect("alias base");
+        let mut entries = Vec::new();
+        walk(
+            &access,
+            &base,
+            true,
+            &CancellationToken::new(),
+            None,
+            |entry| {
+                entries.push(entry.file_name.to_owned());
+                TraversalControl::Continue
+            },
+        )
+        .expect("walk");
+        assert_eq!(entries, ["visible.txt"]);
     }
 
     #[cfg(unix)]

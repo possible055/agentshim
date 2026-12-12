@@ -44,7 +44,7 @@ type SearchResult = Result<FileOutcome, GrepError>;
 
 const MAX_SEARCH_BATCH: usize = 8;
 #[cfg(windows)]
-const MAX_PINNED_PARENT_DEPTH: usize = 4;
+const MAX_PINNED_PARENT_DEPTH: usize = 8;
 
 fn search_batch_size(worker_count: usize, memory: GrepMemoryPolicy, mode: GrepMode) -> usize {
     if worker_count == 0 {
@@ -656,6 +656,10 @@ fn try_dispatch(
     sender: &Sender<QueuedOutcome>,
     pool: &FileWorkPool,
 ) -> bool {
+    #[cfg(windows)]
+    if context.resources.workers_saturated() {
+        return false;
+    }
     let Some(credit) = pool.try_credit() else {
         return false;
     };
@@ -821,16 +825,7 @@ fn scan_inline(
     request: &GrepRequest,
     context: &PipelineContext,
 ) {
-    let mut searcher = None;
-    for candidate in candidates {
-        let outcome = run_with_searcher(
-            candidate,
-            context,
-            searcher.get_or_insert_with(|| build_searcher(context.plan, context.variant.source)),
-        );
-        if needs_retry(&outcome) {
-            searcher = None;
-        }
+    for (candidate, outcome) in search_batch(candidates, context) {
         reduce_candidate(state, outcome, Some(candidate), request, false, context);
         if state.stopped {
             break;
@@ -918,25 +913,43 @@ fn reduce_candidate(
     }
 }
 
-fn run_batch(mut candidates: Vec<Candidate>, context: &PipelineContext) -> SearchResults {
-    let mut searcher = build_searcher(context.plan, context.variant.source);
+fn search_batch<'a>(
+    candidates: &'a [Candidate],
+    context: &'a PipelineContext,
+) -> impl Iterator<Item = (&'a Candidate, SearchResult)> {
+    let mut searcher = None;
     #[cfg(windows)]
-    let mut preopened = preopen_same_parent(&candidates, context);
-    let mut results = Vec::with_capacity(candidates.len());
-    for candidate in &candidates {
+    let mut preopened = preopen_same_parent(candidates, context);
+    candidates.iter().map(move |candidate| {
+        let current =
+            searcher.get_or_insert_with(|| build_searcher(context.plan, context.variant.source));
         #[cfg(not(windows))]
-        let result = run_with_searcher(candidate, context, &mut searcher);
+        let result = run_with_searcher(candidate, context, current);
         #[cfg(windows)]
         let result = match preopened.as_mut().and_then(|(files, _)| files.next()) {
             Some(opened) => search_candidate_with_opened(
                 candidate,
                 &file_context(context),
-                &mut searcher,
+                current,
                 opened,
                 || {},
             ),
-            None => run_with_searcher(candidate, context, &mut searcher),
+            None => run_with_searcher(candidate, context, current),
         };
+        if needs_retry(&result) {
+            searcher = None;
+            #[cfg(windows)]
+            {
+                preopened = None;
+            }
+        }
+        (candidate, result)
+    })
+}
+
+fn run_batch(mut candidates: Vec<Candidate>, context: &PipelineContext) -> SearchResults {
+    let mut results = Vec::with_capacity(candidates.len());
+    for (_, result) in search_batch(&candidates, context) {
         let stop = result
             .as_ref()
             .map_or(true, |outcome| outcome.retired || outcome.retry.is_some());

@@ -4,10 +4,12 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     encoding::{DecodeControl, SourceEncoding},
     output::{OutputFormatter, OutputLimits},
-    tools::ToolOutput,
+    tools::{PageFit, ToolOutput, fit_page},
 };
 
-use super::request::{CANDIDATE_BYTES, LINE_PREFIX_BYTES, ReadError, ReadRequest};
+use super::request::{CANDIDATE_BYTES, LINE_PREFIX_BYTES, ReadError};
+
+const MAX_CANDIDATE_LINES: usize = 16 * 1024;
 
 #[derive(Debug)]
 struct CandidateLine {
@@ -34,7 +36,6 @@ pub struct LineCollector {
     candidates: Vec<CandidateLine>,
     saw_input: bool,
     ended_with_newline: bool,
-    stopped: bool,
     stop: CollectStop,
 }
 
@@ -50,7 +51,6 @@ impl LineCollector {
             candidates: Vec::new(),
             saw_input: false,
             ended_with_newline: false,
-            stopped: false,
             stop: CollectStop::None,
         }
     }
@@ -62,7 +62,6 @@ impl LineCollector {
             self.push_segment(&remaining[..newline]);
             self.ended_with_newline = true;
             if !self.finish_line() {
-                self.stopped = true;
                 return DecodeControl::Stop;
             }
             remaining = &remaining[newline + 1..];
@@ -85,8 +84,8 @@ impl LineCollector {
     }
 
     pub fn finish_eof(&mut self) {
-        if !self.stopped && self.saw_input && !self.ended_with_newline {
-            self.stopped = !self.finish_line();
+        if self.stop == CollectStop::None && self.saw_input && !self.ended_with_newline {
+            self.finish_line();
         }
     }
 
@@ -101,27 +100,24 @@ impl LineCollector {
             self.current_bytes = self.current_bytes.saturating_sub(1);
         }
         if self.current_number >= self.start {
-            if self.candidates.len() > self.requested {
-                self.stop = CollectStop::LineCount;
-                return false;
-            }
-            let stored_bytes = self.current.len();
-            if self.candidate_bytes.saturating_add(self.current_bytes) > CANDIDATE_BYTES
-                && !self.candidates.is_empty()
+            if self.candidates.len() >= MAX_CANDIDATE_LINES
+                || (self.candidate_bytes.saturating_add(self.current_bytes) > CANDIDATE_BYTES
+                    && !self.candidates.is_empty())
             {
                 self.stop = CollectStop::CandidateBudget;
                 return false;
             }
+            if self.candidates.len() >= self.requested {
+                self.stop = CollectStop::LineCount;
+                return false;
+            }
             self.candidate_bytes = self.candidate_bytes.saturating_add(self.current_bytes);
+            let stored_bytes = self.current.len();
             self.candidates.push(CandidateLine {
                 number: self.current_number,
                 prefix: std::mem::take(&mut self.current),
                 truncated: self.current_bytes > stored_bytes,
             });
-            if self.candidates.len() > self.requested {
-                self.stop = CollectStop::LineCount;
-                return false;
-            }
         }
         self.current_number = self.current_number.saturating_add(1);
         self.current.clear();
@@ -131,15 +127,13 @@ impl LineCollector {
 }
 
 pub fn render(
-    absolute: &str,
-    request: &ReadRequest,
     source_encoding: SourceEncoding,
     collector: &LineCollector,
     cancellation: &CancellationToken,
     output_budget: &dyn crate::output::CallBudget,
 ) -> Result<ToolOutput, ReadError> {
-    let available = collector.candidates.len().min(collector.requested);
-    let source_has_more = collector.stopped || collector.candidates.len() > available;
+    let available = collector.candidates.len();
+    let source_has_more = collector.stop != CollectStop::None;
     let header = if source_encoding == SourceEncoding::Utf8 {
         String::new()
     } else {
@@ -159,15 +153,10 @@ pub fn render(
         return Ok(ToolOutput::new(text));
     }
     let limits = OutputLimits::for_content_parts_within(
-        collector
-            .candidates
-            .iter()
-            .take(available)
-            .map(|line| line.prefix.as_str()),
+        collector.candidates.iter().map(|line| line.prefix.as_str()),
         output_budget.page_bytes(),
     );
-    let mut cap = available;
-    loop {
+    fit_page(available, cancellation, |cap| {
         let output_budget_stop = cap < available;
         let partial = source_has_more || output_budget_stop;
         let next_start_line = partial.then(|| collector.start.saturating_add(cap));
@@ -192,19 +181,14 @@ pub fn render(
             }
         }
         if shown < cap {
-            cap = shown;
-            continue;
+            return Ok(PageFit::ByteLimit(shown));
         }
         let output = ToolOutput::new(formatter.finish(cancellation)?);
         if output.fits_budget_and_call(output_budget, cancellation) {
-            let _ = (absolute, request);
-            return Ok(output);
+            return Ok(PageFit::Fits(output));
         }
-        if cap == 0 {
-            return Err(crate::output::OutputError::BurstLimit.into());
-        }
-        cap -= 1;
-    }
+        Ok(PageFit::OverBudget)
+    })
 }
 
 fn partial_stop_reason(collector: &LineCollector, output_budget_stop: bool) -> &'static str {
