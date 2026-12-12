@@ -62,7 +62,7 @@ jobs:
               throw "Runner architecture does not match the validation contract"
           }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347
         with:
           tool: cargo-nextest@0.9.149
       - name: Lint Rust packages
