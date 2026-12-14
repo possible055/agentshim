@@ -159,6 +159,7 @@ struct PipelineContext {
 pub fn pipelined_search(
     access: &Arc<FileAccess>,
     base: &ResolvedPath,
+    single_file: bool,
     matcher: Arc<RegexMatcher>,
     glob: Option<&CompiledGlobFilter>,
     types: Option<&Types>,
@@ -173,7 +174,6 @@ pub fn pipelined_search(
     resources: &RuntimeResources,
     request_memory: Option<MemoryReservation>,
 ) -> Result<Page, GrepError> {
-    let single_file = access.metadata_kind(base)?.is_file;
     let pool = resources.file_work_pool();
     let lanes = pool.extra_capacity().saturating_add(1);
     let context = PipelineContext {

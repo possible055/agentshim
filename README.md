@@ -311,7 +311,7 @@ The response tells you how far it got and how to continue. A document that mixes
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CODEX_MCP_PROTOCOL_VERSION` | — | MCP protocol version advertised to Codex. |
-| `AGENTSHIM_IO_WORKERS` | available CPUs, up to `4` | Worker lanes; 1–16. |
+| `AGENTSHIM_IO_WORKERS` | available CPUs, up to `5` on Windows and `4` elsewhere | Worker lanes; 1–16. |
 | `AGENTSHIM_FOREGROUND_CALLS` | `16` | Shared per-instance limit for concurrent `read`, `glob`, `grep`, `run_program`, and foreground `bash` calls; 1–32. |
 | `AGENTSHIM_DETACHED_CALLS` | `16` | Per-instance live detached `bash` trees; 1–16. |
 | `AGENTSHIM_DETACHED_LOG_BYTES` | `67108864` | Per-job detached log termination threshold; 1048576–4294967296. Exceeding it terminates the owned process tree; an in-flight write block may extend the final file past the threshold. |

@@ -180,6 +180,14 @@ impl AgentShimBuilder {
     }
 
     pub fn build(self) -> io::Result<AgentShim> {
+        self.build_inner(false)
+    }
+
+    pub fn build_with_preflight(self) -> io::Result<AgentShim> {
+        self.build_inner(true)
+    }
+
+    fn build_inner(self, preflight: bool) -> io::Result<AgentShim> {
         let root = Arc::new(RepositoryRoot::open(self.root)?);
         let mut runtime = self.runtime;
         runtime.idle_timeout =
@@ -192,12 +200,17 @@ impl AgentShimBuilder {
             host_config.default_timeout_ms,
             host_config.background_timeout_max_ms,
         ));
-        let output_token_gate = OutputTokenGate::load_shared().map_err(io::Error::other)?;
         let burst_output_gate =
             BurstOutputGate::new(crate::output::configured_burst_tokens(self.client_profile)?);
         let resources = RuntimeResources::new(runtime);
         let tool_engine =
             agentshim_core::ToolEngine::new(Arc::clone(&root), self.read_scope, resources.clone());
+        let output_token_gate = if preflight {
+            root.verify()?;
+            load_gate_and_verify_bash(&tool_engine)?
+        } else {
+            OutputTokenGate::load_shared().map_err(io::Error::other)?
+        };
         Ok(AgentShim {
             tool_engine,
             root,
@@ -213,6 +226,24 @@ impl AgentShimBuilder {
             shutdown_execution: Arc::new(ShutdownExecution::new()),
         })
     }
+}
+
+fn load_gate_and_verify_bash(
+    engine: &agentshim_core::ToolEngine,
+) -> io::Result<Arc<OutputTokenGate>> {
+    std::thread::scope(|scope| {
+        let probe = std::thread::Builder::new().spawn_scoped(scope, || engine.verify_bash())?;
+        let gate = OutputTokenGate::load_shared();
+        let bash = probe
+            .join()
+            .map_err(|_| io::Error::other("bash preflight probe panicked"))?;
+        let gate = gate.map_err(io::Error::other)?;
+        if let Err(error) = bash {
+            tracing::error!(target: "agentshim", event = "preflight_bash_unavailable", phase = "startup");
+            return Err(io::Error::other(error));
+        }
+        Ok(gate)
+    })
 }
 
 impl AgentShim {

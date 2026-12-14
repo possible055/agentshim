@@ -410,10 +410,7 @@ impl FileAccess {
         }
 
         match operation_root.backend {
-            PathBackend::Repository => Ok(ResolvedPath::repository(
-                absolute.to_path_buf(),
-                key.to_path_buf(),
-            )),
+            PathBackend::Repository => Ok(ResolvedPath::repository(expected, key.to_path_buf())),
             PathBackend::Codex(index) => {
                 let operation_key = operation_root.capability_key();
                 let capability_key =
@@ -423,16 +420,13 @@ impl FileAccess {
                         operation_key.join(key)
                     };
                 Ok(ResolvedPath::codex(
-                    absolute.to_path_buf(),
+                    expected,
                     key.to_path_buf(),
                     capability_key,
                     index,
                 ))
             }
-            PathBackend::Ambient => Ok(ResolvedPath::ambient(
-                absolute.to_path_buf(),
-                key.to_path_buf(),
-            )),
+            PathBackend::Ambient => Ok(ResolvedPath::ambient(expected, key.to_path_buf())),
         }
     }
 

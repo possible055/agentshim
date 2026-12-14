@@ -193,7 +193,7 @@ function installAgentTools(
             if (installed.get(agent)?.roots !== roots) {
               throw new HarnessError('dsh-agentshim: agent tools have been disposed', 'AGENTSHIM_ENGINE_CLOSED')
             }
-            if ((name === 'read' || name === 'grep')
+            if (artifactRoots.size > 0 && (name === 'read' || name === 'grep')
               && typeof args === 'object' && args !== null && 'path' in args && typeof args.path === 'string') {
               const path = resolve(cwd, args.path)
               const artifactRoot = artifactRoots.get(canonicalOrUndefined(path) ?? path)

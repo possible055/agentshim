@@ -40,16 +40,19 @@ fn locator_instances_keep_captured_inputs_independent() {
 }
 
 #[test]
-fn capture_with_override_uses_the_explicit_path() {
+fn capture_with_overrides_uses_the_explicit_path() {
     let Some(runtime) = available_bash() else {
         return;
     };
-    let valid =
-        BashLocator::capture_with_override(Some(runtime.executable.clone().into_os_string()));
+    let valid = BashLocator::capture_with_overrides(
+        Some(runtime.executable.clone().into_os_string()),
+        None,
+        None,
+    );
     assert!(valid.resolve(&CancellationToken::new()).is_ok());
 
     let missing = std::env::temp_dir().join("agentshim-definitely-missing-bash");
-    let invalid = BashLocator::capture_with_override(Some(missing.into_os_string()));
+    let invalid = BashLocator::capture_with_overrides(Some(missing.into_os_string()), None, None);
     let error = invalid
         .resolve(&CancellationToken::new())
         .expect_err("explicit override must be used even when ambient AGENTSHIM_BASH is unset");
@@ -174,7 +177,7 @@ fn probe_rejects_output_over_sixty_four_kibibytes() {
     let output = probe_output(
         &runtime.executable,
         &args,
-        runtime.path.as_deref(),
+        &probe_environment(runtime.path.as_deref()),
         &budget,
         &CancellationToken::new(),
     )
@@ -311,7 +314,7 @@ fn probe_timeout_terminates_the_process_tree() {
     let output = probe_output(
         &runtime.executable,
         &args,
-        runtime.path.as_deref(),
+        &probe_environment(runtime.path.as_deref()),
         &budget,
         &CancellationToken::new(),
     )
@@ -336,7 +339,7 @@ fn successful_primary_with_a_pipe_holding_descendant_is_bounded() {
     let output = probe_output_in(
         &runtime.executable,
         &args,
-        runtime.path.as_deref(),
+        &probe_environment(runtime.path.as_deref()),
         &budget,
         &CancellationToken::new(),
         fixture.path(),
@@ -373,7 +376,7 @@ fn cancelling_a_running_probe_terminates_its_process_tree() {
         probe_output_in(
             &worker_runtime.executable,
             &args,
-            worker_runtime.path.as_deref(),
+            &probe_environment(worker_runtime.path.as_deref()),
             &budget,
             &worker_cancellation,
             &cwd,
@@ -390,6 +393,31 @@ fn cancelling_a_running_probe_terminates_its_process_tree() {
     assert!(
         !fixture.path().join("delayed-marker").exists(),
         "cancelled probe descendant survived process-tree cleanup"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn git_bash_detects_utf8_without_the_locale_utility() {
+    let Some(runtime) = available_bash() else {
+        return;
+    };
+    if runtime.flavor != ShellFlavor::Bash {
+        return;
+    }
+    let empty = tempfile::tempdir().expect("empty PATH");
+    let output = probe_output(
+        &runtime.executable,
+        probe_args(false),
+        &probe_environment(Some(empty.path().to_str().expect("UTF-8 path"))),
+        &Budget::new(Duration::from_secs(5)),
+        &CancellationToken::new(),
+    )
+    .expect("probe execution")
+    .expect("successful probe");
+    assert_eq!(
+        parse_probe_output(&output),
+        Some((ShellFlavor::Bash, PREFERRED_LOCALE.to_owned()))
     );
 }
 
@@ -432,7 +460,7 @@ fn search_path_returns_every_hit_in_order() {
     std::fs::write(second.join("bash.exe"), b"").expect("second hit");
     let inherited = std::env::join_paths([&first, &second]).expect("joined PATH");
 
-    let hits = search_path("bash.exe", &inherited);
+    let hits = search_path("bash.exe", &inherited).collect::<Vec<_>>();
 
     assert_eq!(hits, vec![first.join("bash.exe"), second.join("bash.exe")]);
 }
@@ -539,7 +567,7 @@ fn a_later_path_hit_is_used_when_the_first_bash_exe_is_excluded() {
         .to_owned();
     let inherited = std::env::join_paths([&store_alias, &real_directory]).expect("joined PATH");
 
-    let candidates = search_path("bash.exe", &inherited);
+    let candidates = search_path("bash.exe", &inherited).collect::<Vec<_>>();
     assert_eq!(candidates.len(), 2, "both hits must be collected");
     let locator = BashLocator::for_tests(None, candidates, inherited);
     let resolved = locator
@@ -547,6 +575,31 @@ fn a_later_path_hit_is_used_when_the_first_bash_exe_is_excluded() {
         .expect("the excluded first hit falls through to the later one");
 
     assert_eq!(resolved.executable, runtime.executable);
+}
+
+#[cfg(windows)]
+#[test]
+fn git_bash_finds_ucrt64_git_before_legacy_and_inherited_copies() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let root = fixture.path();
+    let ucrt = root.join("ucrt64/bin");
+    let legacy = root.join("mingw64/bin");
+    let inherited = root.join("other");
+    for directory in [&ucrt, &legacy, &inherited] {
+        std::fs::create_dir_all(directory).expect("tool directory");
+        std::fs::write(directory.join("git.exe"), b"").expect("git executable");
+    }
+    let path = toolchain_path(&root.join("usr/bin/bash.exe"), inherited.as_os_str(), false)
+        .expect("Git Bash toolchain PATH");
+
+    assert_eq!(
+        search_path("git.exe", OsStr::new(&path)).collect::<Vec<_>>(),
+        [
+            ucrt.join("git.exe"),
+            legacy.join("git.exe"),
+            inherited.join("git.exe")
+        ]
+    );
 }
 
 #[cfg(windows)]

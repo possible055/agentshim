@@ -72,6 +72,8 @@ sources, token-ID materialization, and training modules have no local analogue.
 | 2026-08-11 | `fac0114b37120ec8a76362e9ee8e1c742aaafaef` | Replaced caller-visible token IDs and token arenas with early-exit count-only processing, cancellation checkpoints, fixed short-cache slots, bounded long-cache storage, and bounded retained scratch. |
 | 2026-08-11 | `fac0114b37120ec8a76362e9ee8e1c742aaafaef` | Pinned the 246,384-byte replacement corpus seed under `tests/fixtures` so responsibility-driven source moves cannot alter the 57,475-token differential oracle. |
 | 2026-08-11 | `fac0114b37120ec8a76362e9ee8e1c742aaafaef` | Declared the embedded ranks binary and the replacement seed LF-only in `.gitattributes`, preserving their pinned bytes in Windows checkouts. |
+| 2026-12-13 | `fac0114b37120ec8a76362e9ee8e1c742aaafaef` | Reserved the rank and merge tables at their known sizes and released the rank index before merge reconstruction. The pinned ordinary counts and exact token boundaries still match. |
+| 2026-12-14 | `fac0114b37120ec8a76362e9ee8e1c742aaafaef` | Decoded ranks into a single buffer and selected merges by the minimum (rank, position) pair. The full merge graph, byte ranks, and pinned differential counts match the previous loader. |
 
 Future upstream changes must add a ledger row with the source commit, local
 adaptation, and differential verification. Do not replace this source tree

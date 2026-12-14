@@ -294,8 +294,9 @@ fn search_source(
     sink: &mut PlanSink<'_>,
 ) -> (Result<(), SearchError>, File) {
     let memory_source_limit = memory_source_limit(context.variant.source, context.plan.memory);
-    let use_memory_source = context.plan.mode == GrepMode::Content
-        && (1..=memory_source_limit).contains(&before.length());
+    let stream_until_match = context.plan.mode == GrepMode::Files && context.plan.allow_early_stop;
+    let use_memory_source =
+        !stream_until_match && (1..=memory_source_limit).contains(&before.length());
     let use_search_file = match context.variant.source {
         GrepSourcePolicy::Hybrid => true,
         #[cfg(any(test, feature = "bench-internals"))]
@@ -378,6 +379,14 @@ fn search_memory_bytes(
     }
     let disarmed = !transcoded_bom;
     if disarmed {
+        match &mut sink.mode {
+            SinkMode::Content(state) => {
+                state.allow_early_stop =
+                    state.allow_early_stop || std::str::from_utf8(bytes).is_ok();
+            }
+            SinkMode::Files { allow_early_stop } => *allow_early_stop = true,
+            SinkMode::Count { .. } => {}
+        }
         searcher.set_binary_detection(BinaryDetection::none());
     }
     context.profiler.record_search_slice();

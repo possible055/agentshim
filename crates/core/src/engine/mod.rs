@@ -65,7 +65,11 @@ impl ToolEngine {
 
     #[must_use]
     pub fn with_process_environment(mut self, environment: ProcessEnvironment) -> Self {
-        self.bash_locator = BashLocator::capture_with_override(environment.bash_override.clone());
+        self.bash_locator = BashLocator::capture_with_overrides(
+            environment.bash_override.clone(),
+            Some(Arc::clone(&environment.entries)),
+            Some(Arc::clone(&environment.bash_cache)),
+        );
         self.process_environment = Some(environment);
         self
     }
@@ -888,6 +892,53 @@ mod tests {
                     (resources.available_pdf_slots() == 1).then_some(())
                 });
             });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_probe_is_scoped_to_the_configured_environment_and_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = tempfile::tempdir().expect("fixture");
+        let shell = fixture.path().join("bash");
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\nprintf '%s:%s' \"$PROBE_VALUE\" \"${HOME+inherited}\" >> observed\nexec /bin/sh \"$@\"\n",
+        )
+        .expect("probe wrapper");
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let environment = |value: &str| {
+            super::ProcessEnvironment::new(
+                vec![("PROBE_VALUE".to_owned(), value.to_owned())],
+                Some(shell.clone().into_os_string()),
+            )
+            .expect("process environment")
+        };
+        let open = |env: &super::ProcessEnvironment| {
+            let cwd = tempfile::tempdir().expect("working directory");
+            let root = Arc::new(RepositoryRoot::open(cwd.path()).expect("root"));
+            ToolEngine::new(
+                root,
+                ReadScope::Normal,
+                RuntimeResources::new(RuntimeConfig::for_tests(1)),
+            )
+            .with_process_environment(env.clone())
+            .verify_bash()
+        };
+        let first = environment("first");
+        open(&first).expect("initial probe");
+        open(&first).expect("same environment, different root");
+        open(&environment("second")).expect("independent environment");
+        let observed = fixture.path().join("observed");
+        assert_eq!(
+            std::fs::read_to_string(observed).expect("probe output"),
+            "first:second:"
+        );
+
+        std::fs::write(&shell, "#!/bin/sh\nexit 1\n").expect("invalidate probe");
+        assert!(matches!(open(&first), Err(ProcessError::Unavailable(_))));
+        std::fs::write(&shell, "#!/bin/sh\nexec /bin/sh \"$@\"\n").expect("restore probe");
+        open(&first).expect("a failed probe must not poison a new engine");
     }
 
     #[tokio::test]

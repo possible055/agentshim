@@ -306,7 +306,7 @@ AgentShim 不会自动选择 Brush，也不会读取其启动文件和配置。B
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `CODEX_MCP_PROTOCOL_VERSION` | — | 向 Codex 声明的 MCP 协议版本。 |
-| `AGENTSHIM_IO_WORKERS` | 可用 CPU 数，最多 `4` | 工作通道数；1–16。 |
+| `AGENTSHIM_IO_WORKERS` | 可用 CPU 数，Windows 最多 `5`，其他平台最多 `4` | 工作通道数；1–16。 |
 | `AGENTSHIM_FOREGROUND_CALLS` | `16` | 每个实例共享的 `read`、`glob`、`grep`、`run_program` 及前台 `bash` 并行上限；1–32。 |
 | `AGENTSHIM_DETACHED_CALLS` | `16` | 每个实例存活中的 后台 `bash` 进程树数量；1–16。 |
 | `AGENTSHIM_DETACHED_LOG_BYTES` | `67108864` | 单个后台任务日志的终止阈值，范围 1048576–4294967296 字节；超过后终止进程树，进行中的写入块可能使文件略大于阈值。 |

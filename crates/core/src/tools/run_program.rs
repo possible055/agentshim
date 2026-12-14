@@ -184,7 +184,7 @@ pub(crate) fn validate_base_environment(entries: &[(String, String)]) -> Result<
 }
 
 #[cfg(windows)]
-fn environment_keys_equal(left: &str, right: &str) -> bool {
+pub(super) fn environment_keys_equal(left: &str, right: &str) -> bool {
     use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 
     let left = left.encode_utf16().collect::<Vec<_>>();
@@ -202,7 +202,7 @@ fn environment_keys_equal(left: &str, right: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn environment_keys_equal(left: &str, right: &str) -> bool {
+pub(super) fn environment_keys_equal(left: &str, right: &str) -> bool {
     left == right
 }
 

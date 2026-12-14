@@ -173,17 +173,25 @@ impl Session {
         )
     }
 
-    pub(super) fn run_process(&mut self, id: u64) -> Value {
-        self.send_process(id);
-        self.receive_process(id)
+    pub(super) fn run_process(&mut self, id: u64, program: &Path, args: &[&str]) -> Value {
+        self.send_process(id, program, args);
+        let response = self.receive_process_response();
+        assert_eq!(response["id"], id);
+        response["result"].clone()
     }
 
-    pub(super) fn run_process_batch(&mut self, first_id: u64, calls: usize) -> Vec<f64> {
+    pub(super) fn run_process_batch(
+        &mut self,
+        first_id: u64,
+        calls: usize,
+        program: &Path,
+        args: &[&str],
+    ) -> Vec<f64> {
         let expected_ids = (first_id..first_id + calls as u64).collect::<BTreeSet<_>>();
-        for id in &expected_ids {
-            self.send_process(*id);
-        }
         let started = Instant::now();
+        for id in &expected_ids {
+            self.send_process(*id, program, args);
+        }
         let mut received_ids = BTreeSet::new();
         let mut completion_ms = Vec::with_capacity(calls);
         for _ in 0..calls {
@@ -193,18 +201,15 @@ impl Session {
                 expected_ids.contains(&id),
                 "unexpected process response {id}"
             );
-            assert_eq!(
-                response["result"]["isError"], false,
-                "process call failed: {response}"
-            );
             received_ids.insert(id);
             completion_ms.push(started.elapsed().as_secs_f64() * 1_000.0);
         }
         assert_eq!(received_ids, expected_ids);
+        completion_ms.sort_by(f64::total_cmp);
         completion_ms
     }
 
-    pub(super) fn send_process(&mut self, id: u64) {
+    fn send_process(&mut self, id: u64, program: &Path, args: &[&str]) {
         let request = json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -212,8 +217,8 @@ impl Session {
             "params": {
                 "name": "run_program",
                 "arguments": {
-                    "program": env!("CARGO_BIN_EXE_agentshim"),
-                    "args": ["--version"],
+                    "program": program,
+                    "args": args,
                     "timeout_ms": 30000
                 },
                 "_meta": {
@@ -232,12 +237,17 @@ impl Session {
         stdin.flush().expect("process request flush");
     }
 
-    pub(super) fn receive_process(&mut self, id: u64) -> Value {
-        self.receive_tool(id, "process")
-    }
-
-    pub(super) fn receive_process_response(&mut self) -> Value {
-        self.receive_tool_response("process")
+    fn receive_process_response(&mut self) -> Value {
+        let response = self.receive_tool_response("process");
+        let result = &response["result"];
+        assert_eq!(result["isError"], false, "process call failed: {response}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.ends_with("Exit code: 0")),
+            "process failed: {response}"
+        );
+        response
     }
 
     pub(super) fn receive_tool(&mut self, id: u64, tool: &str) -> Value {

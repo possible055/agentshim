@@ -691,6 +691,7 @@ fn execute_inner(
     let page = pipelined_search(
         access,
         &base,
+        single_file,
         matcher,
         glob.as_ref(),
         types.as_ref(),

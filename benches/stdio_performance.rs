@@ -33,7 +33,7 @@ const PROCESS_CONCURRENT_FAIRNESS_LIMIT: f64 = 4.0;
 #[path = "stdio_performance/harness.rs"]
 mod harness;
 
-use harness::{ResourceMonitor, Session};
+use harness::{ResourceHighWater, ResourceMonitor, Session};
 
 fn main() {
     if std::env::var_os(MCP_GREP_ENV).is_some_and(|value| value == "1") {
@@ -351,17 +351,21 @@ fn benchmark_mode(mode: &str) {
         assert_eq!(session.read(id), expected, "stdio output changed");
         warm_ms.push(started.elapsed().as_secs_f64() * 1_000.0);
     }
+    let executable = Path::new(env!("CARGO_BIN_EXE_agentshim"));
     let process_started = Instant::now();
-    let process_output = session.run_process(WARM_SAMPLES as u64 + 2);
+    let process_output = session.run_process(WARM_SAMPLES as u64 + 2, executable, &["--version"]);
     let process_ms = process_started.elapsed().as_secs_f64() * 1_000.0;
-    let process_concurrent_p95_limit_ms = configured_limit(PROCESS_CONCURRENT_P95_LIMIT_ENV, 350.0);
-    let process_concurrent = process_concurrent_batches(
-        &mut session,
-        WARM_SAMPLES as u64 + 2,
-        process_concurrent_p95_limit_ms,
-    );
     let resources = resources.finish();
     session.close();
+    let (batches, concurrent_resources) =
+        benchmark_process_batches(mode, logs.path(), executable, &["--version"]);
+    #[cfg(windows)]
+    if mode == "off" {
+        print_process_reference("agentshim.exe", &batches);
+        benchmark_windows_programs(logs.path());
+    }
+    let process_concurrent_p95_limit_ms = configured_limit(PROCESS_CONCURRENT_P95_LIMIT_ENV, 350.0);
+    let process_concurrent = process_concurrent_batches(batches, process_concurrent_p95_limit_ms);
     warm_ms.sort_by(f64::total_cmp);
     let p95_ms = percentile(&warm_ms, 95, 100);
     let cold_limit_ms = configured_limit(COLD_LIMIT_ENV, 750.0);
@@ -397,36 +401,100 @@ fn benchmark_mode(mode: &str) {
             "process_ms": process_ms,
             "process_concurrent": process_concurrent,
             "process_output_bytes": process_output.to_string().len(),
-            "resources": {
-                "peak_working_set_bytes": resources.peak_working_set_bytes,
-                "peak_threads": resources.peak_threads,
-                "peak_handles": resources.peak_handles,
-                "read_operation_delta": resources.read_operation_delta,
-                "read_bytes_delta": resources.read_bytes_delta,
-                "write_operation_delta": resources.write_operation_delta,
-                "write_bytes_delta": resources.write_bytes_delta,
-                "page_fault_delta": resources.page_fault_delta,
-                "cpu_time_ticks_delta": resources.cpu_time_ticks_delta,
-                "cpu_time_ticks_per_second": cfg!(windows).then_some(10_000_000),
-                "voluntary_ctxt_switches_delta": resources.voluntary_ctxt_switches_delta,
-                "involuntary_ctxt_switches_delta": resources.involuntary_ctxt_switches_delta,
-            },
+            "resources": resource_metrics(resources),
+            "process_concurrent_resources": resource_metrics(concurrent_resources),
         })
     );
 }
 
-fn process_concurrent_batches(
-    session: &mut Session,
-    first_id: u64,
-    p95_limit_ms: f64,
-) -> Vec<Value> {
+fn resource_metrics(resources: ResourceHighWater) -> Value {
+    json!({
+        "peak_working_set_bytes": resources.peak_working_set_bytes,
+        "peak_threads": resources.peak_threads,
+        "peak_handles": resources.peak_handles,
+        "read_operation_delta": resources.read_operation_delta,
+        "read_bytes_delta": resources.read_bytes_delta,
+        "write_operation_delta": resources.write_operation_delta,
+        "write_bytes_delta": resources.write_bytes_delta,
+        "page_fault_delta": resources.page_fault_delta,
+        "cpu_time_ticks_delta": resources.cpu_time_ticks_delta,
+        "cpu_time_ticks_per_second": cfg!(windows).then_some(10_000_000),
+        "voluntary_ctxt_switches_delta": resources.voluntary_ctxt_switches_delta,
+        "involuntary_ctxt_switches_delta": resources.involuntary_ctxt_switches_delta,
+    })
+}
+
+fn benchmark_process_batches(
+    mode: &str,
+    logs: &Path,
+    executable: &Path,
+    args: &[&str],
+) -> ([Vec<f64>; 3], ResourceHighWater) {
+    let mut session = Session::start(mode, logs);
+    session.run_process(1, executable, args);
+    let resources = ResourceMonitor::start(session.pid());
+    let mut first_id = 2;
+    let batches = [1, 8, 16].map(|calls| {
+        let times = session.run_process_batch(first_id, calls, executable, args);
+        first_id += calls as u64;
+        times
+    });
+    let resources = resources.finish();
+    session.close();
+    (batches, resources)
+}
+
+#[cfg(windows)]
+fn benchmark_windows_programs(logs: &Path) {
+    let resolver = agentshim::tools::exec::resolve::ProcessResolver::capture();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (program, args) in [
+        ("cmd.exe", &["/d", "/c", "echo", "agentshim"][..]),
+        ("git.exe", &["--version"][..]),
+        ("node.exe", &["--version"][..]),
+    ] {
+        let executable = match resolver.resolve(program, root) {
+            Ok(command) => command.absolute,
+            Err(error) => {
+                println!(
+                    "{}",
+                    json!({
+                        "benchmark": "windows_process_reference",
+                        "program": program,
+                        "unavailable": error.to_string(),
+                    })
+                );
+                continue;
+            }
+        };
+        let (batches, _) = benchmark_process_batches("off", logs, &executable, args);
+        print_process_reference(program, &batches);
+    }
+}
+
+#[cfg(windows)]
+fn print_process_reference(program: &str, batches: &[Vec<f64>]) {
+    for completion_ms in batches {
+        println!(
+            "{}",
+            json!({
+                "benchmark": "windows_process_reference",
+                "program": program,
+                "calls": completion_ms.len(),
+                "completion_p50_ms": percentile(completion_ms, 50, 100),
+                "completion_p95_ms": percentile(completion_ms, 95, 100),
+                "completion_ms": completion_ms,
+            })
+        );
+    }
+}
+
+fn process_concurrent_batches(batches: [Vec<f64>; 3], p95_limit_ms: f64) -> Vec<Value> {
     let fairness_limit = configured_limit(PROCESS_FAIRNESS_ENV, PROCESS_CONCURRENT_FAIRNESS_LIMIT);
-    [1_usize, 8, 16]
+    batches
         .into_iter()
-        .enumerate()
-        .map(|(index, calls)| {
-            let mut completion_ms = session.run_process_batch(first_id + index as u64 * 32, calls);
-            completion_ms.sort_by(f64::total_cmp);
+        .map(|completion_ms| {
+            let calls = completion_ms.len();
             let completion_p95_ms = percentile(&completion_ms, 95, 100);
             let fastest_ms = completion_ms.first().copied().unwrap_or_default();
             let slowest_ms = completion_ms.last().copied().unwrap_or_default();

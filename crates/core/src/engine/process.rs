@@ -7,7 +7,11 @@ use tokio_util::sync::CancellationToken;
 use super::{OperationContext, ToolEngine, trace_capacity_acquired};
 use crate::tools::{
     ToolOutput,
-    bash::{self, detached::DetachedAdmission, locate::LocateError},
+    bash::{
+        self,
+        detached::DetachedAdmission,
+        locate::{BashProbeCache, LocateError},
+    },
     exec::{
         CaptureSink, ProcessError,
         resolve::{ResolvedProgram, launcher_for},
@@ -20,6 +24,7 @@ use crate::tools::{
 pub struct ProcessEnvironment {
     pub(super) entries: Arc<Vec<(String, String)>>,
     pub(super) bash_override: Option<OsString>,
+    pub(super) bash_cache: Arc<BashProbeCache>,
 }
 
 impl ProcessEnvironment {
@@ -31,6 +36,7 @@ impl ProcessEnvironment {
         Ok(Self {
             entries: Arc::new(entries),
             bash_override,
+            bash_cache: Arc::default(),
         })
     }
 }

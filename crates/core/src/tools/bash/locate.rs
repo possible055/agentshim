@@ -7,12 +7,14 @@ use std::{
 
 use tokio_util::sync::CancellationToken;
 
+use crate::platform::fingerprint::FileFingerprint;
 use crate::tools::exec::{
     ProcessError,
     capture::Capture,
     resolve::{ResolvedProgram, launcher_for},
     spawn::{self, EnvironmentPlan, ExecFailure, ExecPlan, Streams},
 };
+use crate::tools::run_program::environment_keys_equal;
 
 pub const BASH_OVERRIDE_ENV: &str = "AGENTSHIM_BASH";
 const FALLBACK_LOCALE: &str = "en_US.UTF-8";
@@ -24,7 +26,20 @@ const WAIT_SLICE: Duration = Duration::from_millis(10);
 const PROBE_MARKER: &str = "AGENTSHIM_BASH_PROBE_V1:";
 
 const ASH_FLAVOR_VERSION: &str = "busybox-ash";
+#[cfg(not(windows))]
 const PROBE_SCRIPT: &str = "printf 'AGENTSHIM_BASH_PROBE_V1:%s\\n' \"${BASH_VERSION:-busybox-ash}\"\ncommand locale -a 2>/dev/null || true";
+#[cfg(windows)]
+const PROBE_SCRIPT: &str = r#"printf 'AGENTSHIM_BASH_PROBE_V1:%s\n' "${BASH_VERSION:-busybox-ash}"
+if [ -n "${BASH_VERSION:-}" ]; then
+    LC_ALL=C.UTF-8
+    utf8_char=$'\xe7\x95\x8c'
+    if [ "${#utf8_char}" = 1 ]; then
+        printf 'C.UTF-8\n'
+        exit 0
+    fi
+    LC_ALL=C
+fi
+command locale -a 2>/dev/null || true"#;
 const BRUSH_PROBE_SCRIPT: &str = "printf 'AGENTSHIM_BASH_PROBE_V1:brush:%s\\n' \"${BRUSH_VERSION:-}\"\ncommand locale -a 2>/dev/null || true";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +62,19 @@ pub struct BashRuntime {
     pub busybox_dispatch: bool,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct BashProbeCache {
+    verified: Mutex<Option<(FileFingerprint, BashRuntime)>>,
+}
+
+impl BashProbeCache {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(FileFingerprint, BashRuntime)>> {
+        self.verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 #[derive(Clone)]
 pub struct BashLocator {
     inner: Arc<LocatorInner>,
@@ -67,8 +95,15 @@ enum LocatorState {
 #[derive(Clone)]
 struct BashInputs {
     override_path: Option<OsString>,
-    candidates: Vec<PathBuf>,
+    base: Option<Arc<Vec<(String, String)>>>,
+    cache: Option<Arc<BashProbeCache>>,
     inherited_path: OsString,
+    #[cfg(windows)]
+    program_files: [Option<OsString>; 2],
+    #[cfg(windows)]
+    local_app_data: Option<OsString>,
+    #[cfg(test)]
+    candidates: Option<Vec<PathBuf>>,
     #[cfg(test)]
     probe_gate: Option<Arc<TestProbeGate>>,
     #[cfg(test)]
@@ -97,17 +132,38 @@ impl std::error::Error for LocateError {}
 impl BashLocator {
     #[must_use]
     pub fn capture() -> Self {
-        Self::capture_with_override(None)
+        Self::capture_with_overrides(None, None, None)
     }
 
     #[must_use]
-    pub fn capture_with_override(override_path: Option<OsString>) -> Self {
-        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-        let override_path = override_path.or_else(|| std::env::var_os(BASH_OVERRIDE_ENV));
+    pub(crate) fn capture_with_overrides(
+        override_path: Option<OsString>,
+        base: Option<Arc<Vec<(String, String)>>>,
+        cache: Option<Arc<BashProbeCache>>,
+    ) -> Self {
+        let lookup = |name| match &base {
+            Some(entries) => entries
+                .iter()
+                .find(|(key, _)| environment_keys_equal(key, name))
+                .map(|(_, value)| OsString::from(value)),
+            None => std::env::var_os(name),
+        };
+        let inherited_path = lookup("PATH").unwrap_or_default();
+        let override_path = override_path.or_else(|| lookup(BASH_OVERRIDE_ENV));
         Self::from_inputs(BashInputs {
             override_path,
-            candidates: candidates(&inherited_path),
+            base,
+            cache,
             inherited_path,
+            #[cfg(windows)]
+            program_files: [
+                std::env::var_os("ProgramFiles"),
+                std::env::var_os("ProgramFiles(x86)"),
+            ],
+            #[cfg(windows)]
+            local_app_data: std::env::var_os("LocalAppData"),
+            #[cfg(test)]
+            candidates: None,
             #[cfg(test)]
             probe_gate: None,
             #[cfg(test)]
@@ -244,8 +300,14 @@ impl BashLocator {
     ) -> Self {
         Self::from_inputs(BashInputs {
             override_path,
-            candidates,
+            base: None,
+            cache: None,
             inherited_path,
+            #[cfg(windows)]
+            program_files: [None, None],
+            #[cfg(windows)]
+            local_app_data: None,
+            candidates: Some(candidates),
             probe_gate: None,
             probe_calls: None,
         })
@@ -329,11 +391,11 @@ fn locate(
     if let Some(override_path) = &inputs.override_path {
         return validate_override(Path::new(override_path), inputs, budget, cancellation);
     }
-    for candidate in &inputs.candidates {
+    for candidate in &inputs.candidates() {
         if cancellation.is_cancelled() {
             return Err(ProbeError::Cancelled);
         }
-        if is_excluded(candidate) {
+        if is_excluded(candidate) || !candidate.is_file() {
             continue;
         }
         if let Ok(canonical) = std::fs::canonicalize(candidate)
@@ -395,16 +457,27 @@ fn excluded_override_message(path: &Path) -> String {
     )
 }
 
-#[cfg(windows)]
-fn candidates(inherited_path: &OsStr) -> Vec<PathBuf> {
-    candidates_with(
-        &[
-            std::env::var_os("ProgramFiles"),
-            std::env::var_os("ProgramFiles(x86)"),
-        ],
-        std::env::var_os("LocalAppData").as_deref(),
-        inherited_path,
-    )
+impl BashInputs {
+    fn candidates(&self) -> Vec<PathBuf> {
+        #[cfg(test)]
+        if let Some(candidates) = &self.candidates {
+            return candidates.clone();
+        }
+        #[cfg(windows)]
+        {
+            candidates_with(
+                &self.program_files,
+                self.local_app_data.as_deref(),
+                &self.inherited_path,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let mut candidates = vec![PathBuf::from("/bin/bash"), PathBuf::from("/usr/bin/bash")];
+            candidates.extend(path_candidates("bash", &self.inherited_path));
+            candidates
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -421,7 +494,7 @@ fn candidates_with(
         "busybox.exe",
     ];
     let mut candidates = Vec::new();
-    if let Some(git) = search_path("git.exe", inherited_path).into_iter().next() {
+    if let Some(git) = search_path("git.exe", inherited_path).next() {
         let mut directory = git.parent();
         for _ in 0..4 {
             let Some(current) = directory else { break };
@@ -435,7 +508,7 @@ fn candidates_with(
     if let Some(local) = local_app_data {
         candidates.push(Path::new(local).join("Programs").join("Git").join(RELATIVE));
     }
-    candidates.extend(search_path("bash.exe", inherited_path));
+    candidates.extend(path_candidates("bash.exe", inherited_path));
     for root in program_files.iter().flatten() {
         for directory in ["busybox-w32", "busybox"] {
             for name in BUSYBOX_NAMES {
@@ -454,24 +527,20 @@ fn candidates_with(
         }
     }
     for name in BUSYBOX_NAMES {
-        candidates.extend(search_path(name, inherited_path));
+        candidates.extend(path_candidates(name, inherited_path));
     }
     candidates
 }
 
-#[cfg(not(windows))]
-fn candidates(inherited_path: &OsStr) -> Vec<PathBuf> {
-    let mut candidates = vec![PathBuf::from("/bin/bash"), PathBuf::from("/usr/bin/bash")];
-    candidates.extend(search_path("bash", inherited_path));
-    candidates
-}
-
-fn search_path(name: &str, inherited_path: &OsStr) -> Vec<PathBuf> {
+fn path_candidates(name: &str, inherited_path: &OsStr) -> impl Iterator<Item = PathBuf> {
     std::env::split_paths(inherited_path)
         .filter(|entry| !entry.as_os_str().is_empty())
-        .map(|entry| entry.join(name))
-        .filter(|candidate| candidate.is_file())
-        .collect()
+        .map(move |entry| entry.join(name))
+}
+
+#[cfg(any(windows, test))]
+fn search_path(name: &str, inherited_path: &OsStr) -> impl Iterator<Item = PathBuf> {
+    path_candidates(name, inherited_path).filter(|candidate| candidate.is_file())
 }
 
 #[cfg(windows)]
@@ -494,6 +563,7 @@ fn toolchain_path(
     if let Some(root) = own.parent().and_then(Path::parent) {
         for relative in [
             "usr/local/bin",
+            "ucrt64/bin",
             "mingw64/bin",
             "mingw32/bin",
             "clangarm64/bin",
@@ -597,13 +667,20 @@ pub(super) fn brush_args(command: &str) -> [&str; 5] {
     ["--no-config", "--noprofile", "--norc", "-c", command]
 }
 
+fn executable_fingerprint(executable: &Path) -> Option<FileFingerprint> {
+    if !executable.is_file() {
+        return None;
+    }
+    let file = cap_std::fs::File::from_std(std::fs::File::open(executable).ok()?);
+    FileFingerprint::from_file(&file).ok()
+}
+
 fn probe_candidate(
     executable: PathBuf,
     inputs: &BashInputs,
     budget: &Budget,
     cancellation: &CancellationToken,
 ) -> Result<Option<BashRuntime>, ProbeError> {
-    record_probe_for_tests(inputs);
     let brush = cfg!(windows)
         && inputs.override_path.is_some()
         && executable
@@ -615,14 +692,28 @@ fn probe_candidate(
     } else {
         toolchain_path(&executable, &inputs.inherited_path, dispatch)
     };
+    let cache = inputs.cache.as_ref().and_then(|cache| {
+        executable_fingerprint(&executable).map(|fingerprint| (cache, fingerprint))
+    });
+    if let Some((cache, fingerprint)) = &cache
+        && let Some((previous, runtime)) = cache.lock().as_ref()
+        && previous == fingerprint
+        && runtime.executable == executable
+        && runtime.path == path
+    {
+        return Ok(Some(runtime.clone()));
+    }
+    record_probe_for_tests(inputs);
     let brush_probe_args = brush_args(BRUSH_PROBE_SCRIPT);
     let args = if brush {
         &brush_probe_args[..]
     } else {
         probe_args(dispatch)
     };
-    let output = probe_output(&executable, args, path.as_deref(), budget, cancellation)?;
-    Ok(output
+    let mut environment = probe_environment(path.as_deref());
+    environment.base.clone_from(&inputs.base);
+    let output = probe_output(&executable, args, &environment, budget, cancellation)?;
+    let runtime = output
         .as_deref()
         .and_then(parse_probe_output)
         .filter(|(flavor, _)| brush == (*flavor == ShellFlavor::Brush))
@@ -632,7 +723,14 @@ fn probe_candidate(
             path,
             flavor,
             busybox_dispatch: dispatch && flavor == ShellFlavor::Ash,
-        }))
+        });
+    if let Some((cache, fingerprint)) = cache
+        && let Some(runtime) = &runtime
+        && executable_fingerprint(&runtime.executable).as_ref() == Some(&fingerprint)
+    {
+        *cache.lock() = Some((fingerprint, runtime.clone()));
+    }
+    Ok(runtime)
 }
 
 fn parse_probe_output(output: &str) -> Option<(ShellFlavor, String)> {
@@ -702,20 +800,20 @@ impl Budget {
 fn probe_output(
     program: &Path,
     args: &[&str],
-    path: Option<&str>,
+    environment: &EnvironmentPlan,
     budget: &Budget,
     cancellation: &CancellationToken,
 ) -> Result<Option<String>, ProbeError> {
     let Some(cwd) = program.parent() else {
         return Ok(None);
     };
-    probe_output_in(program, args, path, budget, cancellation, cwd)
+    probe_output_in(program, args, environment, budget, cancellation, cwd)
 }
 
 fn probe_output_in(
     program: &Path,
     args: &[&str],
-    path: Option<&str>,
+    environment: &EnvironmentPlan,
     budget: &Budget,
     cancellation: &CancellationToken,
     cwd: &Path,
@@ -738,13 +836,12 @@ fn probe_output_in(
             Err(_) => return Ok(None),
         },
     };
-    let environment = probe_environment(path);
     let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     let plan = ExecPlan {
         resolved: &resolved,
         cwd,
         args: &args,
-        environment: &environment,
+        environment,
         stdin: None,
         streams: Streams::Merged,
         timeout,

@@ -296,8 +296,8 @@ where
                 key: key.into_owned(),
                 match_path: match_path.to_path_buf(),
                 file_name: file_name.to_os_string(),
-                absolute: entry.path().to_path_buf(),
                 file_type: entry.file_type(),
+                absolute: entry.into_path(),
             });
             if pending.entries.len() < pending.capacity {
                 return WalkState::Continue;

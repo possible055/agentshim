@@ -160,6 +160,25 @@ fn single_file_modes_scan_through_a_trailing_binary_marker() {
 }
 
 #[test]
+fn a_malformed_match_past_the_page_probe_invalidates_earlier_hits() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    fs::write(
+        fixture.path().join("matches.rs"),
+        b"needle\nneedle\nneedle \xE5\xA4",
+    )
+    .expect("truncated UTF-8");
+    let root = root_at(fixture.path());
+    let mut query = request("needle");
+    query.path = Some("matches.rs".to_owned());
+    query.limit = Some(1);
+
+    assert!(matches!(
+        execute(&root, &query, 4, &CancellationToken::new()),
+        Err(GrepError::Unsearchable(SkipReason::Undecodable))
+    ));
+}
+
+#[test]
 fn partial_skip_summary_only_counts_the_searched_prefix() {
     let fixture = tempfile::tempdir().expect("fixture");
     fs::create_dir(fixture.path().join("src")).expect("src");

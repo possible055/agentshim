@@ -544,8 +544,13 @@ export function loadNativeAddon(): NativeLoadResult {
 }
 
 export function nativeEngineEnv(configEnv: Record<string, string>): Array<{ key: string; value: string }> {
-  const merged: Record<string, string> = { ...scrubbedParentEnv(), ...configEnv }
-  return Object.entries(merged).map(([key, value]) => ({ key, value }))
+  const parent = scrubbedParentEnv()
+  if (process.platform === 'win32' && Object.keys(configEnv).some(key => key.toUpperCase() === 'PATH')) {
+    for (const key of Object.keys(parent)) {
+      if (key.toUpperCase() === 'PATH') delete parent[key]
+    }
+  }
+  return Object.entries({ ...parent, ...configEnv }).map(([key, value]) => ({ key, value }))
 }
 
 export const BACKGROUND_JOB_TIMEOUT_MAX_ENV = 'AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX'

@@ -33,7 +33,8 @@ impl O200kPrototype {
         if Sha256::digest(ranks).as_slice() != RANKS_SHA256 {
             return Err(LoadError::RanksHash);
         }
-        let vocabulary = parse_ranks(ranks)?;
+        let mut decoded = vec![0; ranks.len()];
+        let vocabulary = parse_ranks(ranks, &mut decoded)?;
         let model = reconstruct_model(&vocabulary)?;
         Ok(Self {
             model: Arc::new(model),
@@ -54,9 +55,9 @@ impl O200kPrototype {
     }
 }
 
-fn parse_ranks(ranks: &[u8]) -> Result<Vec<Vec<u8>>, LoadError> {
+fn parse_ranks<'a>(ranks: &[u8], mut decoded: &'a mut [u8]) -> Result<Vec<&'a [u8]>, LoadError> {
     let text = std::str::from_utf8(ranks).map_err(|_| LoadError::RanksUtf8)?;
-    let mut vocabulary = Vec::with_capacity(MERGEABLE_RANKS);
+    let mut vocabulary: Vec<&[u8]> = Vec::with_capacity(MERGEABLE_RANKS);
     for (line_number, line) in text.lines().enumerate() {
         let (encoded, rank) = line
             .split_once(' ')
@@ -71,13 +72,15 @@ fn parse_ranks(ranks: &[u8]) -> Result<Vec<Vec<u8>>, LoadError> {
                 rank,
             });
         }
-        let token = BASE64_STANDARD
-            .decode(encoded)
+        let len = BASE64_STANDARD
+            .decode_slice(encoded, decoded)
             .map_err(|_| LoadError::InvalidBase64(line_number))?;
-        if token.is_empty() {
+        if len == 0 {
             return Err(LoadError::EmptyToken(line_number));
         }
+        let (token, remaining) = decoded.split_at_mut(len);
         vocabulary.push(token);
+        decoded = remaining;
     }
     if vocabulary.len() != MERGEABLE_RANKS {
         return Err(LoadError::RankCount(vocabulary.len()));
@@ -85,11 +88,12 @@ fn parse_ranks(ranks: &[u8]) -> Result<Vec<Vec<u8>>, LoadError> {
     Ok(vocabulary)
 }
 
-fn reconstruct_model(vocabulary: &[Vec<u8>]) -> Result<Model, LoadError> {
+fn reconstruct_model(vocabulary: &[&[u8]]) -> Result<Model, LoadError> {
     let mut inverse = FxHashMap::default();
-    for (rank, token) in vocabulary.iter().enumerate() {
+    inverse.reserve(vocabulary.len());
+    for (rank, &token) in vocabulary.iter().enumerate() {
         let rank = u32::try_from(rank).map_err(|_| LoadError::RankOverflow)?;
-        if inverse.insert(token.as_slice(), rank).is_some() {
+        if inverse.insert(token, rank).is_some() {
             return Err(LoadError::DuplicateToken(rank));
         }
     }
@@ -101,7 +105,9 @@ fn reconstruct_model(vocabulary: &[Vec<u8>]) -> Result<Model, LoadError> {
             .ok_or(LoadError::MissingByte(byte))?;
     }
 
+    drop(inverse);
     let mut merges = FxHashMap::default();
+    merges.reserve(vocabulary.len() - byte_ranks.len());
     let mut symbols = Vec::new();
     let mut max_token_bytes = 1;
     for (rank, token) in vocabulary.iter().enumerate() {
@@ -130,11 +136,11 @@ fn reconstruct_model(vocabulary: &[Vec<u8>]) -> Result<Model, LoadError> {
 
 fn merge_symbols(symbols: &mut Vec<u32>, merges: &FxHashMap<(u32, u32), u32>) {
     loop {
-        let Some((index, merged_rank)) = symbols
+        let Some((merged_rank, index)) = symbols
             .windows(2)
             .enumerate()
-            .filter_map(|(index, pair)| merges.get(&(pair[0], pair[1])).map(|rank| (index, *rank)))
-            .min_by_key(|(index, rank)| (*rank, *index))
+            .filter_map(|(index, pair)| merges.get(&(pair[0], pair[1])).map(|rank| (*rank, index)))
+            .min()
         else {
             return;
         };

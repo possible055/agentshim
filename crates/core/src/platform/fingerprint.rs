@@ -134,7 +134,7 @@ impl FileFingerprint {
 
     #[cfg(windows)]
     pub fn matches_current_state(&self, file: &File) -> io::Result<bool> {
-        let current = Self::from_file(file)?;
+        let current = Self::from_file_state(file)?;
         Ok(self.regular == current.regular
             && self.platform.length == current.platform.length
             && self.platform.last_write_time == current.platform.last_write_time
@@ -220,24 +220,25 @@ impl FileFingerprint {
     pub(crate) fn from_file_state_and_reparse(file: &File) -> io::Result<(Self, bool)> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FileBasicInfo,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+            FILE_STANDARD_INFO, FileBasicInfo, FileStandardInfo,
         };
 
         let handle = file.as_raw_handle();
-        let info = query_by_handle(handle)?;
+        let standard: FILE_STANDARD_INFO = query_file_information(handle, FileStandardInfo)?;
         let basic: FILE_BASIC_INFO = query_file_information(handle, FileBasicInfo)?;
         Ok((
             Self {
-                regular: info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0,
+                regular: basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0,
                 platform: PlatformFingerprint {
                     volume: 0,
                     file_index: 0,
-                    length: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
-                    last_write_time: filetime_as_i64(info.ftLastWriteTime),
+                    length: standard.EndOfFile.cast_unsigned(),
+                    last_write_time: basic.LastWriteTime,
                     change_time: basic.ChangeTime,
                 },
             },
-            info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+            basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
         ))
     }
 

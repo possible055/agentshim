@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { access, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -154,7 +154,13 @@ describe('native addon loading', () => {
     await writeFile(join(root, 'notes.md'), 'alpha needle\n'.repeat(8))
     await writeFile(join(root, 'other.txt'), 'bravo\n'.repeat(8))
     await writeFile(join(root, 'document.pdf'), pdfFixture())
-    const host = new result.engine.NativeHostRuntime({ env: nativeEngineEnv({ AGENTSHIM_PROBE: 'native' }), captureRoot: captureRootFor() })
+    const host = new result.engine.NativeHostRuntime({
+      env: nativeEngineEnv({
+        AGENTSHIM_PROBE: 'native',
+        [process.platform === 'win32' ? 'pAtH' : 'PATH']: [root, process.env.PATH].join(delimiter),
+      }),
+      captureRoot: captureRootFor(),
+    })
     const engine = host.openEngine(root)
 
     const read = await engine.readText({ path: 'notes.md', lineCount: 2 })
@@ -207,9 +213,12 @@ describe('native addon loading', () => {
     expect(outcome.stdout.totalBytes).toBeGreaterThan(0)
     expect(outcome.failure).toBeUndefined()
 
-    const bashPrepared = engine.prepareBash({ command: 'printf "bash-native"' })
+    const bashPrepared = engine.prepareBash({
+      command: `case "$PATH" in *${basename(root)}*) printf "bash-native";; *) exit 1;; esac`,
+    })
     const bashOutcome = await engine.spawnPrepared(bashPrepared.handle)
     expect(bashOutcome.stdout.text).toContain('bash-native')
+    expect(bashOutcome.exitCode).toBe('0')
     expect(bashOutcome.stderr.text).toContain('bash-native')
     expect(bashOutcome.stdout.totalBytes).toBeGreaterThan(0)
     expect(bashOutcome.stderr.totalBytes).toBeGreaterThan(0)

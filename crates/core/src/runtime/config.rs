@@ -3,7 +3,7 @@ use std::{env, ffi::OsStr, io, time::Duration};
 pub const DEFAULT_FOREGROUND_CALLS: usize = 16;
 pub const MAX_CONFIGURED_FOREGROUND_CALLS: usize = 32;
 pub const MAX_SEARCH_LANES: usize = 16;
-pub const DEFAULT_WORKER_LANES: usize = 4;
+pub const DEFAULT_WORKER_LANES: usize = if cfg!(windows) { 5 } else { 4 };
 pub const MAX_OPEN_FILES: usize = 64;
 pub const DEFAULT_MEMORY_BYTES: usize = 256 * 1024 * 1024;
 pub const DEFAULT_GREP_MEMORY_BYTES: usize = 256 * 1024 * 1024;
