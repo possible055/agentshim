@@ -13,8 +13,8 @@
 ## 运行环境要求
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`。
-- 支援 DSH `0.2.2` 起的 `0.2` 系列穩定版，以及 [package.json](./package.json) 明列的預發行版。
-- 開發與 CI 使用 DSH `0.3.0-rc.1` 和 Node.js `26.13.1`。搭配此 DSH 版本時，共同支援的 Node.js 範圍是 `^24.22.3 || >=26.13.1`。标准 `web` 和 `headless` 配置已提供工具注册表。自定义组合需挂载官方原生或 PTC 根注册表。
+- 最低支持 DSH `0.2.2-rc.5`。[版本范围](./package.json)还包括从 `0.2.2` 开始的 `0.2.x` 稳定版、`0.2.3-alpha.3` 和从 `rc.1` 开始的 `0.3.0` 候选版，不包括 `0.3.0` 正式版。
+- 开发与 CI 使用 DSH `0.3.0-rc.3` 和 Node.js `26.13.1`。搭配此 DSH 版本时，共同支持的 Node.js 范围是 `^24.22.3 || >=26.13.1`。标准 `web` 和 `headless` 配置已提供工具注册表。自定义组合需挂载官方原生或 PTC 根注册表。
 - 后台 Bash 命令需要 `ctx.jobs` 及任务控制器支持。
 
 不支持的平台、缺失可选的原生包、加载失败或插件 API 版本不为 `8` 均会拒绝插件激活。
@@ -77,7 +77,7 @@ DSH `working_directory` 的目錄變更只影響後續呼叫，不改變執行�
 
 切换空白会话的智能体预设时，插件会按新预设重新选择替换的工具，不会重新开放受限工具。在 DSH 0.3 的 TypeScript Code Mode 中，可在 `run_code` 内使用 `inspect(await tools.read({ path: "README.md" }))`。
 
-DSH 按 `pumpPollMs` 设置的间隔读取后台输出（DSH 0.3.0-rc.1 默认为 150 毫秒），并在报告任务结束前读取剩余内容。原生读取器保留最近 1 MiB 的输出，支持按字节偏移重复读取，并向 DSH 报告丢失的区段。原始输出的捕获上限和产物保留策略不受此窗口影响。
+DSH 按 `pumpPollMs` 设置的间隔读取后台输出（DSH 0.3.0-rc.3 默认为 150 毫秒），并在报告任务结束前读取剩余内容。原生读取器保留最近 1 MiB 的输出，支持按字节偏移重复读取，并向 DSH 报告丢失的区段。原始输出的捕获上限和产物保留策略不受此窗口影响。
 
 ## PDF 图像与产物
 
@@ -106,11 +106,11 @@ pnpm test
 pnpm build
 pnpm test:release-packages
 pnpm test:packed
-pnpm test:packed:matrix # Linux：受支援且已發布的 DSH 預發行版
+pnpm test:packed:matrix # Linux：固定的 DSH 版本
 pnpm verify:cutover
 ```
 
-源码/原生测试可以通过 `AGENTSHIM_DSH_NATIVE_DLL` 暂存本地构建的库。打包冒烟测试则不同：它会在隔离的临时消费者环境中全新打包并安装入口包及当前平台包，然后通过包导出接口执行原生读取。Linux 測試矩陣涵蓋 `package.json` 明列的全部已發布 DSH 預發行版。矩陣驗證套件安裝、啟用、原生讀取與背景輸出，不代表每個 DSH 版本都跑過完整 adapter 測試。该目录中现有的 `.tgz` 文件绝不会用作开发或发布的验证证据。
+源码/原生测试可以通过 `AGENTSHIM_DSH_NATIVE_DLL` 暂存本地构建的库。打包冒烟测试则不同：它会在隔离的临时消费者环境中全新打包并安装入口包及当前平台包，然后通过包导出接口执行原生读取。Linux 测试矩阵使用 [test-packed.mjs](./scripts/test-packed.mjs) 固定的 DSH 版本，不涵盖版本范围内的所有版本。矩阵验证安装、激活、原生读取和后台输出，不会对每个版本运行完整的适配器测试。该目录中现有的 `.tgz` 文件绝不会用作开发或发布的验证证据。
 
 ## 卸载
 

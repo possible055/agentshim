@@ -6,25 +6,27 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const CORDIS_VERSIONS = new Map([
-  ['0.2.2-alpha.2', ['4.0.6-alpha.1', '1.0.11-alpha.1', '1.0.7-alpha.1', '1.0.6-alpha.1']],
-  ['0.2.2-alpha.3', ['4.0.6-alpha.2', '1.0.11-alpha.2', '1.0.7-alpha.2', '1.0.6-alpha.2']],
-  ['0.2.2-rc.1', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
-  ['0.2.2-rc.5', ['4.1.0', '1.1.0', '1.1.0', '1.1.0']],
-  ['0.2.3-alpha.3', ['4.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2', '1.2.0-alpha.2']],
-  ['0.3.0-rc.1', ['4.2.0', '1.2.0', '1.2.0', '1.2.0']],
+  ['0.2.2-rc.5', ['4.1.0', '1.1.0']],
+  ['0.2.3-alpha.3', ['4.2.0-alpha.2', '1.2.0-alpha.2']],
+  ['0.3.0-rc.1', ['4.2.0', '1.2.0']],
+  ['0.3.0-rc.2', ['4.2.0', '1.2.0']],
+  ['0.3.0-rc.3', ['4.2.1', '1.2.1']],
 ])
 const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-agent',
+  '@deepseek-ai/dsh-app-boot',
   '@deepseek-ai/dsh-attachment-local',
   '@deepseek-ai/dsh-attachment',
   '@deepseek-ai/dsh-brand',
   '@deepseek-ai/dsh-fs-local',
   '@deepseek-ai/dsh-fs-observation-policy',
+  '@deepseek-ai/dsh-fs-patch',
   '@deepseek-ai/dsh-fs',
   '@deepseek-ai/dsh-home-paths',
   '@deepseek-ai/dsh-http-proxy',
   '@deepseek-ai/dsh-jobs-local',
   '@deepseek-ai/dsh-jobs',
+  '@deepseek-ai/dsh-launch-environment',
   '@deepseek-ai/dsh-llm',
   '@deepseek-ai/dsh-output-retention',
   '@deepseek-ai/dsh-ptc-runtime',
@@ -72,14 +74,10 @@ const entryManifest = JSON.parse(await readFile(join(adapterRoot, 'package.json'
 const platformManifest = JSON.parse(await readFile(join(adapterRoot, 'npm', platform, 'package.json'), 'utf8'))
 const TARGET_DSH_VERSION = entryManifest.devDependencies['@deepseek-ai/dsh-tools']
 const dshPeerRange = entryManifest.peerDependencies['@deepseek-ai/dsh-tools']
-const PUBLISHED_DSH_VERSIONS = dshPeerRange.split(' || ').filter(version => version !== '^0.2.2')
 for (const [name, range] of Object.entries(entryManifest.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, dshPeerRange, `${name} peer range drifted`)
 }
-for (const version of PUBLISHED_DSH_VERSIONS) {
-  assert(CORDIS_VERSIONS.has(version), `missing exact Cordis versions for DSH ${version}`)
-}
-assert(PUBLISHED_DSH_VERSIONS.includes(TARGET_DSH_VERSION), 'development DSH must be in the supported matrix')
+assert(CORDIS_VERSIONS.has(TARGET_DSH_VERSION), 'development DSH must be in the supported matrix')
 
 function run(program, args, options = {}) {
   const result = spawnSync(program, args, {
@@ -116,7 +114,7 @@ function publishedVersions(packageName) {
 }
 
 function nativeRegistryPackage(version) {
-  return version.startsWith('0.2.2-')
+  return version === '0.2.2-rc.5'
     ? '@deepseek-ai/dsh-tool-executor-native'
     : '@deepseek-ai/dsh-tool-registry-native'
 }
@@ -127,9 +125,7 @@ function familyPackages(version) {
     nativeRegistryPackage(version),
     ...(version === '0.2.2-rc.5' ? ['@deepseek-ai/dsh-tool-executor-ptc'] : []),
     ...(version.startsWith('0.2.') ? ['@deepseek-ai/dsh-settings'] : [
-      '@deepseek-ai/dsh-app-boot',
       '@deepseek-ai/dsh-error',
-      '@deepseek-ai/dsh-launch-environment',
       '@deepseek-ai/dsh-session-data',
       '@deepseek-ai/dsh-session-data-persisted',
       '@deepseek-ai/dsh-session-persistence',
@@ -139,7 +135,6 @@ function familyPackages(version) {
       '@deepseek-ai/dsh-storage-domain',
       '@deepseek-ai/dsh-workspace',
     ]),
-    ...(version === '0.2.2-alpha.2' ? [] : ['@deepseek-ai/dsh-fs-patch']),
   ]
 }
 
@@ -166,16 +161,12 @@ async function runPackedSmoke({ entryArchive, platformArchive, platformName, ver
   await mkdir(fixtureRoot)
   await writeFile(join(fixtureRoot, 'notes.txt'), `packed native read ${version}\n`)
 
-  const cordisVersions = CORDIS_VERSIONS.get(version)
-  assert(cordisVersions !== undefined, `missing exact Cordis versions for DSH ${version}`)
-  const cordisPackages = Object.fromEntries([
-    '@deepseek-ai/cordis',
-    '@deepseek-ai/cordis-plugin-include',
-    '@deepseek-ai/cordis-plugin-loader',
-    '@deepseek-ai/cordis-plugin-group',
-  ].map((name, index) => [name, cordisVersions[index]]))
+  const [cordisVersion, pluginVersion] = CORDIS_VERSIONS.get(version)
   const dependencies = {
-    ...cordisPackages,
+    '@deepseek-ai/cordis': cordisVersion,
+    '@deepseek-ai/cordis-plugin-include': pluginVersion,
+    '@deepseek-ai/cordis-plugin-loader': pluginVersion,
+    '@deepseek-ai/cordis-plugin-group': pluginVersion,
     ...Object.fromEntries(familyPackages(version).map(name => [name, version])),
     'dsh-agentshim': localArchive(entryArchive),
     [platformName]: localArchive(platformArchive),
@@ -205,6 +196,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
+import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -219,11 +211,8 @@ const root = process.env.AGENTSHIM_PACKED_FIXTURE
 const { default: Loader } = await import('@deepseek-ai/cordis-plugin-loader')
 const agentshim = Object.create(Loader.prototype).unwrapExports(entry)
 assert.equal(agentshim, entry)
-if (!version.startsWith('0.2.')) {
-  const { evaluatePluginCompatibility, getDshRuntimeVersion } = await import('@deepseek-ai/dsh-app-boot')
-  assert.equal(getDshRuntimeVersion(), version)
-  assert.equal(evaluatePluginCompatibility(createRequire(import.meta.url)('dsh-agentshim/package.json')), undefined)
-}
+assert.equal(getDshRuntimeVersion(), version)
+assert.equal(evaluatePluginCompatibility(createRequire(import.meta.url)('dsh-agentshim/package.json')), undefined)
 const resolvedEntry = import.meta.resolve('dsh-agentshim')
 assert.match(resolvedEntry, /node_modules\\/dsh-agentshim\\/lib\\/index\\.js$/)
 const resolvedPlatform = import.meta.resolve(process.env.AGENTSHIM_PACKED_PLATFORM)
@@ -402,7 +391,7 @@ try {
   const platformArchive = join(packDirectory, platformArchiveName)
 
   const matrix = process.argv.includes('--matrix')
-  const versions = matrix ? PUBLISHED_DSH_VERSIONS : [TARGET_DSH_VERSION]
+  const versions = matrix ? [...CORDIS_VERSIONS.keys()] : [TARGET_DSH_VERSION]
   if (matrix) verifyPublishedPackageMatrix(versions)
   for (const version of versions) {
     console.log(`packed smoke: DSH ${version}`)

@@ -5,8 +5,8 @@
 ## Requirements
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
-- Stable DSH releases from `0.2.2` through the end of the `0.2` series, plus the prereleases listed in [package.json](./package.json).
-- Development and CI use DSH `0.3.0-rc.1` with Node.js `26.13.1`. For that DSH release, the shared Node.js range is `^24.22.3 || >=26.13.1`. Standard `web` and `headless` profiles include the tool registry. Custom compositions must mount an official native or PTC root registry.
+- Minimum DSH: `0.2.2-rc.5`. The [peer range](./package.json) also supports stable `0.2.x` releases from `0.2.2`, `0.2.3-alpha.3`, and `0.3.0` release candidates from `rc.1` (excluding the final `0.3.0` release).
+- Development and CI use DSH `0.3.0-rc.3` with Node.js `26.13.1`. For that DSH release, the shared Node.js range is `^24.22.3 || >=26.13.1`. Standard `web` and `headless` profiles include the tool registry. Custom compositions must mount an official native or PTC root registry.
 - A local filesystem provider for the configured root.
 - One supported platform: Windows x64 MSVC, macOS ARM64, Linux x64 glibc, or Linux ARM64 glibc.
 - Background Bash requires `ctx.jobs` and a job controller.
@@ -71,7 +71,7 @@ On Windows, DSH reports partial process confinement. In `workspace-write`, the W
 
 `run_in_background: true` registers a DSH-owned job. Its public `timeoutMs` is measured from successful spawn; omitted values use `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` (1800 seconds by default, range 600–14400), and explicit values may only shorten it. Expiry becomes a native `timed_out` outcome and a failed DSH job detail. `bash_status` preserves the DSH snapshot and, after native settlement, exposes exit code, failure, artifacts, `limitExceeded`, official sandbox attribution, and denial/runner-failure flags. Use `job_output`, `job_list`, and `job_kill` for the standard DSH job lifecycle. Plugin unload and owner disposal race through the same first-wins tree owner and wait for process trees, pipes, capture publication, and native threads to settle.
 
-DSH polls background output at its configured `pumpPollMs` interval (150 ms by default in DSH 0.3.0-rc.1) and reads the final bytes before reporting completion. The native reader keeps a 1 MiB window, reports gaps to DSH, and does not consume bytes on read. Raw capture limits and artifact retention are independent of this window.
+DSH polls background output at its configured `pumpPollMs` interval (150 ms by default in DSH 0.3.0-rc.3) and reads the final bytes before reporting completion. The native reader keeps a 1 MiB window, reports gaps to DSH, and does not consume bytes on read. Raw capture limits and artifact retention are independent of this window.
 
 ## PDF images and artifacts
 
@@ -100,11 +100,11 @@ pnpm test
 pnpm build
 pnpm test:release-packages
 pnpm test:packed
-pnpm test:packed:matrix # Linux: supported published DSH prereleases
+pnpm test:packed:matrix # Linux: pinned DSH versions
 pnpm verify:cutover
 ```
 
-Source/native tests may stage the locally built library through `AGENTSHIM_DSH_NATIVE_DLL`. The packed smoke does not: it fresh-packs and installs the entry plus the current platform package in isolated temporary consumers, then executes a native read through the package export. The Linux matrix covers all published DSH prereleases listed in `package.json`. The matrix verifies package installation, activation, a native read, and background output delivery; it does not run the full adapter test suite against every DSH version. Existing `.tgz` files in this directory are never used as development or release evidence.
+Source/native tests may stage the locally built library through `AGENTSHIM_DSH_NATIVE_DLL`. The packed smoke does not: it fresh-packs and installs the entry plus the current platform package in isolated temporary consumers, then executes a native read through the package export. The Linux matrix uses the exact DSH versions in [test-packed.mjs](./scripts/test-packed.mjs), not every version allowed by the peer range. It verifies package installation, activation, a native read, and background output delivery; it does not run the full adapter test suite against every DSH version. Existing `.tgz` files in this directory are never used as development or release evidence.
 
 ## Remove
 
