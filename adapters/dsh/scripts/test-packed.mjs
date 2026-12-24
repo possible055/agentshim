@@ -11,6 +11,7 @@ const CORDIS_VERSIONS = new Map([
   ['0.3.0-rc.1', ['4.2.0', '1.2.0']],
   ['0.3.0-rc.2', ['4.2.0', '1.2.0']],
   ['0.3.0-rc.3', ['4.2.1', '1.2.1']],
+  ['0.3.0-rc.4', ['4.2.1', '1.2.1']],
 ])
 const DSH_FAMILY_PACKAGES = [
   '@deepseek-ai/dsh-agent',
@@ -336,7 +337,6 @@ const read = await execute('read', { path: 'notes.txt' })
 assert(read.content[0].text.includes('packed native read ' + version))
 const background = await execute('bash', {
   command: 'printf packed-output',
-  description: 'Check background output delivery',
   run_in_background: true,
 })
 const jobId = background.value.jobId

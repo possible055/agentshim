@@ -2,7 +2,7 @@
   "$id": "https://agentshim.dev/contracts/generated/dsh-tools-v1.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "descriptions": {
-    "bash": "Run non-interactive POSIX Bash and return merged output plus exit status. Process access is independent from read scope. MCP long work uses detach=true with a repository-local log_path, then bash_status; DSH long work uses run_in_background=true, requires a short description, then bash_status.",
+    "bash": "Run non-interactive POSIX Bash and return merged output plus exit status. Process access is independent from read scope. MCP long work uses detach=true with a repository-local log_path, then bash_status; DSH long work uses run_in_background=true, then bash_status.",
     "bash_status": "Inspect the lifecycle and final outcome of the job ID returned by a background bash call; MCP returns bounded log pages while DSH returns the official job snapshot. Repeat until terminal status.",
     "glob": "Find files or directories with a bounded case-sensitive glob. Use an array for include/exclude patterns and continue Partial: next_offset=N with offset. Read scope defaults to unrestricted; normal scope permits the session root and approved extension roots.",
     "grep": "Search files with Rust regex, or literal text with fixed_strings=true. Narrow with glob/type/mode and continue Partial: next_offset=N with offset. Read scope defaults to unrestricted; normal scope permits the session root and approved extension roots.",
@@ -98,7 +98,6 @@
       },
       "description": {
         "minLength": 1,
-        "required": true,
         "type": "string"
       },
       "msys_argument_conversion": {

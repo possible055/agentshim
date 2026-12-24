@@ -134,14 +134,20 @@ function presentRunProgramCall(args: { program: string; args?: string[]; cwd?: s
   }
 }
 
-function presentBashCall(args: { command: string; description: string; workdir?: string; run_in_background?: boolean }): ToolCallView {
+function presentBashCall(args: { command: string; description?: string; workdir?: string; run_in_background?: boolean }): ToolCallView {
   if (args.run_in_background === true) {
-    return { card: 'generic', title: args.command, kind: 'execute', rawInput: args.command, content: textBlock(args.description) }
+    return {
+      card: 'generic',
+      title: args.command,
+      kind: 'execute',
+      rawInput: args.command,
+      ...(args.description === undefined ? {} : { content: textBlock(args.description) }),
+    }
   }
   return {
     card: 'terminal',
     title: args.command,
-    description: args.description,
+    ...(args.description === undefined ? {} : { description: args.description }),
     ...(args.workdir === undefined ? {} : { cwd: args.workdir }),
   }
 }
@@ -406,14 +412,14 @@ export function buildToolDefinitions(deps: ToolDependencies): ReadonlyMap<string
 
   const bash = defineTool({
     name: 'bash',
-    description: `Run non-interactive POSIX Bash in the agent session cwd (override with workdir); provide a short description, and use run_in_background=true for long work before polling bash_status.${processScopeGuidance}`,
+    description: `Run non-interactive POSIX Bash in the agent session cwd (override with workdir); use run_in_background=true for long work before polling bash_status.${processScopeGuidance}`,
     parameters: shellParameters,
     output: { schema: bashOutputSchema, render: (_args, value) => value.kind === 'background' ? textBlock(`started background job ${value.jobId}`) : textBlock(value.text) },
     timeoutMs: deps.config.toolCallTimeoutMs,
     async execute(args, exec) {
       assertExactKeys(args, processKeys(bashParameters, processPolicy.advertisesEscalation))
       assertNonEmpty(args.command, 'command')
-      assertNonEmpty(args.description, 'description')
+      if (args.description !== undefined) assertNonEmpty(args.description, 'description')
       assertOptionalString(args.workdir, 'workdir')
       assertEnum(args.msys_argument_conversion, 'msys_argument_conversion', ['default', 'disabled'] as const)
       assertBoolean(args.run_in_background, 'run_in_background')

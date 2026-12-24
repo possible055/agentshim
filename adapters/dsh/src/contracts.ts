@@ -76,7 +76,7 @@ export const runProgramParameters = {
 
 export const bashParameters = {
   command: { type: 'string', required: true, description: 'Required non-interactive POSIX Bash command; use shell syntax here, not PowerShell.' },
-  description: { type: 'string', required: true, description: 'Required short purpose shown to the user; describe the side effect in 5–10 words, not the command syntax.' },
+  description: { type: 'string', description: 'Optional short purpose shown to the user; describe the side effect in 5–10 words, not the command syntax.' },
   timeoutMs: { type: 'integer', description: 'Positive integer timeout in milliseconds; background values may only shorten the configured maximum.' },
   workdir: { type: 'string', default: '.', description: 'Working directory, resolved from the current agent session cwd; omit for the session cwd.' },
   run_in_background: { type: 'boolean', default: false, description: 'Run as a managed background job; poll bash_status with the returned job ID.' },

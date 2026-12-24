@@ -80,7 +80,12 @@ describe('agent scope replacement', () => {
     expect(names).not.toContain('pwsh')
     expect(names.filter(name => name.startsWith('mcp__'))).toEqual([])
 
-    const replaced = await runTool(ctx, agent, 'bash', { command: 'true', description: 'Run successful command' })
+    const bash = ctx.tools.get('bash', agent)!
+    expect(bash.presentCall!({ command: 'true' })).toStrictEqual({ card: 'terminal', title: 'true' })
+    expect(bash.presentCall!({ command: 'true', run_in_background: true })).toStrictEqual({
+      card: 'generic', title: 'true', kind: 'execute', rawInput: 'true',
+    })
+    const replaced = await runTool(ctx, agent, 'bash', { command: 'true' })
     expect(replaced).toContain('Exit code: 0')
     const read = ctx.tools.get('read', agent)
     expect(read?.description).toBeDefined()
@@ -119,6 +124,9 @@ describe('agent scope replacement', () => {
     const { agent } = await mintStandardAgent(ctx, 'invalid-args', root)
     const adapterOnlyCases: ReadonlyArray<{ readonly id: string; readonly tool: string; readonly args: Record<string, unknown> }> = [
       { id: 'read-path-type', tool: 'read', args: { path: 7 } },
+      { id: 'bash-empty-description', tool: 'bash', args: { command: 'true', description: '' } },
+      { id: 'bash-blank-description', tool: 'bash', args: { command: 'true', description: ' ' } },
+      { id: 'bash-description-type', tool: 'bash', args: { command: 'true', description: 7 } },
       { id: 'bash-enum', tool: 'bash', args: { command: 'true', description: 'Run a command', msys_argument_conversion: 'invalid' } },
       { id: 'run-program-stdin-type', tool: 'run_program', args: { program: 'node', stdin: 7 } },
       { id: 'bash-non-empty-command', tool: 'bash', args: { command: ' ', description: 'Run a command' } },

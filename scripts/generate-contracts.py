@@ -377,7 +377,7 @@ def dsh_schemas(contract: dict[str, object]) -> dict[str, object]:
             },
             "bash": {
                 "command": {"type": "string", "required": True, "minLength": 1},
-                "description": {"type": "string", "required": True, "minLength": 1},
+                "description": {"type": "string", "minLength": 1},
                 "workdir": {"type": "string"},
                 "timeoutMs": {"type": "integer", "minimum": 1},
                 "run_in_background": {"type": "boolean"},

@@ -6,7 +6,7 @@
 
 - Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`.
 - Minimum DSH: `0.2.2-rc.5`. The [peer range](./package.json) also supports stable `0.2.x` releases from `0.2.2`, `0.2.3-alpha.3`, and `0.3.0` release candidates from `rc.1` (excluding the final `0.3.0` release).
-- Development and CI use DSH `0.3.0-rc.3` with Node.js `26.13.1`. For that DSH release, the shared Node.js range is `^24.22.3 || >=26.13.1`. Standard `web` and `headless` profiles include the tool registry. Custom compositions must mount an official native or PTC root registry.
+- Development and CI use DSH `0.3.0-rc.4` with Node.js `26.13.1`. For that DSH release, the shared Node.js range is `^24.22.3 || >=26.13.1`. Standard `web` and `headless` profiles include the tool registry. Custom compositions must mount an official native or PTC root registry.
 - A local filesystem provider for the configured root.
 - One supported platform: Windows x64 MSVC, macOS ARM64, Linux x64 glibc, or Linux ARM64 glibc.
 - Background Bash requires `ctx.jobs` and a job controller.
@@ -61,6 +61,8 @@ Tool replacements follow the current agent preset. Changing a blank session's pr
 
 ## Process and background behavior
 
+Bash accepts an optional `description` for foreground and background commands. If provided, it must contain at least one non-whitespace character.
+
 Bash gets managed variables such as `DSH_SESSION_ID` from DSH's `shellEnv` service for each invocation when that service is mounted.
 
 DSH `working_directory` changes apply to subsequent calls, not already running jobs. Prior per-directory engines stay alive until agent disposal so their jobs and artifacts remain available. Sandbox permissions remain anchored to the original project by DSH policy; changing cwd does not widen them.
@@ -71,7 +73,7 @@ On Windows, DSH reports partial process confinement. In `workspace-write`, the W
 
 `run_in_background: true` registers a DSH-owned job. Its public `timeoutMs` is measured from successful spawn; omitted values use `AGENTSHIM_BACKGROUND_JOB_TIMEOUT_MAX` (1800 seconds by default, range 600–14400), and explicit values may only shorten it. Expiry becomes a native `timed_out` outcome and a failed DSH job detail. `bash_status` preserves the DSH snapshot and, after native settlement, exposes exit code, failure, artifacts, `limitExceeded`, official sandbox attribution, and denial/runner-failure flags. Use `job_output`, `job_list`, and `job_kill` for the standard DSH job lifecycle. Plugin unload and owner disposal race through the same first-wins tree owner and wait for process trees, pipes, capture publication, and native threads to settle.
 
-DSH polls background output at its configured `pumpPollMs` interval (150 ms by default in DSH 0.3.0-rc.3) and reads the final bytes before reporting completion. The native reader keeps a 1 MiB window, reports gaps to DSH, and does not consume bytes on read. Raw capture limits and artifact retention are independent of this window.
+DSH polls background output at its configured `pumpPollMs` interval (150 ms by default in DSH 0.3.0-rc.4) and reads the final bytes before reporting completion. The native reader keeps a 1 MiB window, reports gaps to DSH, and does not consume bytes on read. Raw capture limits and artifact retention are independent of this window.
 
 ## PDF images and artifacts
 
